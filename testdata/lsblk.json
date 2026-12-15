@@ -1,0 +1,40 @@
+{
+   "blockdevices": [
+      {
+         "name": "sda",
+         "model": "SSD",
+         "size": 256060514304,
+         "serial": "S7HUNJOX10201103737#",
+         "tran": "sata",
+         "rev": "01A2"
+      },{
+         "name": "sdb",
+         "model": "SSD",
+         "size": 256060514304,
+         "serial": "S7HUNJOX10205140733#",
+         "tran": "sata",
+         "rev": "01A2"
+      },{
+         "name": "sdc",
+         "model": "SanDisk 3.2Gen1",
+         "size": 250305576960,
+         "serial": "00015203091525140940",
+         "tran": "usb",
+         "rev": "1.00"
+      },{
+         "name": "nvme0n1",
+         "model": "ZHITAI TiPro9000 4TB",
+         "size": 4096408248320,
+         "serial": "ZTC84T0AB2551200FP",
+         "tran": "nvme",
+         "rev": "ZTA31002"
+      },{
+         "name": "nvme1n1",
+         "model": "Lexar SSD NQ790 1TB",
+         "size": 1000204886016,
+         "serial": "QHJ282R013253P220Q",
+         "tran": "nvme",
+         "rev": "22788"
+      }
+   ]
+}

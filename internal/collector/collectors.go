@@ -10,14 +10,6 @@ import (
 // Stubs for the eight collectors. Each is replaced by its full implementation in
 // its own task (T3–T10), at which point its definition moves out of this file.
 
-type Disk struct{}
-
-func (Disk) Name() string            { return "disk" }
-func (Disk) RequiredTools() []string { return []string{"lsblk", "smartctl"} }
-func (Disk) Collect(context.Context, contract.Mode) (*contract.Module, error) {
-	return nil, fmt.Errorf("disk collector not implemented")
-}
-
 type Network struct{}
 
 func (Network) Name() string            { return "network" }

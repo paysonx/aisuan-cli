@@ -2,6 +2,7 @@ package collector
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os/exec"
 	"strings"
@@ -19,4 +20,10 @@ func run(ctx context.Context, name string, args ...string) (string, error) {
 		return "", fmt.Errorf("%s: %w", name, err)
 	}
 	return strings.TrimRight(string(out), "\r\n"), nil
+}
+
+// isCommandNotFound reports whether err means the executable itself is missing
+// from PATH (as opposed to the command running and failing).
+func isCommandNotFound(err error) bool {
+	return errors.Is(err, exec.ErrNotFound)
 }

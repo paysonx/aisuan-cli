@@ -10,14 +10,6 @@ import (
 // Stubs for the eight collectors. Each is replaced by its full implementation in
 // its own task (T3–T10), at which point its definition moves out of this file.
 
-type BMC struct{}
-
-func (BMC) Name() string            { return "bmc" }
-func (BMC) RequiredTools() []string { return []string{"ipmitool"} }
-func (BMC) Collect(context.Context, contract.Mode) (*contract.Module, error) {
-	return nil, fmt.Errorf("bmc collector not implemented")
-}
-
 type RAID struct{}
 
 func (RAID) Name() string            { return "raid" }

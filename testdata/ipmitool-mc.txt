@@ -1,0 +1,14 @@
+Device ID                 : 32
+Device Revision           : 1
+Firmware Revision         : 1.23
+IPMI Version              : 2.0
+Manufacturer ID           : 674
+Manufacturer Name         : Supermicro
+Product ID                : 1234 (0x04d2)
+Product Name              : X11DPH-T
+Device Available          : yes
+Provides Device SDRs      : yes
+Additional Device Support :
+    Sensor Device
+    SDR Repository Device
+    SEL Device

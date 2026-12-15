@@ -1,0 +1,8 @@
+CPU1 Temp        | 04h | ok  |  3.1 | 42 degrees C
+CPU2 Temp        | 05h | ok  |  3.2 | 38 degrees C
+System Temp      | 0Bh | ok  |  7.1 | 30 degrees C
+FAN1             | 41h | ok  | 29.1 | 7000 RPM
+FAN2             | 42h | ok  | 29.2 | 7200 RPM
+PS1 Input Power  | 2Ch | ok  | 10.1 | 120 Watts
+PS2 Input Power  | 2Dh | ok  | 10.2 | 118 Watts
+PS1 Status       | 28h | ok  | 10.1 | Presence detected

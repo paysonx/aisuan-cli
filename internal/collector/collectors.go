@@ -10,14 +10,6 @@ import (
 // Stubs for the eight collectors. Each is replaced by its full implementation in
 // its own task (T3–T10), at which point its definition moves out of this file.
 
-type RAID struct{}
-
-func (RAID) Name() string            { return "raid" }
-func (RAID) RequiredTools() []string { return []string{"storcli"} }
-func (RAID) Collect(context.Context, contract.Mode) (*contract.Module, error) {
-	return nil, fmt.Errorf("raid collector not implemented")
-}
-
 type Motherboard struct{}
 
 func (Motherboard) Name() string            { return "motherboard" }

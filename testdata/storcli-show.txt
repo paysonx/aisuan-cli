@@ -1,0 +1,26 @@
+Controller = 0
+Status = Success
+Description = None
+
+Product Name = AVAGO MegaRAID SAS 9361-8i
+Serial Number = SK01234567
+Firmware Package Build = 24.12.0-0017
+Firmware Version = 4.680.00-8446
+
+Virtual Drives :
+==============
+
+--------------------------------------------------------------
+DG/VD TYPE  State Access Consist Cache Cac sCC      Size Name
+--------------------------------------------------------------
+0/0   RAID1 Optl  RW     Yes     RWBD  -   ON  558.912 GB VD0
+1/1   RAID1 Optl  RW     Yes     RWBD  -   ON  558.912 GB VD1
+
+Physical Drives :
+==============
+
+-------------------------------------------------------------------------------
+EID:Slt DID State DG      Size Intf Med SED PI SeSz Model Sp
+-------------------------------------------------------------------------------
+8:0      14 Onln   0 558.912 GB SATA HDD N   N  512B WD6003FFBX-68K9LN0 U
+8:1      15 Onln   1 558.912 GB SATA HDD N   N  512B WD6003FFBX-68K9LN0 U

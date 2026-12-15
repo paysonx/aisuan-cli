@@ -1,0 +1,79 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"testing"
+
+	"aisuan/internal/collector"
+	"aisuan/internal/contract"
+)
+
+func runCLI(args ...string) (int, string) {
+	var buf bytes.Buffer
+	code := execute(args, &buf)
+	return code, buf.String()
+}
+
+func TestMutuallyExclusiveQueryFlags(t *testing.T) {
+	code, _ := runCLI("--cpu", "--memory")
+	if code != contract.ExitError {
+		t.Errorf("--cpu --memory exit = %d, want %d", code, contract.ExitError)
+	}
+}
+
+func TestECCRequiresGPU(t *testing.T) {
+	code, _ := runCLI("--ecc")
+	if code != contract.ExitError {
+		t.Errorf("--ecc exit = %d, want %d", code, contract.ExitError)
+	}
+}
+
+func TestAllConflictsWithSingle(t *testing.T) {
+	code, _ := runCLI("--all", "--cpu")
+	if code != contract.ExitError {
+		t.Errorf("--all --cpu exit = %d, want %d", code, contract.ExitError)
+	}
+}
+
+func TestGPUJSONMock(t *testing.T) {
+	code, out := runCLI("--gpu", "--json", "--mock")
+	if code != contract.ExitOK {
+		t.Fatalf("--gpu --json --mock exit = %d, want 0; output=%s", code, out)
+	}
+	var r contract.Report
+	if err := json.Unmarshal([]byte(out), &r); err != nil {
+		t.Fatalf("json.Unmarshal: %v", err)
+	}
+	if r.Mode != contract.ModeMock {
+		t.Errorf("Mode = %q, want mock", r.Mode)
+	}
+	if _, ok := r.Modules["gpu"]; !ok {
+		t.Errorf("Modules missing gpu")
+	}
+}
+
+func TestAllJSONMock(t *testing.T) {
+	code, out := runCLI("--all", "--json", "--mock")
+	if code != contract.ExitOK {
+		t.Fatalf("--all --json --mock exit = %d, want 0; output=%s", code, out)
+	}
+	var r contract.Report
+	if err := json.Unmarshal([]byte(out), &r); err != nil {
+		t.Fatalf("json.Unmarshal: %v", err)
+	}
+	if len(r.Modules) != 8 {
+		t.Errorf("len(Modules) = %d, want 8", len(r.Modules))
+	}
+}
+
+func TestCollectReportMockSource(t *testing.T) {
+	r, err := collector.CollectReport(context.Background(), contract.ModeMock, nil, false)
+	if err != nil {
+		t.Fatalf("CollectReport: %v", err)
+	}
+	if got := r.Modules["cpu"].Data["model"].(contract.Measurement).Source; got != "mock" {
+		t.Errorf("cpu model Source = %q, want mock", got)
+	}
+}

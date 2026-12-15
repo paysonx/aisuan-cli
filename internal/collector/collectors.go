@@ -10,14 +10,6 @@ import (
 // Stubs for the eight collectors. Each is replaced by its full implementation in
 // its own task (T3–T10), at which point its definition moves out of this file.
 
-type Network struct{}
-
-func (Network) Name() string            { return "network" }
-func (Network) RequiredTools() []string { return []string{"ip", "ethtool"} }
-func (Network) Collect(context.Context, contract.Mode) (*contract.Module, error) {
-	return nil, fmt.Errorf("network collector not implemented")
-}
-
 type GPU struct{}
 
 func (GPU) Name() string            { return "gpu" }

@@ -1,0 +1,3 @@
+module aisuan
+
+go 1.27.5

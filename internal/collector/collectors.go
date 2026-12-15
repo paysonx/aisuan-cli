@@ -10,14 +10,6 @@ import (
 // Stubs for the eight collectors. Each is replaced by its full implementation in
 // its own task (T3–T10), at which point its definition moves out of this file.
 
-type GPU struct{}
-
-func (GPU) Name() string            { return "gpu" }
-func (GPU) RequiredTools() []string { return []string{"nvidia-smi"} }
-func (GPU) Collect(context.Context, contract.Mode) (*contract.Module, error) {
-	return nil, fmt.Errorf("gpu collector not implemented")
-}
-
 type BMC struct{}
 
 func (BMC) Name() string            { return "bmc" }

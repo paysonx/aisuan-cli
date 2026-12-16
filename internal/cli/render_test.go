@@ -455,3 +455,28 @@ func TestRenderModuleErrorDetail(t *testing.T) {
 		t.Errorf("duplicate failure details should be de-duplicated:\n%s", out)
 	}
 }
+
+func TestRenderBMCRawSections(t *testing.T) {
+	mod := &contract.Module{
+		Status: contract.ModuleOK,
+		Data: map[string]any{
+			"controller": contract.NewMeasurement("Supermicro X11DPH-T", "", "real", contract.StatusOK, ""),
+			"firmware":   contract.NewMeasurement("1.23", "", "real", contract.StatusOK, ""),
+			"sensors": contract.NewMeasurement("CPU1 Temp | 04h | ok | 3.1 | 42 degrees C\n"+
+				"PS1 Status | 2Ch | ok | 10.1 | Presence detected", "", "real", contract.StatusOK, ""),
+			"sel_log": contract.NewMeasurement("1 | 12/16/2026 | Power Unit #0 | Asserted", "", "real", contract.StatusOK, ""),
+			"fru":     contract.NewMeasurement("Board Product : X11DPH-T", "", "real", contract.StatusOK, ""),
+		},
+	}
+	out := renderOne(t, "bmc", mod)
+	for _, want := range []string{
+		"CONTROLLER", "FIRMWARE",
+		"[sensors]", "CPU1 Temp", "PS1 Status",
+		"[sel_log]", "Power Unit #0",
+		"[fru]", "Board Product",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("bmc output missing %q:\n%s", want, out)
+		}
+	}
+}

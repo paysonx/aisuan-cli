@@ -2,6 +2,7 @@ package collector
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"aisuan/internal/contract"
@@ -12,6 +13,7 @@ func TestParseBMC(t *testing.T) {
 		readTestdata(t, "ipmitool-mc.txt"),
 		readTestdata(t, "ipmitool-sdr.txt"),
 		readTestdata(t, "ipmitool-sel.txt"),
+		readTestdata(t, "ipmitool-fru.txt"),
 	)
 
 	if mod.Status != contract.ModuleOK {
@@ -28,20 +30,31 @@ func TestParseBMC(t *testing.T) {
 		t.Errorf("firmware.Value = %v, want 1.23", firmware.Value)
 	}
 
-	sensors := mod.Data["sensors"].(map[string][]contract.Record)
-	if len(sensors["temperature"]) != 3 {
-		t.Errorf("temperature sensors = %d, want 3", len(sensors["temperature"]))
+	sensors := mod.Data["sensors"].(contract.Measurement)
+	if sensors.Status != contract.StatusOK {
+		t.Fatalf("sensors.Status = %q, want ok", sensors.Status)
 	}
-	if len(sensors["fan"]) != 2 {
-		t.Errorf("fan sensors = %d, want 2", len(sensors["fan"]))
-	}
-	if len(sensors["power"]) != 2 {
-		t.Errorf("power sensors = %d, want 2", len(sensors["power"]))
+	sdrText, _ := sensors.Value.(string)
+	for _, want := range []string{"CPU1 Temp", "FAN1", "PS1 Input Power", "PS1 Status"} {
+		if !strings.Contains(sdrText, want) {
+			t.Errorf("sensors raw output missing %q:\n%s", want, sdrText)
+		}
 	}
 
 	sel := mod.Data["sel_log"].(contract.Measurement)
 	if sel.Status != contract.StatusOK || sel.Value == "" {
 		t.Errorf("sel_log = %+v, want non-empty ok", sel)
+	}
+	if selText, _ := sel.Value.(string); !strings.Contains(selText, "Power Unit #0") {
+		t.Errorf("sel_log raw output missing event line:\n%s", selText)
+	}
+
+	fru := mod.Data["fru"].(contract.Measurement)
+	if fru.Status != contract.StatusOK {
+		t.Fatalf("fru.Status = %q, want ok", fru.Status)
+	}
+	if fruText, _ := fru.Value.(string); !strings.Contains(fruText, "Board Product") || !strings.Contains(fruText, "X11DPH-T") {
+		t.Errorf("fru raw output missing fields:\n%s", fruText)
 	}
 }
 
@@ -67,6 +80,12 @@ func TestBMCMock(t *testing.T) {
 	if controller.Source != "mock" {
 		t.Errorf("mock controller.Source = %q, want mock", controller.Source)
 	}
+	for _, key := range []string{"sensors", "sel_log", "fru"} {
+		m := mod.Data[key].(contract.Measurement)
+		if m.Source != "mock" || m.Status != contract.StatusOK {
+			t.Errorf("mock %s = %+v, want ok mock measurement", key, m)
+		}
+	}
 }
 
 func TestBMCMissingTool(t *testing.T) {
@@ -75,7 +94,7 @@ func TestBMCMissingTool(t *testing.T) {
 	if mod.Status != contract.ModuleError {
 		t.Fatalf("module status = %q, want error", mod.Status)
 	}
-	for _, key := range []string{"controller", "firmware", "sel_log"} {
+	for _, key := range []string{"controller", "firmware", "sensors", "sel_log", "fru"} {
 		m := mod.Data[key].(contract.Measurement)
 		if m.Status != contract.StatusError {
 			t.Errorf("%s.Status = %q, want error", key, m.Status)

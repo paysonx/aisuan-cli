@@ -1,0 +1,13 @@
+FRU Device Description : Builtin FRU Device (ID 0)
+ Chassis Type          : Rack Mount Chassis
+ Chassis Part Number   : CSE-829U
+ Chassis Serial        : MOCK-CHASSIS-SERIAL
+ Board Mfg             : Supermicro
+ Board Mfg Date        : Thu Jan  1 00:00:00 2026 UTC
+ Board Product         : X11DPH-T
+ Board Serial          : MOCK-BOARD-SERIAL
+ Board Part Number     : MBD-X11DPH-T-O
+ Product Manufacturer  : Supermicro
+ Product Name          : X11DPH-T
+ Product Part Number   : SYS-2029U-TR4T
+ Product Serial        : MOCK-SYSTEM-SERIAL

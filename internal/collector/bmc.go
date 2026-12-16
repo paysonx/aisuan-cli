@@ -12,8 +12,10 @@ type BMC struct{}
 func (BMC) Name() string            { return "bmc" }
 func (BMC) RequiredTools() []string { return []string{"ipmitool"} }
 
-// parseBMC 解析 `ipmitool mc info`、`ipmitool sdr`、`ipmitool sel elist` 输出。
-func parseBMC(mcInfo, sdr, sel string) *contract.Module {
+// parseBMC 解析 `ipmitool mc info`、`ipmitool sdr`、`ipmitool sel elist`、
+// `ipmitool fru print` 输出。mc info 动态提取参数值；sdr/sel/fru 保留原始输出，
+// 不对传感器分类，也不假设厂商固定值。
+func parseBMC(mcInfo, sdr, sel, fru string) *contract.Module {
 	manufacturer := fieldValue(mcInfo, "Manufacturer Name")
 	product := fieldValue(mcInfo, "Product Name")
 	var parts []string
@@ -24,23 +26,27 @@ func parseBMC(mcInfo, sdr, sel string) *contract.Module {
 		parts = append(parts, product)
 	}
 	controller := strings.Join(parts, " ")
-
 	firmware := fieldValue(mcInfo, "Firmware Revision")
-	sensors := parseSensors(sdr)
 
-	if controller == "" && firmware == "" && len(sensors["temperature"]) == 0 &&
-		len(sensors["power"]) == 0 && len(sensors["fan"]) == 0 {
+	rawMeasurement := func(text, emptyDetail string) contract.Measurement {
+		if trimmed := strings.TrimSpace(text); trimmed != "" {
+			return contract.NewMeasurement(trimmed, "", "real", contract.StatusOK, "")
+		}
+		return contract.NewMeasurement(nil, "", "real", contract.StatusUnknown, emptyDetail)
+	}
+	sensors := rawMeasurement(sdr, "SDR 无条目")
+	selLog := rawMeasurement(sel, "SEL 无条目")
+	fruData := rawMeasurement(fru, "FRU 无条目")
+
+	if controller == "" && firmware == "" && sensors.Status != contract.StatusOK &&
+		selLog.Status != contract.StatusOK && fruData.Status != contract.StatusOK {
 		return &contract.Module{Status: contract.ModuleMissing, Data: map[string]any{
 			"controller": contract.NewMeasurement(nil, "", "real", contract.StatusUnknown, "未检测到 BMC"),
 			"firmware":   contract.NewMeasurement(nil, "", "real", contract.StatusUnknown, "未检测到 BMC"),
 			"sensors":    sensors,
-			"sel_log":    contract.NewMeasurement(nil, "", "real", contract.StatusUnknown, "未检测到 BMC"),
+			"sel_log":    selLog,
+			"fru":        fruData,
 		}}
-	}
-
-	selLog := contract.NewMeasurement(nil, "", "real", contract.StatusUnknown, "SEL 无条目")
-	if trimmed := strings.TrimSpace(sel); trimmed != "" {
-		selLog = contract.NewMeasurement(trimmed, "", "real", contract.StatusOK, "")
 	}
 
 	return &contract.Module{Status: contract.ModuleOK, Data: map[string]any{
@@ -48,52 +54,8 @@ func parseBMC(mcInfo, sdr, sel string) *contract.Module {
 		"firmware":   contract.NewMeasurement(firmware, "", "real", contract.StatusOK, ""),
 		"sensors":    sensors,
 		"sel_log":    selLog,
+		"fru":        fruData,
 	}}
-}
-
-// parseSensors 把 `ipmitool sdr` 的行分类为 temperature/power/fan 三类传感器。
-func parseSensors(sdr string) map[string][]contract.Record {
-	out := map[string][]contract.Record{
-		"temperature": {},
-		"power":       {},
-		"fan":         {},
-	}
-	for _, line := range strings.Split(sdr, "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-		fields := strings.Split(line, "|")
-		if len(fields) < 2 {
-			continue
-		}
-		name := strings.TrimSpace(fields[0])
-		reading := strings.TrimSpace(fields[len(fields)-1])
-		cat := sensorCategory(name, reading)
-		if cat == "" {
-			continue
-		}
-		out[cat] = append(out[cat], contract.Record{
-			"name":    contract.NewMeasurement(name, "", "real", contract.StatusOK, ""),
-			"reading": contract.NewMeasurement(reading, "", "real", contract.StatusOK, ""),
-		})
-	}
-	return out
-}
-
-// sensorCategory 依据传感器名与读数把 sdr 条目归类。
-func sensorCategory(name, reading string) string {
-	n := strings.ToLower(name)
-	r := strings.ToLower(reading)
-	switch {
-	case strings.Contains(r, "degrees c") || strings.Contains(n, "temp"):
-		return "temperature"
-	case strings.Contains(r, "rpm") || strings.Contains(n, "fan"):
-		return "fan"
-	case strings.Contains(r, "watt") || strings.Contains(n, "power"):
-		return "power"
-	}
-	return ""
 }
 
 // bmcMissingTool 构造 ipmitool 缺失时的模块级 error 结果。
@@ -106,8 +68,9 @@ func bmcMissingTool() *contract.Module {
 		Data: map[string]any{
 			"controller": errLeaf(),
 			"firmware":   errLeaf(),
-			"sensors":    map[string][]contract.Record{"temperature": {}, "power": {}, "fan": {}},
+			"sensors":    errLeaf(),
 			"sel_log":    errLeaf(),
+			"fru":        errLeaf(),
 		},
 	}
 }
@@ -135,26 +98,39 @@ func (BMC) Collect(ctx context.Context, mode contract.Mode) (*contract.Module, e
 	if err != nil {
 		warnings = append(warnings, "ipmitool sel elist 失败: "+err.Error())
 	}
+	fru, err := run(ctx, "ipmitool", "fru", "print")
+	if err != nil {
+		warnings = append(warnings, "ipmitool fru print 失败: "+err.Error())
+	}
 
-	m := parseBMC(mcInfo, sdr, sel)
+	m := parseBMC(mcInfo, sdr, sel, fru)
 	m.Warnings = append(m.Warnings, warnings...)
 	return m, nil
 }
 
 // mockModule 返回固定的 BMC 样例。
 func (BMC) mockModule() *contract.Module {
-	sensors := map[string][]contract.Record{
-		"temperature": {{"name": contract.NewMeasurement("CPU1 Temp", "", "mock", contract.StatusOK, ""), "reading": contract.NewMeasurement("42 degrees C", "", "mock", contract.StatusOK, "")}},
-		"fan":         {{"name": contract.NewMeasurement("FAN1", "", "mock", contract.StatusOK, ""), "reading": contract.NewMeasurement("7000 RPM", "", "mock", contract.StatusOK, "")}},
-		"power":       {{"name": contract.NewMeasurement("PS1 Input Power", "", "mock", contract.StatusOK, ""), "reading": contract.NewMeasurement("120 Watts", "", "mock", contract.StatusOK, "")}},
-	}
+	sensors := "CPU1 Temp        | 04h | ok  |  3.1 | 42 degrees C\n" +
+		"CPU2 Temp        | 05h | ok  |  3.2 | 38 degrees C\n" +
+		"FAN1             | 41h | ok  | 29.1 | 7000 RPM\n" +
+		"PS1 Input Power  | 2Ch | ok  | 10.1 | 120 Watts"
+	selLog := "   1 | 12/16/2026 | 00:04:02 | Power Unit #0 | Power off/down | Asserted\n" +
+		"   2 | 12/15/2026 | 19:05:47 | System Event | Undetermined | Asserted"
+	fru := "FRU Device Description : Builtin FRU Device (ID 0)\n" +
+		" Board Mfg             : Supermicro\n" +
+		" Board Product         : X11DPH-T\n" +
+		" Board Serial          : MOCK-BOARD-SERIAL\n" +
+		" Product Manufacturer  : Supermicro\n" +
+		" Product Name          : X11DPH-T\n" +
+		" Product Serial        : MOCK-SYSTEM-SERIAL"
 	return &contract.Module{
 		Status: contract.ModuleOK,
 		Data: map[string]any{
 			"controller": contract.NewMeasurement("Supermicro X11DPH-T", "", "mock", contract.StatusOK, ""),
 			"firmware":   contract.NewMeasurement("1.23", "", "mock", contract.StatusOK, ""),
-			"sensors":    sensors,
-			"sel_log":    contract.NewMeasurement("2 entries", "", "mock", contract.StatusOK, ""),
+			"sensors":    contract.NewMeasurement(sensors, "", "mock", contract.StatusOK, ""),
+			"sel_log":    contract.NewMeasurement(selLog, "", "mock", contract.StatusOK, ""),
+			"fru":        contract.NewMeasurement(fru, "", "mock", contract.StatusOK, ""),
 		},
 	}
 }

@@ -814,38 +814,24 @@ func renderBMC(w io.Writer, data map[string]any) {
 		[][]string{{dataCell(data, "controller"), dataCell(data, "firmware")}},
 	)
 
-	if sensors, ok := data["sensors"].(map[string][]contract.Record); ok {
-		cats := make([]string, 0, len(sensors))
-		for cat := range sensors {
-			cats = append(cats, cat)
+	for _, sec := range []struct {
+		key, title string
+	}{
+		{"sensors", "sensors"},
+		{"sel_log", "sel_log"},
+		{"fru", "fru"},
+	} {
+		m, ok := data[sec.key].(contract.Measurement)
+		if !ok || m.Status != contract.StatusOK || m.Value == nil {
+			continue
 		}
-		sort.Strings(cats)
-		for _, cat := range cats {
-			recs := sensors[cat]
-			if len(recs) == 0 {
-				continue
-			}
-			fmt.Fprintln(w)
-			fmt.Fprintf(w, "[%s]\n", cat)
-			rows := make([][]string, 0, len(recs))
-			for _, r := range recs {
-				rows = append(rows, []string{
-					recordCell(r, "name"),
-					recordCell(r, "reading"),
-				})
-			}
-			writeTable(w, []string{"NAME", "READING"}, rows)
+		text := strings.TrimRight(fmt.Sprintf("%v", m.Value), "\n")
+		if strings.TrimSpace(text) == "" {
+			continue
 		}
-	}
-
-	if sel, ok := data["sel_log"].(contract.Measurement); ok &&
-		sel.Status == contract.StatusOK && sel.Value != nil {
-		text := strings.TrimRight(fmt.Sprintf("%v", sel.Value), "\n")
-		if strings.TrimSpace(text) != "" {
-			fmt.Fprintln(w)
-			fmt.Fprintln(w, "[sel_log]")
-			fmt.Fprintln(w, text)
-		}
+		fmt.Fprintln(w)
+		fmt.Fprintf(w, "[%s]\n", sec.title)
+		fmt.Fprintln(w, text)
 	}
 }
 

@@ -163,6 +163,8 @@ aisuan/
 | 电源（PSU） | psus(slot / name / manufacturer / serial / revision / type / max_power / status / plugged / hot_replaceable) | 通过 `dmidecode -t 39` 采集；无 System Power Supply 条目时记为缺失 |
 
 > 多设备模块（内存、磁盘、网卡、GPU、电源）在 `data` 里用列表字段承载：内存 `dimms`、磁盘 `disks`、网卡 `interfaces`、GPU `gpus`、电源 `psus`，每个列表元素是一条 `record`（`map[string]measurement`），另配总量字段（如 `total_modules` / `total_capacity`）。见 1.2。
+>
+> **GPU 物理槽位说明**：PCIe 可插拔显卡和 NVLink 基板模组均没有通用的物理槽位查询命令；GPU 侧以 `pci_bus_id`（BDF）作为定位标识，不新增物理槽位字段（`dmidecode -t 9`、`/sys/bus/pci/slots`、`lspci`、`nvidia-smi platform.*` 仅为平台侧间接信息，不保证可用）。
 
 ### 2. 状态机（含合法迁移表）
 

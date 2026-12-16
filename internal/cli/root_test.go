@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"aisuan/internal/collector"
@@ -93,7 +94,7 @@ func TestPSUMockOutput(t *testing.T) {
 	if code != contract.ExitOK {
 		t.Fatalf("--psu --mock --no-pager exit = %d, want 0; output=%s", code, out)
 	}
-	for _, want := range []string{"=== psu ===", "SLOT", "NAME", "MANUFACTURER", "PSU1", "CRPS2700D2", "2700 W"} {
+	for _, want := range []string{"══════ 电源信息（PSU）══════", "插槽", "名称", "制造商", "PSU1", "CRPS2700D2", "2700 W"} {
 		if !bytes.Contains([]byte(out), []byte(want)) {
 			t.Errorf("--psu output missing %q:\n%s", want, out)
 		}
@@ -127,29 +128,82 @@ func TestCollectReportMockSource(t *testing.T) {
 	}
 }
 
+func TestChineseMockTables(t *testing.T) {
+	code, out := runCLI("--all", "--mock", "--no-pager")
+	if code != contract.ExitOK {
+		t.Fatalf("--all --mock exit = %d, want 0; output=%s", code, out)
+	}
+	hasInOrder(t, out,
+		"\x1b[1;93m══════ 带外管理信息（BMC）══════\x1b[0m",
+		"\x1b[1;93m══════ 处理器信息（CPU）══════\x1b[0m",
+		"\x1b[1;93m══════ 磁盘信息（Disk）══════\x1b[0m",
+		"\x1b[1;93m══════ 显卡信息（GPU）══════\x1b[0m",
+		"\x1b[1;93m══════ 内存信息（Memory）══════\x1b[0m",
+		"\x1b[1;93m══════ 主板信息（Motherboard）══════\x1b[0m",
+		"\x1b[1;93m══════ 网卡信息（Network）══════\x1b[0m",
+		"\x1b[1;93m══════ 电源信息（PSU）══════\x1b[0m",
+		"\x1b[1;93m══════ 阵列卡信息（RAID）══════\x1b[0m",
+	)
+	width := 0
+	for i, line := range strings.Split(out, "\n") {
+		if strings.HasPrefix(line, "┌") {
+			if width != 0 {
+				t.Errorf("line %d starts a table before the previous table ended", i+1)
+			}
+			width = visibleWidth(line)
+			continue
+		}
+		if width == 0 {
+			continue
+		}
+		if got := visibleWidth(line); got != width {
+			t.Errorf("table line %d visible width = %d, want %d: %s", i+1, got, width, line)
+		}
+		if strings.HasPrefix(line, "└") {
+			width = 0
+		}
+	}
+	if width != 0 {
+		t.Error("last table has no bottom border")
+	}
+}
+
 func TestGPUSubcommandSections(t *testing.T) {
+	const title = "══════ 显卡信息（GPU）══════"
+	code, full := runCLI("--gpu", "--mock")
+	if code != contract.ExitOK {
+		t.Fatalf("--gpu --mock exit = %d, want 0; output=%s", code, full)
+	}
 	cases := []struct {
 		section string
-		want    string
+		want    []string
 		forbid  string
 	}{
-		{"info", "$ nvidia-smi -q", "$ nvidia-smi -q -d ECC"},
-		{"ecc", "$ nvidia-smi -q -d ECC", "$ nvidia-smi topo -m"},
-		{"nvlink", "$ nvidia-smi nvlink --status", "$ nvidia-smi topo -p2p p"},
-		{"topo", "$ nvidia-smi topo -m", "$ nvidia-smi nvlink --status"},
-		{"p2p", "$ nvidia-smi topo -p2p p", "$ nvidia-smi -q -d ECC"},
+		{"info", []string{"── 基本信息 ──", "$ nvidia-smi --query-gpu=", "── PCIe 链路信息 ──", "$ nvidia-smi -q"}, "$ nvidia-smi -q -d ECC"},
+		{"ecc", []string{"── ECC 错误统计 ──", "$ nvidia-smi -q -d ECC"}, "$ nvidia-smi topo -m"},
+		{"nvlink", []string{"── NVLink 链路状态 ──", "$ nvidia-smi nvlink --status"}, "$ nvidia-smi topo -p2p p"},
+		{"topo", []string{"── GPU 互联拓扑 ──", "$ nvidia-smi topo -m"}, "$ nvidia-smi nvlink --status"},
+		{"p2p", []string{"── PCIe P2P 通信矩阵 ──", "$ nvidia-smi topo -p2p p", "── NVLink P2P 通信矩阵 ──", "$ nvidia-smi topo -p2p n"}, "$ nvidia-smi -q -d ECC"},
 	}
 	for _, c := range cases {
-		code, out := runCLI("gpu", c.section, "--mock")
-		if code != contract.ExitOK {
-			t.Errorf("gpu %s --mock exit = %d, want 0; output=%s", c.section, code, out)
-		}
-		if !bytes.Contains([]byte(out), []byte(c.want)) {
-			t.Errorf("gpu %s output missing %q:\n%s", c.section, c.want, out)
-		}
-		if bytes.Contains([]byte(out), []byte(c.forbid)) {
-			t.Errorf("gpu %s output should not contain %q:\n%s", c.section, c.forbid, out)
-		}
+		t.Run(c.section, func(t *testing.T) {
+			code, out := runCLI("gpu", c.section, "--mock")
+			if code != contract.ExitOK {
+				t.Fatalf("gpu %s --mock exit = %d, want 0; output=%s", c.section, code, out)
+			}
+			hasInOrder(t, stripANSI(out), append([]string{title}, c.want...)...)
+			if strings.Contains(out, c.forbid) {
+				t.Errorf("gpu %s output should not contain %q:\n%s", c.section, c.forbid, out)
+			}
+			moduleLine, body, _ := strings.Cut(out, "\n")
+			fullModuleLine, _, _ := strings.Cut(full, "\n")
+			if moduleLine != fullModuleLine || !strings.Contains(full, body) {
+				t.Errorf("gpu %s differs from the matching section of --gpu:\n%s", c.section, out)
+			}
+			for i := 0; i < len(c.want); i += 2 {
+				hasInOrder(t, out, "\x1b[1;97m"+c.want[i]+"\x1b[0m\n\x1b[90m原始命令 $ "+strings.TrimPrefix(c.want[i+1], "$ "))
+			}
+		})
 	}
 }
 

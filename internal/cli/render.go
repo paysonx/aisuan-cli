@@ -33,14 +33,10 @@ func renderReport(w io.Writer, r *contract.Report) {
 
 func renderModule(w io.Writer, name string, m *contract.Module) {
 	if m == nil {
-		fmt.Fprintf(w, "=== %s === [%s]\n", name, contract.ModuleMissing.Label())
+		writeModuleTitle(w, name, contract.ModuleMissing)
 		return
 	}
-	if m.Status == contract.ModuleOK {
-		fmt.Fprintf(w, "=== %s ===\n", name)
-	} else {
-		fmt.Fprintf(w, "=== %s === [%s]\n", name, m.Status.Label())
-	}
+	writeModuleTitle(w, name, m.Status)
 
 	if m.Status == contract.ModuleOK || hasOKMeasurement(m.Data) {
 		data := m.Data
@@ -137,8 +133,6 @@ func errorDetails(v any) []string {
 	return out
 }
 
-const headerStyle = "\x1b[1;36m"
-
 // writeTable 输出 Unicode 细线边框表格（列宽按内容自动计算，表头加粗高亮）。
 func writeTable(w io.Writer, headers []string, rows [][]string) {
 	writeTableWithFooters(w, headers, rows, nil)
@@ -206,7 +200,7 @@ func writeTableWithFooters(w io.Writer, headers []string, rows [][]string, foote
 	fmt.Fprint(w, "│")
 	for i, h := range headers {
 		pad := widths[i] - visibleWidth(h)
-		fmt.Fprintf(w, " %s%s\x1b[0m%s │", headerStyle, h, strings.Repeat(" ", pad))
+		fmt.Fprintf(w, " %s%s%s%s │", headerStyle, h, resetStyle, strings.Repeat(" ", pad))
 	}
 	fmt.Fprintln(w)
 	border("├", "┼", "┤")
@@ -431,7 +425,7 @@ func renderCPU(w io.Writer, data map[string]any) {
 		})
 	}
 	writeTable(w,
-		[]string{"SOCKET", "MODEL", "CORES", "THREADS", "MAX_MHZ", "MIN_MHZ"},
+		[]string{"插槽", "处理器型号", "每路核心数", "每核线程数", "最高频率 (MHz)", "最低频率 (MHz)"},
 		rows,
 	)
 }
@@ -451,10 +445,10 @@ func renderMemory(w io.Writer, data map[string]any) {
 		})
 	}
 	writeTableWithFooters(w,
-		[]string{"SLOT", "TYPE", "CAPACITY", "SPEED", "PART_NUMBER", "SERIAL", "VENDOR"},
+		[]string{"插槽", "类型", "容量", "速率", "部件编号", "序列号", "厂商"},
 		rows,
 		[][]string{
-			{"个数", dataCell(data, "total_modules")},
+			{"已安装条数", dataCell(data, "total_modules")},
 			{"总容量", dataUnitCell(data, "total_capacity")},
 		},
 	)
@@ -490,11 +484,13 @@ func renderDisk(w io.Writer, data map[string]any) {
 			recordCell(d, "smart_errors"),
 		})
 	}
-	writeTable(w, []string{"NAME", "MODEL", "SERIAL", "SIZE", "TRAN", "REV"}, rows)
+	writeSection(w, "基本信息")
+	writeTable(w, []string{"设备名", "型号", "序列号", "容量", "传输接口", "固件版本"}, rows)
 	if haveSMART {
 		fmt.Fprintln(w)
+		writeSection(w, "SMART 统计")
 		writeTable(w,
-			[]string{"NAME", "POWER_ON_HOURS", "TEMPERATURE", "SMART_ERRORS"},
+			[]string{"设备名", "通电时间", "温度", "SMART 错误数"},
 			smartRows,
 		)
 	}
@@ -512,11 +508,13 @@ func renderNetwork(w io.Writer, data map[string]any) {
 			recordCell(d, "pcie_speed"),
 		})
 	}
-	writeTable(w, []string{"NAME", "LINK_SPEED", "SERIAL", "PCIE_BANDWIDTH", "PCIE_SPEED"}, rows)
+	writeSection(w, "基本信息")
+	writeTable(w, []string{"网络接口", "链路速率", "永久 MAC", "PCIe 链路上限", "PCIe 当前链路"}, rows)
 
 	fmt.Fprintln(w)
+	writeSection(w, "ConnectX 网卡统计")
 	writeTable(w,
-		[]string{"CX_COUNT", "CX_FUNCTION_COUNT"},
+		[]string{"ConnectX 网卡数", "ConnectX PCI 功能数"},
 		[][]string{{dataCell(data, "cx_count"), dataCell(data, "cx_function_count")}},
 	)
 
@@ -533,7 +531,8 @@ func renderNetwork(w io.Writer, data map[string]any) {
 				recordCell(n, "link_speed"),
 			})
 		}
-		writeTable(w, []string{"PCI_ADDRESS", "MODEL", "VENDOR", "INTERFACE", "LINK_SPEED"}, nrows)
+		writeSection(w, "PCI 网卡列表")
+		writeTable(w, []string{"PCI 地址", "型号", "厂商", "网络接口", "链路速率"}, nrows)
 	}
 }
 
@@ -546,18 +545,16 @@ func renderGPUSection(w io.Writer, section string, data map[string]any) {
 	case "ecc":
 		renderGPUECC(w, gpus)
 	case "nvlink":
-		fmt.Fprintln(w, "$ nvidia-smi nvlink --status")
-		renderRawMeasurement(w, data, "nvlink_status")
+		renderGPUNVLink(w, data)
 	case "topo":
-		fmt.Fprintln(w, "$ nvidia-smi topo -m")
-		renderTopology(w, data)
+		renderGPUTopo(w, data)
 	case "p2p":
 		renderGPUP2P(w, data)
 	}
 }
 
 func renderGPUInfo(w io.Writer, gpus []contract.Record) {
-	fmt.Fprintln(w, "$ nvidia-smi --query-gpu=index,name,pci.bus_id,serial,memory.total,power.draw,power.max_limit,temperature.gpu,vbios_version,ecc.mode.current --format=csv,noheader")
+	writeGPUSection(w, "基本信息", "nvidia-smi --query-gpu=index,name,pci.bus_id,serial,memory.total,power.draw,power.max_limit,temperature.gpu,vbios_version,ecc.mode.current --format=csv,noheader")
 	rows := make([][]string, 0, len(gpus))
 	for _, g := range gpus {
 		rows = append(rows, []string{
@@ -574,10 +571,10 @@ func renderGPUInfo(w io.Writer, gpus []contract.Record) {
 			recordCell(g, "ecc_status"),
 		})
 	}
-	writeTable(w, []string{"IDX", "NAME", "SERIAL", "PCI", "MEM", "PWR", "MAX_PWR", "TEMP", "VBIOS", "IMAGE", "ECC"}, rows)
+	writeTable(w, []string{"卡号", "型号", "序列号", "PCI 总线地址", "显存容量", "当前功耗", "功耗上限", "温度", "VBIOS 版本", "镜像版本", "ECC 状态"}, rows)
 
 	fmt.Fprintln(w)
-	fmt.Fprintln(w, "$ nvidia-smi -q")
+	writeGPUSection(w, "PCIe 链路信息", "nvidia-smi -q")
 	qRows := make([][]string, 0, len(gpus))
 	for _, g := range gpus {
 		qRows = append(qRows, []string{
@@ -588,7 +585,7 @@ func renderGPUInfo(w io.Writer, gpus []contract.Record) {
 			recordCell(g, "pcie_link_width_current"),
 		})
 	}
-	writeTable(w, []string{"IDX", "PCIE_GEN_MAX", "PCIE_GEN_CUR", "LINK_WIDTH_MAX", "LINK_WIDTH_CUR"}, qRows)
+	writeTable(w, []string{"卡号", "PCIe 最高代际", "PCIe 当前代际", "链路最大宽度", "链路当前宽度"}, qRows)
 }
 
 // shortPCIBusID 去掉 PCI 地址中全 0 的 domain 前缀（如 00000000:01:00.0 -> 01:00.0）。
@@ -607,25 +604,25 @@ func shortPCIBusID(s string) string {
 }
 
 func renderGPUECC(w io.Writer, gpus []contract.Record) {
-	fmt.Fprintln(w, "$ nvidia-smi -q -d ECC")
+	writeGPUSection(w, "ECC 错误统计", "nvidia-smi -q -d ECC")
 	renderECC(w, gpus)
 }
 
 func renderGPUTopo(w io.Writer, data map[string]any) {
-	fmt.Fprintln(w, "$ nvidia-smi topo -m")
+	writeGPUSection(w, "GPU 互联拓扑", "nvidia-smi topo -m")
 	renderTopology(w, data)
 }
 
 func renderGPUNVLink(w io.Writer, data map[string]any) {
-	fmt.Fprintln(w, "$ nvidia-smi nvlink --status")
+	writeGPUSection(w, "NVLink 链路状态", "nvidia-smi nvlink --status")
 	renderRawMeasurement(w, data, "nvlink_status")
 }
 
 func renderGPUP2P(w io.Writer, data map[string]any) {
-	fmt.Fprintln(w, "$ nvidia-smi topo -p2p p")
+	writeGPUSection(w, "PCIe P2P 通信矩阵", "nvidia-smi topo -p2p p")
 	renderRawMeasurement(w, data, "p2p_pcie")
 	fmt.Fprintln(w)
-	fmt.Fprintln(w, "$ nvidia-smi topo -p2p n")
+	writeGPUSection(w, "NVLink P2P 通信矩阵", "nvidia-smi topo -p2p n")
 	renderRawMeasurement(w, data, "p2p_nvlink")
 }
 
@@ -663,19 +660,12 @@ func renderGPU(w io.Writer, data map[string]any) {
 		return
 	}
 
-	renderGPUInfo(w, gpus)
-
-	fmt.Fprintln(w)
-	renderGPUECC(w, gpus)
-
-	fmt.Fprintln(w)
-	renderGPUTopo(w, data)
-
-	fmt.Fprintln(w)
-	renderGPUNVLink(w, data)
-
-	fmt.Fprintln(w)
-	renderGPUP2P(w, data)
+	for i, section := range []string{"info", "ecc", "topo", "nvlink", "p2p"} {
+		if i > 0 {
+			fmt.Fprintln(w)
+		}
+		renderGPUSection(w, section, data)
+	}
 }
 
 // eccTreeRow 描述 `nvidia-smi -q -d ECC` 固定参数树中的一行。
@@ -687,37 +677,37 @@ type eccTreeRow struct {
 }
 
 var eccTreeRows = []eccTreeRow{
-	{"ECC Mode", "", 0},
-	{"Current", "ecc_mode_current", 1},
-	{"Pending", "ecc_mode_pending", 1},
-	{"ECC Errors", "", 0},
-	{"Volatile", "", 1},
-	{"SRAM Correctable", "ecc_volatile_sram_correctable", 2},
-	{"SRAM Uncorrectable Parity", "ecc_volatile_sram_uncorrectable_parity", 2},
-	{"SRAM Uncorrectable SEC-DED", "ecc_volatile_sram_uncorrectable_sec_ded", 2},
-	{"DRAM Correctable", "ecc_volatile_dram_correctable", 2},
-	{"DRAM Uncorrectable", "ecc_volatile_dram_uncorrectable", 2},
-	{"Aggregate", "", 1},
-	{"SRAM Correctable", "ecc_aggregate_sram_correctable", 2},
-	{"SRAM Uncorrectable Parity", "ecc_aggregate_sram_uncorrectable_parity", 2},
-	{"SRAM Uncorrectable SEC-DED", "ecc_aggregate_sram_uncorrectable_sec_ded", 2},
-	{"DRAM Correctable", "ecc_aggregate_dram_correctable", 2},
-	{"DRAM Uncorrectable", "ecc_aggregate_dram_uncorrectable", 2},
-	{"SRAM Threshold Exceeded", "ecc_aggregate_sram_threshold_exceeded", 2},
-	{"Aggregate Uncorrectable SRAM Sources", "", 1},
+	{"ECC 模式", "", 0},
+	{"当前模式", "ecc_mode_current", 1},
+	{"待生效模式", "ecc_mode_pending", 1},
+	{"ECC 错误", "", 0},
+	{"本次运行（Volatile）", "", 1},
+	{"SRAM 可纠正错误", "ecc_volatile_sram_correctable", 2},
+	{"SRAM 不可纠正错误（Parity）", "ecc_volatile_sram_uncorrectable_parity", 2},
+	{"SRAM 不可纠正错误（SEC-DED）", "ecc_volatile_sram_uncorrectable_sec_ded", 2},
+	{"DRAM 可纠正错误", "ecc_volatile_dram_correctable", 2},
+	{"DRAM 不可纠正错误", "ecc_volatile_dram_uncorrectable", 2},
+	{"累计（Aggregate）", "", 1},
+	{"SRAM 可纠正错误", "ecc_aggregate_sram_correctable", 2},
+	{"SRAM 不可纠正错误（Parity）", "ecc_aggregate_sram_uncorrectable_parity", 2},
+	{"SRAM 不可纠正错误（SEC-DED）", "ecc_aggregate_sram_uncorrectable_sec_ded", 2},
+	{"DRAM 可纠正错误", "ecc_aggregate_dram_correctable", 2},
+	{"DRAM 不可纠正错误", "ecc_aggregate_dram_uncorrectable", 2},
+	{"SRAM 错误超过阈值", "ecc_aggregate_sram_threshold_exceeded", 2},
+	{"累计不可纠正 SRAM 错误来源（Aggregate）", "", 1},
 	{"SRAM L2", "ecc_aggregate_sram_sources_l2", 2},
 	{"SRAM SM", "ecc_aggregate_sram_sources_sm", 2},
-	{"SRAM Microcontroller", "ecc_aggregate_sram_sources_microcontroller", 2},
-	{"SRAM PCIE", "ecc_aggregate_sram_sources_pcie", 2},
-	{"SRAM Other", "ecc_aggregate_sram_sources_other", 2},
-	{"Channel Repair Pending", "ecc_channel_repair_pending", 1},
-	{"TPC Repair Pending", "ecc_tpc_repair_pending", 1},
-	{"Unrepairable Memory", "ecc_unrepairable_memory", 1},
+	{"SRAM 微控制器", "ecc_aggregate_sram_sources_microcontroller", 2},
+	{"SRAM PCIe", "ecc_aggregate_sram_sources_pcie", 2},
+	{"SRAM 其他", "ecc_aggregate_sram_sources_other", 2},
+	{"待修复通道", "ecc_channel_repair_pending", 1},
+	{"待修复 TPC", "ecc_tpc_repair_pending", 1},
+	{"不可修复显存", "ecc_unrepairable_memory", 1},
 }
 
 // renderECC 输出嵌套 ECC 参数树表格：行是固定参数层级，列是每张 GPU。
 func renderECC(w io.Writer, gpus []contract.Record) {
-	headers := []string{"ECC PARAMETER"}
+	headers := []string{"ECC 参数"}
 	for i, g := range gpus {
 		idx := recordCell(g, "index")
 		if idx == "" || idx == "-" {
@@ -781,7 +771,7 @@ func renderTopology(w io.Writer, data map[string]any) {
 		headerCells = append([]string{""}, headerCells...)
 	}
 	var keep []int
-	headers := []string{"GPU"}
+	headers := []string{"设备"}
 	for i, h := range headerCells {
 		h = strings.TrimSpace(h)
 		if topoColRE.MatchString(h) {
@@ -826,17 +816,18 @@ func stripANSI(s string) string {
 }
 
 func renderBMC(w io.Writer, data map[string]any) {
+	writeSection(w, "基本信息")
 	writeTable(w,
-		[]string{"CONTROLLER", "FIRMWARE"},
+		[]string{"控制器", "固件版本"},
 		[][]string{{dataCell(data, "controller"), dataCell(data, "firmware")}},
 	)
 
 	for _, sec := range []struct {
 		key, title string
 	}{
-		{"sensors", "sensors"},
-		{"sel_log", "sel_log"},
-		{"fru", "fru"},
+		{"sensors", "传感器"},
+		{"sel_log", "系统事件日志（SEL）"},
+		{"fru", "现场可更换单元（FRU）"},
 	} {
 		m, ok := data[sec.key].(contract.Measurement)
 		if !ok || m.Status != contract.StatusOK || m.Value == nil {
@@ -847,14 +838,15 @@ func renderBMC(w io.Writer, data map[string]any) {
 			continue
 		}
 		fmt.Fprintln(w)
-		fmt.Fprintf(w, "[%s]\n", sec.title)
+		writeSection(w, sec.title)
 		fmt.Fprintln(w, text)
 	}
 }
 
 func renderRAID(w io.Writer, data map[string]any) {
+	writeSection(w, "基本信息")
 	writeTable(w,
-		[]string{"CONTROLLER_MODEL", "FIRMWARE", "RAID_LEVEL", "HEALTH"},
+		[]string{"控制器型号", "固件版本", "RAID 级别", "健康状态"},
 		[][]string{{
 			dataCell(data, "controller_model"),
 			dataCell(data, "firmware"),
@@ -876,7 +868,8 @@ func renderRAID(w io.Writer, data map[string]any) {
 				recordCell(v, "name"),
 			})
 		}
-		writeTable(w, []string{"VD_ID", "RAID_LEVEL", "STATE", "SIZE", "NAME"}, rows)
+		writeSection(w, "逻辑盘")
+		writeTable(w, []string{"逻辑盘编号", "RAID 级别", "状态", "容量", "名称"}, rows)
 	}
 
 	pds := dataRecordSlice(data, "physical_drives")
@@ -891,13 +884,14 @@ func renderRAID(w io.Writer, data map[string]any) {
 				recordCell(p, "model"),
 			})
 		}
-		writeTable(w, []string{"SLOT", "STATE", "SIZE", "MODEL"}, rows)
+		writeSection(w, "物理盘")
+		writeTable(w, []string{"插槽", "状态", "容量", "型号"}, rows)
 	}
 }
 
 func renderMotherboard(w io.Writer, data map[string]any) {
 	writeTable(w,
-		[]string{"SERIAL", "VENDOR", "BIOS_VERSION"},
+		[]string{"序列号", "厂商", "BIOS 版本"},
 		[][]string{{
 			dataCell(data, "serial"),
 			dataCell(data, "vendor"),
@@ -924,7 +918,7 @@ func renderPSU(w io.Writer, data map[string]any) {
 		})
 	}
 	writeTable(w,
-		[]string{"SLOT", "NAME", "MANUFACTURER", "SERIAL", "REVISION", "TYPE", "MAX_POWER", "STATUS", "PLUGGED", "HOT_REPLACEABLE"},
+		[]string{"插槽", "名称", "制造商", "序列号", "修订版本", "类型", "最大功率", "状态", "已插入", "支持热更换"},
 		rows,
 	)
 }
@@ -944,7 +938,7 @@ func renderFallback(w io.Writer, data map[string]any) {
 			rows = append(rows, []string{k, fmt.Sprintf("%v", data[k])})
 		}
 	}
-	writeTable(w, []string{"FIELD", "VALUE"}, rows)
+	writeTable(w, []string{"字段", "值"}, rows)
 }
 
 // hasOKMeasurement 判断数据树中是否至少存在一个 StatusOK 的叶子。
@@ -1003,5 +997,6 @@ func renderToolchain(w io.Writer, tools map[string]contract.ToolInfo) {
 		}
 		rows = append(rows, []string{name, present, info.Version})
 	}
-	writeTable(w, []string{"TOOL", "PRESENT", "VERSION"}, rows)
+	writeSection(w, "工具探测")
+	writeTable(w, []string{"工具", "是否可用", "版本"}, rows)
 }

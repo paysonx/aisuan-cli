@@ -320,14 +320,10 @@ func copyGPUDataKeys(dst, src map[string]any, keys ...string) {
 // renderGPUModuleSection 输出 GPU 模块头、指定分区内容与告警。
 func renderGPUModuleSection(w io.Writer, m *contract.Module, section string) {
 	if m == nil {
-		fmt.Fprintf(w, "=== gpu === [%s]\n", contract.ModuleMissing.Label())
+		writeModuleTitle(w, "gpu", contract.ModuleMissing)
 		return
 	}
-	if m.Status == contract.ModuleOK {
-		fmt.Fprintln(w, "=== gpu ===")
-	} else {
-		fmt.Fprintf(w, "=== gpu === [%s]\n", m.Status.Label())
-	}
+	writeModuleTitle(w, "gpu", m.Status)
 	if m.Status == contract.ModuleOK || hasOKMeasurement(m.Data) {
 		data := m.Data
 		if data == nil {

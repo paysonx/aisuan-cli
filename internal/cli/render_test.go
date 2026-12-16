@@ -65,7 +65,7 @@ func TestRenderCPUHorizontal(t *testing.T) {
 		},
 	}
 	out := renderOne(t, "cpu", mod)
-	hasInOrder(t, out, "SOCKET", "MODEL", "CORES", "THREADS", "MAX_MHZ", "MIN_MHZ")
+	hasInOrder(t, out, "插槽", "处理器型号", "每路核心数", "每核线程数", "最高频率 (MHz)", "最低频率 (MHz)")
 	hasInOrder(t, out, "CPU0", "AMD Ryzen 9 9950X3D 16-Core Processor", "16", "2", "5752", "600")
 	hasInOrder(t, out, "CPU1", "-", "-", "-", "-", "-")
 	if strings.Contains(out, "base_clock_mhz") {
@@ -88,7 +88,7 @@ func TestRenderDiskHumanSize(t *testing.T) {
 		},
 	}
 	out := renderOne(t, "disk", mod)
-	hasInOrder(t, out, "NAME", "MODEL", "SERIAL", "SIZE", "TRAN", "REV")
+	hasInOrder(t, out, "设备名", "型号", "序列号", "容量", "传输接口", "固件版本")
 	if !strings.Contains(out, "238.5G") {
 		t.Errorf("output missing human size 238.5G:\n%s", out)
 	}
@@ -120,8 +120,10 @@ func TestRenderNetworkCXCards(t *testing.T) {
 		},
 	}
 	out := renderOne(t, "network", mod)
-	hasInOrder(t, out, "CX_COUNT", "CX_FUNCTION_COUNT")
-	hasInOrder(t, out, "PCI_ADDRESS", "MODEL", "VENDOR", "INTERFACE", "LINK_SPEED")
+	hasInOrder(t, out, "网络接口", "链路速率", "永久 MAC", "PCIe 链路上限", "PCIe 当前链路",
+		"enp6s0", "1000Mb/s", "48:5f:08:4d:1f:0d", "Width x4", "Width x1")
+	hasInOrder(t, out, "ConnectX 网卡数", "ConnectX PCI 功能数")
+	hasInOrder(t, out, "PCI 地址", "型号", "厂商", "网络接口", "链路速率")
 	if !strings.Contains(out, "01:00.0") || !strings.Contains(out, "ConnectX-5 Ex") {
 		t.Errorf("network output missing CX card:\n%s", out)
 	}
@@ -213,9 +215,9 @@ func TestRenderGPUTablesAndTopology(t *testing.T) {
 			t.Errorf("gpu output missing command %q:\n%s", want, out)
 		}
 	}
-	hasInOrder(t, out, "IDX", "NAME", "SERIAL", "PCI", "MEM", "PWR", "MAX_PWR", "TEMP", "VBIOS", "IMAGE", "ECC")
-	hasInOrder(t, out, "IDX", "PCIE_GEN_MAX", "PCIE_GEN_CUR", "LINK_WIDTH_MAX", "LINK_WIDTH_CUR")
-	hasInOrder(t, out, "ECC PARAMETER", "GPU0 01:00.0", "GPU1 02:00.0")
+	hasInOrder(t, out, "卡号", "型号", "序列号", "PCI 总线地址", "显存容量", "当前功耗", "功耗上限", "温度", "VBIOS 版本", "镜像版本", "ECC 状态")
+	hasInOrder(t, out, "卡号", "PCIe 最高代际", "PCIe 当前代际", "链路最大宽度", "链路当前宽度")
+	hasInOrder(t, out, "ECC 参数", "GPU0 01:00.0", "GPU1 02:00.0")
 	for _, want := range []string{"200.00 W", "250.00 W", "98.06.4E.40.88", "98.06.4E.40.89",
 		"G005.0000.98.01", "G005.0000.98.02"} {
 		if !strings.Contains(out, want) {
@@ -226,17 +228,17 @@ func TestRenderGPUTablesAndTopology(t *testing.T) {
 		t.Errorf("PCI display should trim all-zero domain prefix:\n%s", out)
 	}
 	hasInOrder(t, out,
-		"ECC Mode", "Current", "Pending",
-		"ECC Errors",
-		"Volatile",
-		"SRAM Correctable", "SRAM Uncorrectable Parity", "SRAM Uncorrectable SEC-DED",
-		"DRAM Correctable", "DRAM Uncorrectable",
-		"Aggregate",
-		"SRAM Correctable", "SRAM Uncorrectable Parity", "SRAM Uncorrectable SEC-DED",
-		"DRAM Correctable", "DRAM Uncorrectable", "SRAM Threshold Exceeded",
-		"Aggregate Uncorrectable SRAM Sources",
-		"SRAM L2", "SRAM SM", "SRAM Microcontroller", "SRAM PCIE", "SRAM Other",
-		"Channel Repair Pending", "TPC Repair Pending", "Unrepairable Memory")
+		"ECC 模式", "当前模式", "待生效模式",
+		"ECC 错误",
+		"本次运行（Volatile）",
+		"SRAM 可纠正错误", "SRAM 不可纠正错误（Parity）", "SRAM 不可纠正错误（SEC-DED）",
+		"DRAM 可纠正错误", "DRAM 不可纠正错误",
+		"累计（Aggregate）",
+		"SRAM 可纠正错误", "SRAM 不可纠正错误（Parity）", "SRAM 不可纠正错误（SEC-DED）",
+		"DRAM 可纠正错误", "DRAM 不可纠正错误", "SRAM 错误超过阈值",
+		"累计不可纠正 SRAM 错误来源（Aggregate）",
+		"SRAM L2", "SRAM SM", "SRAM 微控制器", "SRAM PCIe", "SRAM 其他",
+		"待修复通道", "待修复 TPC", "不可修复显存")
 	for _, old := range []string{"V_DRAM_CORR", "A_DRAM_CORR", "SRAM_THRESH", "CH_REPAIR"} {
 		if strings.Contains(out, old) {
 			t.Errorf("ECC output should use the tree table, not old header %q:\n%s", old, out)
@@ -299,12 +301,12 @@ func TestRenderGPUSections(t *testing.T) {
 	}{
 		{
 			section: "info",
-			want:    []string{"$ nvidia-smi --query-gpu=", "$ nvidia-smi -q", "IDX", "PCIE_GEN_MAX", "SERIAL", "VBIOS", "IMAGE"},
+			want:    []string{"$ nvidia-smi --query-gpu=", "$ nvidia-smi -q", "卡号", "PCIe 最高代际", "序列号", "VBIOS 版本", "镜像版本"},
 			forbid:  []string{"$ nvidia-smi -q -d ECC", "$ nvidia-smi nvlink --status", "$ nvidia-smi topo -m"},
 		},
 		{
 			section: "ecc",
-			want:    []string{"$ nvidia-smi -q -d ECC", "ECC PARAMETER", "ECC Mode"},
+			want:    []string{"$ nvidia-smi -q -d ECC", "ECC 参数", "ECC 模式"},
 			forbid:  []string{"$ nvidia-smi --query-gpu=", "$ nvidia-smi topo -m"},
 		},
 		{
@@ -389,11 +391,11 @@ func TestRenderGPUECCWithoutFieldsShowsDashes(t *testing.T) {
 	}
 	hasInOrder(t, out,
 		"$ nvidia-smi -q -d ECC",
-		"ECC PARAMETER", "GPU0 01:00.0",
-		"ECC Mode", "Current", "Pending",
-		"ECC Errors", "Volatile",
-		"Aggregate Uncorrectable SRAM Sources", "SRAM L2", "SRAM SM",
-		"Channel Repair Pending", "TPC Repair Pending", "Unrepairable Memory")
+		"ECC 参数", "GPU0 01:00.0",
+		"ECC 模式", "当前模式", "待生效模式",
+		"ECC 错误", "本次运行（Volatile）",
+		"累计不可纠正 SRAM 错误来源（Aggregate）", "SRAM L2", "SRAM SM",
+		"待修复通道", "待修复 TPC", "不可修复显存")
 }
 
 func TestRenderMemoryTotalsInSameTable(t *testing.T) {
@@ -413,9 +415,9 @@ func TestRenderMemoryTotalsInSameTable(t *testing.T) {
 	if got := strings.Count(out, "┌"); got != 1 {
 		t.Errorf("memory should render a single table, got %d:\n%s", got, out)
 	}
-	hasInOrder(t, out, "DIMMA1", "个数", "2", "总容量", "96 GB")
+	hasInOrder(t, out, "DIMMA1", "已安装条数", "2", "总容量", "96 GB")
 	if strings.Contains(out, "TOTAL_MODULES") || strings.Contains(out, "TOTAL_CAPACITY") {
-		t.Errorf("total labels should be 个数/总容量:\n%s", out)
+		t.Errorf("total labels should be 已安装条数/总容量:\n%s", out)
 	}
 	if strings.Count(out, "├") != 2 {
 		t.Errorf("expected a separator line before footer rows:\n%s", out)
@@ -470,7 +472,7 @@ func TestRenderModuleErrorDetail(t *testing.T) {
 		},
 	}
 	out := renderOne(t, "bmc", mod)
-	if !strings.Contains(out, "=== bmc === [失败]") {
+	if !strings.Contains(stripANSI(out), "══════ 带外管理信息（BMC）══════ [失败]") {
 		t.Errorf("missing failure header:\n%s", out)
 	}
 	if !strings.Contains(out, "ipmitool 未安装") {
@@ -501,8 +503,8 @@ func TestRenderPSU(t *testing.T) {
 	}
 	out := renderOne(t, "psu", mod)
 	for _, want := range []string{
-		"SLOT", "NAME", "MANUFACTURER", "SERIAL", "REVISION", "TYPE",
-		"MAX_POWER", "STATUS", "PLUGGED", "HOT_REPLACEABLE",
+		"插槽", "名称", "制造商", "序列号", "修订版本", "类型",
+		"最大功率", "状态", "已插入", "支持热更换",
 		"PSU1", "CRPS2700D2", "Great Wall", "2700 W", "Present, OK",
 	} {
 		if !strings.Contains(out, want) {
@@ -525,13 +527,22 @@ func TestRenderBMCRawSections(t *testing.T) {
 	}
 	out := renderOne(t, "bmc", mod)
 	for _, want := range []string{
-		"CONTROLLER", "FIRMWARE",
-		"[sensors]", "CPU1 Temp", "PS1 Status",
-		"[sel_log]", "Power Unit #0",
-		"[fru]", "Board Product",
+		"控制器", "固件版本",
+		"── 传感器 ──", "CPU1 Temp", "PS1 Status",
+		"── 系统事件日志（SEL） ──", "Power Unit #0",
+		"── 现场可更换单元（FRU） ──", "Board Product",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("bmc output missing %q:\n%s", want, out)
 		}
 	}
+}
+
+func TestRenderToolsAndFallbackHeaders(t *testing.T) {
+	var tools bytes.Buffer
+	renderToolchain(&tools, map[string]contract.ToolInfo{"test-tool": {Present: true, Version: "v1.2"}})
+	hasInOrder(t, tools.String(), "工具探测", "工具", "是否可用", "版本", "test-tool", "yes", "v1.2")
+
+	m := &contract.Module{Status: contract.ModuleOK, Data: map[string]any{"vendor_key": "Vendor value"}}
+	hasInOrder(t, renderOne(t, "custom", m), "══════ custom══════", "字段", "值", "vendor_key", "Vendor value")
 }

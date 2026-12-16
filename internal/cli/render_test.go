@@ -209,6 +209,106 @@ func TestRenderGPUTablesAndTopology(t *testing.T) {
 	}
 }
 
+func gpuSectionTestData() map[string]any {
+	g0 := contract.Record{
+		"index":            contract.NewMeasurement(0, "", "real", contract.StatusOK, ""),
+		"model":            contract.NewMeasurement("Mock GPU", "", "real", contract.StatusOK, ""),
+		"pci_bus_id":       contract.NewMeasurement("00000000:01:00.0", "", "real", contract.StatusOK, ""),
+		"memory":           contract.NewMeasurement("16311 MiB", "", "real", contract.StatusOK, ""),
+		"power":            contract.NewMeasurement("21.81 W", "", "real", contract.StatusOK, ""),
+		"temperature":      contract.NewMeasurement("30.78", "", "real", contract.StatusOK, ""),
+		"ecc_status":       contract.NewMeasurement("N/A", "", "real", contract.StatusOK, ""),
+		"pcie_info":        contract.NewMeasurement("Gen 5, Width 8x", "", "real", contract.StatusOK, ""),
+		"ecc_mode_current": contract.NewMeasurement("Enabled", "", "real", contract.StatusOK, ""),
+	}
+	return map[string]any{
+		"gpus": []contract.Record{g0},
+		"nvlink_topology": contract.NewMeasurement(
+			"\tGPU0\nGPU0\t X \n\nLegend:\n  X = Self\n", "", "real", contract.StatusOK, ""),
+		"nvlink_status": contract.NewMeasurement(
+			"GPU 00000000:01:00.0\n\t Link 0: 26.562 GB/s", "", "real", contract.StatusOK, ""),
+		"p2p_pcie":   contract.NewMeasurement("\tGPU0\nGPU0\t X \n", "", "real", contract.StatusOK, ""),
+		"p2p_nvlink": contract.NewMeasurement("\tGPU0\nGPU0\t X \n", "", "real", contract.StatusOK, ""),
+	}
+}
+
+func TestRenderGPUSections(t *testing.T) {
+	data := gpuSectionTestData()
+	cases := []struct {
+		section string
+		want    []string
+		forbid  []string
+	}{
+		{
+			section: "info",
+			want:    []string{"$ nvidia-smi --query-gpu=", "$ nvidia-smi -q", "IDX", "PCIE"},
+			forbid:  []string{"$ nvidia-smi -q -d ECC", "$ nvidia-smi nvlink --status", "$ nvidia-smi topo -m"},
+		},
+		{
+			section: "ecc",
+			want:    []string{"$ nvidia-smi -q -d ECC", "ECC PARAMETER", "ECC Mode"},
+			forbid:  []string{"$ nvidia-smi --query-gpu=", "$ nvidia-smi topo -m"},
+		},
+		{
+			section: "nvlink",
+			want:    []string{"$ nvidia-smi nvlink --status", "Link 0: 26.562 GB/s"},
+			forbid:  []string{"$ nvidia-smi -q -d ECC", "$ nvidia-smi topo -m"},
+		},
+		{
+			section: "topo",
+			want:    []string{"$ nvidia-smi topo -m", "GPU0"},
+			forbid:  []string{"$ nvidia-smi nvlink --status", "$ nvidia-smi -q -d ECC"},
+		},
+		{
+			section: "p2p",
+			want:    []string{"$ nvidia-smi topo -p2p p", "$ nvidia-smi topo -p2p n", "GPU0"},
+			forbid:  []string{"$ nvidia-smi nvlink --status", "$ nvidia-smi -q -d ECC"},
+		},
+	}
+	for _, c := range cases {
+		var buf bytes.Buffer
+		renderGPUSection(&buf, c.section, data)
+		out := buf.String()
+		for _, w := range c.want {
+			if !strings.Contains(out, w) {
+				t.Errorf("section %q output missing %q:\n%s", c.section, w, out)
+			}
+		}
+		for _, f := range c.forbid {
+			if strings.Contains(out, f) {
+				t.Errorf("section %q output should not contain %q:\n%s", c.section, f, out)
+			}
+		}
+	}
+}
+
+func TestRenderGPUSectionUnsupportedShowsLabelAndDetail(t *testing.T) {
+	data := gpuSectionTestData()
+	data["nvlink_status"] = contract.NewMeasurement(
+		nil, "", "real", contract.StatusUnsupported, "Device does not have or support Nvlink")
+	var buf bytes.Buffer
+	renderGPUSection(&buf, "nvlink", data)
+	out := buf.String()
+	for _, want := range []string{"$ nvidia-smi nvlink --status", "不支持", "Device does not have or support Nvlink"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("unsupported nvlink output missing %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestRenderGPUAllIncludesNewSections(t *testing.T) {
+	mod := &contract.Module{Status: contract.ModuleOK, Data: gpuSectionTestData()}
+	out := renderOne(t, "gpu", mod)
+	hasInOrder(t, out,
+		"$ nvidia-smi --query-gpu=",
+		"$ nvidia-smi -q",
+		"$ nvidia-smi -q -d ECC",
+		"$ nvidia-smi topo -m",
+		"$ nvidia-smi nvlink --status",
+		"$ nvidia-smi topo -p2p p",
+		"$ nvidia-smi topo -p2p n")
+}
+
 func TestRenderGPUECCWithoutFieldsShowsDashes(t *testing.T) {
 	mod := &contract.Module{
 		Status: contract.ModuleOK,

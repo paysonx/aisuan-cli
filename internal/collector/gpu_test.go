@@ -2,6 +2,7 @@ package collector
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -315,5 +316,69 @@ func TestGPUTopoFixtureShape(t *testing.T) {
 	}
 	if !header || !row || !legend {
 		t.Errorf("topo fixture shape: header=%v row=%v legend=%v", header, row, legend)
+	}
+}
+
+func TestGPUCommandMeasurement(t *testing.T) {
+	ok := rawCommandMeasurement(
+		"nvidia-smi nvlink --status",
+		"GPU 00000000:01:00.0\n\tLink 0: 26.562 GB/s\n",
+		nil,
+		"real",
+	)
+	if ok.Status != contract.StatusOK || ok.Source != "real" {
+		t.Fatalf("ok measurement = %+v, want ok/real", ok)
+	}
+	if text, _ := ok.Value.(string); !strings.Contains(text, "Link 0: 26.562 GB/s") {
+		t.Errorf("ok value = %v, want raw output trimmed", ok.Value)
+	}
+
+	unsupported := rawCommandMeasurement(
+		"nvidia-smi nvlink --status",
+		"Device does not have or support Nvlink\n",
+		nil,
+		"real",
+	)
+	if unsupported.Status != contract.StatusUnsupported {
+		t.Errorf("unsupported status = %q, want unsupported", unsupported.Status)
+	}
+	if unsupported.Value != nil {
+		t.Errorf("unsupported value = %v, want nil", unsupported.Value)
+	}
+	if !strings.Contains(unsupported.Detail, "Device does not have or support Nvlink") {
+		t.Errorf("unsupported detail = %q, want raw message", unsupported.Detail)
+	}
+
+	failed := rawCommandMeasurement("nvidia-smi nvlink --status", "", errors.New("nvidia-smi: boom"), "real")
+	if failed.Status != contract.StatusUnknown || failed.Value != nil {
+		t.Errorf("failed measurement = %+v, want unknown with nil value", failed)
+	}
+	if !strings.Contains(failed.Detail, "boom") {
+		t.Errorf("failed detail = %q, want error text", failed.Detail)
+	}
+
+	empty := rawCommandMeasurement("nvidia-smi topo -p2p p", " \n", nil, "real")
+	if empty.Status != contract.StatusUnknown {
+		t.Errorf("empty output status = %q, want unknown", empty.Status)
+	}
+}
+
+func TestGPUMockIncludesRawSections(t *testing.T) {
+	mod, err := (GPU{}).Collect(context.Background(), contract.ModeMock)
+	if err != nil {
+		t.Fatalf("Collect(mock) err = %v", err)
+	}
+	for _, key := range []string{"nvlink_status", "p2p_pcie", "p2p_nvlink"} {
+		m, ok := mod.Data[key].(contract.Measurement)
+		if !ok {
+			t.Errorf("mock missing %q measurement: %v", key, mod.Data[key])
+			continue
+		}
+		if m.Status != contract.StatusOK || m.Source != "mock" {
+			t.Errorf("mock %s = %+v, want ok/mock", key, m)
+		}
+		if text, _ := m.Value.(string); strings.TrimSpace(text) == "" {
+			t.Errorf("mock %s value = %v, want non-empty raw text", key, m.Value)
+		}
 	}
 }

@@ -502,7 +502,57 @@ func (g GPU) Collect(ctx context.Context, mode contract.Mode) (*contract.Module,
 		m.Data["nvlink_topology"] = contract.NewMeasurement(nil, "", "real", contract.StatusUnknown, "未采集 nvidia-smi topo -m")
 	}
 
+	// 以下三条为只读补充命令：保留原始输出文本，并显式区分 ok/unsupported/unknown。
+	nvOut, nvErr := run(ctx, "nvidia-smi", "nvlink", "--status")
+	nvMeasure := rawCommandMeasurement("nvidia-smi nvlink --status", nvOut, nvErr, "real")
+	m.Data["nvlink_status"] = nvMeasure
+	if nvMeasure.Status == contract.StatusUnknown {
+		m.Warnings = append(m.Warnings, "nvidia-smi nvlink --status 失败: "+nvMeasure.Detail)
+	}
+
+	pOut, pErr := run(ctx, "nvidia-smi", "topo", "-p2p", "p")
+	pMeasure := rawCommandMeasurement("nvidia-smi topo -p2p p", pOut, pErr, "real")
+	m.Data["p2p_pcie"] = pMeasure
+	if pMeasure.Status == contract.StatusUnknown {
+		m.Warnings = append(m.Warnings, "nvidia-smi topo -p2p p 失败: "+pMeasure.Detail)
+	}
+
+	nOut, nErr := run(ctx, "nvidia-smi", "topo", "-p2p", "n")
+	nMeasure := rawCommandMeasurement("nvidia-smi topo -p2p n", nOut, nErr, "real")
+	m.Data["p2p_nvlink"] = nMeasure
+	if nMeasure.Status == contract.StatusUnknown {
+		m.Warnings = append(m.Warnings, "nvidia-smi topo -p2p n 失败: "+nMeasure.Detail)
+	}
+
 	return m, nil
+}
+
+// rawCommandMeasurement 把一条只读 nvidia-smi 命令的输出包装成 Measurement：
+// 成功且非空 -> ok（Value 为去掉首尾空白的原始输出）；识别到不支持 -> unsupported；
+// 命令失败/空输出 -> unknown，Detail 保留原因或原始提示。
+func rawCommandMeasurement(command, out string, err error, source string) contract.Measurement {
+	if err != nil {
+		msg := strings.TrimSpace(err.Error())
+		lower := strings.ToLower(msg)
+		switch {
+		case strings.Contains(lower, "does not have or support nvlink"),
+			strings.Contains(lower, "not supported"),
+			strings.Contains(lower, "unsupported"):
+			return contract.NewMeasurement(nil, "", source, contract.StatusUnsupported, msg)
+		case strings.Contains(lower, "no devices were found"):
+			return contract.NewMeasurement(nil, "", source, contract.StatusNoDevice, msg)
+		default:
+			return contract.NewMeasurement(nil, "", source, contract.StatusUnknown, msg)
+		}
+	}
+	trimmed := strings.TrimSpace(out)
+	if strings.Contains(strings.ToLower(trimmed), "does not have or support nvlink") {
+		return contract.NewMeasurement(nil, "", source, contract.StatusUnsupported, trimmed)
+	}
+	if trimmed == "" {
+		return contract.NewMeasurement(nil, "", source, contract.StatusUnknown, command+" 无输出")
+	}
+	return contract.NewMeasurement(trimmed, "", source, contract.StatusOK, "")
 }
 
 // mockGPUTopology 是 mock 模式下模块级 nvlink_topology 的样例文本，
@@ -517,6 +567,25 @@ const mockGPUTopology = "\tGPU0\tCPU Affinity\tNUMA Affinity\tGPU NUMA ID\n" +
 	"  PHB  = Connection traversing PCIe as well as a PCIe Host Bridge (typically the CPU)\n" +
 	"  PIX  = Connection traversing at most a single PCIe bridge\n" +
 	"  NV#  = Connection traversing a bonded set of # NVLinks"
+
+// mockGPUNVLinkStatus 是 `nvidia-smi nvlink --status` 的样例输出。
+const mockGPUNVLinkStatus = "GPU 00000000:01:00.0\n" +
+	"\t Link 0: 26.562 GB/s\n" +
+	"\t Link 1: 26.562 GB/s"
+
+// mockGPUP2PPCIe 是 `nvidia-smi topo -p2p p` 的样例矩阵。
+const mockGPUP2PPCIe = "\tGPU0\n" +
+	"GPU0\t X \n" +
+	"\n" +
+	"Legend:\n" +
+	"  X    = Self"
+
+// mockGPUP2PNVLink 是 `nvidia-smi topo -p2p n` 的样例矩阵。
+const mockGPUP2PNVLink = "\tGPU0\n" +
+	"GPU0\t X \n" +
+	"\n" +
+	"Legend:\n" +
+	"  X    = Self"
 
 // mockModule 返回固定的 GPU 样例。
 func (g GPU) mockModule() *contract.Module {
@@ -546,6 +615,9 @@ func (g GPU) mockModule() *contract.Module {
 		Data: map[string]any{
 			"gpus":            []contract.Record{rec},
 			"nvlink_topology": contract.NewMeasurement(mockGPUTopology, "", "mock", contract.StatusOK, ""),
+			"nvlink_status":   contract.NewMeasurement(mockGPUNVLinkStatus, "", "mock", contract.StatusOK, ""),
+			"p2p_pcie":        contract.NewMeasurement(mockGPUP2PPCIe, "", "mock", contract.StatusOK, ""),
+			"p2p_nvlink":      contract.NewMeasurement(mockGPUP2PNVLink, "", "mock", contract.StatusOK, ""),
 		},
 	}
 }

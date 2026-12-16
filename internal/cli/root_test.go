@@ -97,3 +97,88 @@ func TestCollectReportMockSource(t *testing.T) {
 		t.Errorf("cpu model Source = %q, want mock", got)
 	}
 }
+
+func TestGPUSubcommandSections(t *testing.T) {
+	cases := []struct {
+		section string
+		want    string
+		forbid  string
+	}{
+		{"info", "$ nvidia-smi -q", "$ nvidia-smi -q -d ECC"},
+		{"ecc", "$ nvidia-smi -q -d ECC", "$ nvidia-smi topo -m"},
+		{"nvlink", "$ nvidia-smi nvlink --status", "$ nvidia-smi topo -p2p p"},
+		{"topo", "$ nvidia-smi topo -m", "$ nvidia-smi nvlink --status"},
+		{"p2p", "$ nvidia-smi topo -p2p p", "$ nvidia-smi -q -d ECC"},
+	}
+	for _, c := range cases {
+		code, out := runCLI("gpu", c.section, "--mock")
+		if code != contract.ExitOK {
+			t.Errorf("gpu %s --mock exit = %d, want 0; output=%s", c.section, code, out)
+		}
+		if !bytes.Contains([]byte(out), []byte(c.want)) {
+			t.Errorf("gpu %s output missing %q:\n%s", c.section, c.want, out)
+		}
+		if bytes.Contains([]byte(out), []byte(c.forbid)) {
+			t.Errorf("gpu %s output should not contain %q:\n%s", c.section, c.forbid, out)
+		}
+	}
+}
+
+func TestGPUSubcommandJSONIncludesRawSections(t *testing.T) {
+	code, out := runCLI("gpu", "nvlink", "--mock", "--json")
+	if code != contract.ExitOK {
+		t.Fatalf("gpu nvlink --json --mock exit = %d, want 0; output=%s", code, out)
+	}
+	var r contract.Report
+	if err := json.Unmarshal([]byte(out), &r); err != nil {
+		t.Fatalf("json.Unmarshal: %v", err)
+	}
+	mod, ok := r.Modules["gpu"]
+	if !ok {
+		t.Fatalf("Modules missing gpu")
+	}
+	for _, key := range []string{"nvlink_status", "nvlink_topology", "p2p_pcie", "p2p_nvlink"} {
+		raw, ok := mod.Data[key].(map[string]any)
+		if !ok {
+			t.Errorf("gpu data missing raw measurement %q: %v", key, mod.Data[key])
+			continue
+		}
+		if raw["status"] != "ok" || raw["source"] != "mock" {
+			t.Errorf("gpu data %q = %v, want status ok/source mock", key, raw)
+		}
+	}
+}
+
+func TestGPUSubcommandRejectsUnknownSection(t *testing.T) {
+	code, out := runCLI("gpu", "bogus", "--mock")
+	if code != contract.ExitError {
+		t.Errorf("gpu bogus exit = %d, want %d; output=%s", code, contract.ExitError, out)
+	}
+	for _, want := range []string{"info", "nvlink", "topo", "p2p", "ecc"} {
+		if !bytes.Contains([]byte(out), []byte(want)) {
+			t.Errorf("unknown section error should list %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestGPUSubcommandNoArgShowsHelp(t *testing.T) {
+	code, out := runCLI("gpu")
+	if code != contract.ExitOK {
+		t.Fatalf("gpu no args exit = %d, want 0; output=%s", code, out)
+	}
+	for _, want := range []string{"info", "nvlink", "topo", "p2p", "ecc"} {
+		if !bytes.Contains([]byte(out), []byte(want)) {
+			t.Errorf("gpu help missing section %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestNoPagerFlagAccepted(t *testing.T) {
+	code, out := runCLI("--gpu", "--mock", "--no-pager")
+	if code != contract.ExitOK {
+		t.Fatalf("--gpu --mock --no-pager exit = %d, want 0; output=%s", code, out)
+	}
+	if !bytes.Contains([]byte(out), []byte("$ nvidia-smi --query-gpu=")) {
+		t.Errorf("--no-pager output missing GPU section:\n%s", out)
+	}
+}

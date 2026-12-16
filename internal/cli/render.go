@@ -520,12 +520,26 @@ func renderNetwork(w io.Writer, data map[string]any) {
 	}
 }
 
-func renderGPU(w io.Writer, data map[string]any) {
+// renderGPUSection 只输出 GPU 的某一个数据分区（info|nvlink|topo|p2p|ecc）。
+func renderGPUSection(w io.Writer, section string, data map[string]any) {
 	gpus := dataRecordSlice(data, "gpus")
-	if len(gpus) == 0 {
-		return
+	switch section {
+	case "info":
+		renderGPUInfo(w, gpus)
+	case "ecc":
+		renderGPUECC(w, gpus)
+	case "nvlink":
+		fmt.Fprintln(w, "$ nvidia-smi nvlink --status")
+		renderRawMeasurement(w, data, "nvlink_status")
+	case "topo":
+		fmt.Fprintln(w, "$ nvidia-smi topo -m")
+		renderTopology(w, data)
+	case "p2p":
+		renderGPUP2P(w, data)
 	}
+}
 
+func renderGPUInfo(w io.Writer, gpus []contract.Record) {
 	fmt.Fprintln(w, "$ nvidia-smi --query-gpu=index,name,pci.bus_id,memory.total,power.draw,temperature.gpu,ecc.mode.current --format=csv,noheader")
 	rows := make([][]string, 0, len(gpus))
 	for _, g := range gpus {
@@ -548,14 +562,78 @@ func renderGPU(w io.Writer, data map[string]any) {
 		qRows = append(qRows, []string{recordCell(g, "index"), recordCell(g, "pcie_info")})
 	}
 	writeTable(w, []string{"IDX", "PCIE"}, qRows)
+}
 
-	fmt.Fprintln(w)
+func renderGPUECC(w io.Writer, gpus []contract.Record) {
 	fmt.Fprintln(w, "$ nvidia-smi -q -d ECC")
 	renderECC(w, gpus)
+}
 
-	fmt.Fprintln(w)
+func renderGPUTopo(w io.Writer, data map[string]any) {
 	fmt.Fprintln(w, "$ nvidia-smi topo -m")
 	renderTopology(w, data)
+}
+
+func renderGPUNVLink(w io.Writer, data map[string]any) {
+	fmt.Fprintln(w, "$ nvidia-smi nvlink --status")
+	renderRawMeasurement(w, data, "nvlink_status")
+}
+
+func renderGPUP2P(w io.Writer, data map[string]any) {
+	fmt.Fprintln(w, "$ nvidia-smi topo -p2p p")
+	renderRawMeasurement(w, data, "p2p_pcie")
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "$ nvidia-smi topo -p2p n")
+	renderRawMeasurement(w, data, "p2p_nvlink")
+}
+
+// renderRawMeasurement 输出命令的原始文本；非 ok 状态显示状态标签与原因。
+func renderRawMeasurement(w io.Writer, data map[string]any, key string) {
+	m, ok := data[key].(contract.Measurement)
+	if !ok {
+		fmt.Fprintln(w, "-")
+		return
+	}
+	if m.Status == contract.StatusOK && m.Value != nil {
+		text := strings.TrimRight(stripANSI(fmt.Sprintf("%v", m.Value)), "\n")
+		if strings.TrimSpace(text) == "" {
+			fmt.Fprintln(w, "-")
+			return
+		}
+		fmt.Fprintln(w, text)
+		return
+	}
+	if m.Status != contract.StatusOK {
+		label := m.Status.Label()
+		if strings.TrimSpace(m.Detail) != "" {
+			fmt.Fprintf(w, "[%s] %s\n", label, m.Detail)
+		} else {
+			fmt.Fprintf(w, "[%s]\n", label)
+		}
+		return
+	}
+	fmt.Fprintln(w, "-")
+}
+
+func renderGPU(w io.Writer, data map[string]any) {
+	gpus := dataRecordSlice(data, "gpus")
+	if len(gpus) == 0 {
+		return
+	}
+
+	renderGPUInfo(w, gpus)
+
+	fmt.Fprintln(w)
+	renderGPUECC(w, gpus)
+
+	fmt.Fprintln(w)
+	renderGPUTopo(w, data)
+
+	fmt.Fprintln(w)
+	renderGPUNVLink(w, data)
+
+	fmt.Fprintln(w)
+	renderGPUP2P(w, data)
 }
 
 // eccTreeRow 描述 `nvidia-smi -q -d ECC` 固定参数树中的一行。

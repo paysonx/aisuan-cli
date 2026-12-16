@@ -1,12 +1,14 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -25,20 +27,24 @@ func (e *exitError) Error() string { return e.msg }
 
 // rootOpts 汇总根命令的全部 flag。
 type rootOpts struct {
-	mock, json, verbose bool
-	output, config      string
+	mock, json, verbose, noPager bool
+	output, config               string
 
 	cpu, memory, disk, network, gpu, bmc, raid, motherboard, all bool
 }
 
 // Execute 是 CLI 的进程入口：os.Exit(cli.Execute())。
 func Execute() int {
-	return execute(os.Args[1:], os.Stdout)
+	return executeWithIO(os.Args[1:], os.Stdout, os.Stdin)
 }
 
 // execute 以注入参数与输出执行 CLI，返回进程退出码（测试用）。
 func execute(args []string, out io.Writer) int {
-	root := newRootCmd(out)
+	return executeWithIO(args, out, strings.NewReader(""))
+}
+
+func executeWithIO(args []string, out io.Writer, in io.Reader) int {
+	root := newRootCmd(out, in)
 	root.SetArgs(args)
 	root.SetOut(out)
 	root.SetErr(out)
@@ -59,8 +65,8 @@ func execute(args []string, out io.Writer) int {
 	return contract.ExitOK
 }
 
-// newRootCmd 构建命令树并注入输出 writer。
-func newRootCmd(out io.Writer) *cobra.Command {
+// newRootCmd 构建命令树并注入输出/输入。
+func newRootCmd(out io.Writer, in io.Reader) *cobra.Command {
 	var opts rootOpts
 
 	root := &cobra.Command{
@@ -70,7 +76,7 @@ func newRootCmd(out io.Writer) *cobra.Command {
 			if len(args) == 0 && cmd.Flags().NFlag() == 0 {
 				return cmd.Help()
 			}
-			return runCollect(&opts, out)
+			return runCollect(&opts, out, in)
 		},
 	}
 
@@ -80,6 +86,7 @@ func newRootCmd(out io.Writer) *cobra.Command {
 	root.PersistentFlags().BoolVar(&opts.verbose, "verbose", false, "输出详细日志（M1 预留）")
 	root.PersistentFlags().StringVar(&opts.output, "output", "", "报告输出路径（M2 预留）")
 	root.PersistentFlags().StringVar(&opts.config, "config", "", "配置文件路径（M2 预留）")
+	root.PersistentFlags().BoolVar(&opts.noPager, "no-pager", false, "关闭终端分页（默认 TTY 下自动分页）")
 
 	// 查询 flag（互斥，恰好一个）。
 	root.Flags().BoolVar(&opts.cpu, "cpu", false, "采集 CPU 模块")
@@ -92,8 +99,46 @@ func newRootCmd(out io.Writer) *cobra.Command {
 	root.Flags().BoolVar(&opts.motherboard, "motherboard", false, "采集主板模块")
 	root.Flags().BoolVar(&opts.all, "all", false, "采集全部模块")
 
-	root.AddCommand(newCheckToolsCmd(out))
+	root.AddCommand(newCheckToolsCmd(out), newGPUCmd(out, in, &opts))
 	return root
+}
+
+const gpuSectionsHelp = "info, nvlink, topo, p2p, ecc"
+
+func validGPUSection(section string) bool {
+	switch section {
+	case "info", "nvlink", "topo", "p2p", "ecc":
+		return true
+	}
+	return false
+}
+
+// newGPUCmd 构建 `aisuan gpu <section>` 子命令，只渲染 GPU 的某个数据分区。
+func newGPUCmd(out io.Writer, in io.Reader, opts *rootOpts) *cobra.Command {
+	return &cobra.Command{
+		Use:   "gpu <section>",
+		Short: "仅查看 GPU 的某个数据分区",
+		Long: "仅查看 GPU 的某个数据分区。\n\n可用分区:\n" +
+			"  info    GPU 基础信息（query-gpu 与 nvidia-smi -q）\n" +
+			"  nvlink  NVLink 链路状态（nvidia-smi nvlink --status）\n" +
+			"  topo    整机拓扑矩阵（nvidia-smi topo -m）\n" +
+			"  p2p     PCIe/NVLink P2P 矩阵（topo -p2p p/n）\n" +
+			"  ecc     ECC 参数树表（nvidia-smi -q -d ECC）",
+		Args: cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if len(args) == 0 {
+				return cmd.Help()
+			}
+			section := args[0]
+			if !validGPUSection(section) {
+				return &exitError{
+					code: contract.ExitError,
+					msg:  fmt.Sprintf("未知 GPU 分区 %q（可选: %s）", section, gpuSectionsHelp),
+				}
+			}
+			return runGPU(opts, out, in, section)
+		},
+	}
 }
 
 // newCheckToolsCmd 构建 check-tools 子命令。
@@ -110,7 +155,7 @@ func newCheckToolsCmd(out io.Writer) *cobra.Command {
 }
 
 // runCollect 校验参数、采集、渲染，并映射退出码。
-func runCollect(o *rootOpts, out io.Writer) error {
+func runCollect(o *rootOpts, out io.Writer, in io.Reader) error {
 	names, err := o.selectedModules()
 	if err != nil {
 		return &exitError{code: contract.ExitError, msg: err.Error()}
@@ -126,13 +171,13 @@ func runCollect(o *rootOpts, out io.Writer) error {
 	}
 
 	if o.json {
-		b, err := json.MarshalIndent(report, "", "  ")
-		if err != nil {
+		if err := writeReportJSON(out, report); err != nil {
 			return &exitError{code: contract.ExitError, msg: err.Error()}
 		}
-		fmt.Fprintln(out, string(b))
 	} else {
-		renderReport(out, report)
+		var text bytes.Buffer
+		renderReport(&text, report)
+		writePagedOutput(out, in, text.String(), o.noPager)
 	}
 
 	for _, m := range report.Modules {
@@ -141,6 +186,69 @@ func runCollect(o *rootOpts, out io.Writer) error {
 		}
 	}
 	return nil
+}
+
+// runGPU 采集 GPU 模块并只渲染指定分区。
+func runGPU(o *rootOpts, out io.Writer, in io.Reader, section string) error {
+	mode := contract.ModeReal
+	if o.mock {
+		mode = contract.ModeMock
+	}
+	report, err := collector.CollectReport(context.Background(), mode, []string{"gpu"})
+	if err != nil {
+		return &exitError{code: contract.ExitError, msg: err.Error()}
+	}
+
+	if o.json {
+		if err := writeReportJSON(out, report); err != nil {
+			return &exitError{code: contract.ExitError, msg: err.Error()}
+		}
+	} else {
+		var text bytes.Buffer
+		renderGPUModuleSection(&text, report.Modules["gpu"], section)
+		writePagedOutput(out, in, text.String(), o.noPager)
+	}
+
+	if m := report.Modules["gpu"]; m != nil && m.Status != contract.ModuleOK {
+		return &exitError{code: contract.ExitPartial}
+	}
+	return nil
+}
+
+func writeReportJSON(out io.Writer, report *contract.Report) error {
+	b, err := json.MarshalIndent(report, "", "  ")
+	if err != nil {
+		return err
+	}
+	fmt.Fprintln(out, string(b))
+	return nil
+}
+
+// renderGPUModuleSection 输出 GPU 模块头、指定分区内容与告警。
+func renderGPUModuleSection(w io.Writer, m *contract.Module, section string) {
+	if m == nil {
+		fmt.Fprintf(w, "=== gpu === [%s]\n", contract.ModuleMissing.Label())
+		return
+	}
+	if m.Status == contract.ModuleOK {
+		fmt.Fprintln(w, "=== gpu ===")
+	} else {
+		fmt.Fprintf(w, "=== gpu === [%s]\n", m.Status.Label())
+	}
+	if m.Status == contract.ModuleOK || hasOKMeasurement(m.Data) {
+		data := m.Data
+		if data == nil {
+			data = map[string]any{}
+		}
+		renderGPUSection(w, section, data)
+	} else if details := errorDetails(m.Data); len(details) > 0 {
+		for _, d := range details {
+			fmt.Fprintln(w, d)
+		}
+	}
+	for _, warning := range m.Warnings {
+		fmt.Fprintf(w, "warning: %s\n", warning)
+	}
 }
 
 // selectedModules 解析互斥的查询 flag，返回要采集的模块名（空切片表示全部）。

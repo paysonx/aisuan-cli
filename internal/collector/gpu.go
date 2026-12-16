@@ -16,16 +16,20 @@ type GPU struct{}
 func (GPU) Name() string            { return "gpu" }
 func (GPU) RequiredTools() []string { return []string{"nvidia-smi"} }
 
-// gpuQuery 是 `nvidia-smi --query-gpu` 的查询串，输出 7 列：
-// index, name, pci.bus_id, memory.total, power.draw, temperature.gpu, ecc.mode.current。
-const gpuQuery = "--query-gpu=index,name,pci.bus_id,memory.total,power.draw,temperature.gpu,ecc.mode.current"
+// gpuQuery 是 `nvidia-smi --query-gpu` 的查询串，输出 10 列：
+// index, name, pci.bus_id, serial, memory.total, power.draw, power.max_limit,
+// temperature.gpu, vbios_version, ecc.mode.current。
+const gpuQuery = "--query-gpu=index,name,pci.bus_id,serial,memory.total,power.draw,power.max_limit,temperature.gpu,vbios_version,ecc.mode.current"
 
 // parseGPU 解析 `nvidia-smi --query-gpu=... --format=csv,noheader` 输出。
-// 主格式（7 列）：index, name, pci.bus_id, memory.total, power.draw, temperature.gpu, ecc.mode.current。
-// 兼容旧格式（5 列）：name, memory.total, power.draw, temperature.gpu, ecc.mode.current，
+// 主格式（10 列）：index, name, pci.bus_id, serial, memory.total, power.draw,
+// power.max_limit, temperature.gpu, vbios_version, ecc.mode.current。
+// 兼容旧格式（7 列）：index, name, pci.bus_id, memory.total, power.draw,
+// temperature.gpu, ecc.mode.current；以及旧 5 列：
+// name, memory.total, power.draw, temperature.gpu, ecc.mode.current，
 // 此时 index 取行号、pci_bus_id 为 unknown。
 // 每条记录都带 index / pci_bus_id（用于和 `nvidia-smi -q` 的每卡块对应），
-// pcie_info 初始为 unknown，由 Collect 用 -q 逐卡补齐。
+// pcie_info 与 image_version 初始为 unknown，由 Collect 用 -q 逐卡补齐。
 func parseGPU(csvOut string) *contract.Module {
 	trimmed := strings.TrimSpace(csvOut)
 	if trimmed == "" || strings.Contains(trimmed, "No devices were found") {
@@ -60,8 +64,11 @@ func parseGPU(csvOut string) *contract.Module {
 
 // gpuRowRecord 把一行 csv 组装成一条 GPU 记录；列数不足时返回 nil。
 func gpuRowRecord(row []string, rowNum int) contract.Record {
-	var index, name, busID, memory, power, temperature, ecc string
+	var index, name, busID, serial, memory, power, maxPower, temperature, vbios, ecc string
 	switch {
+	case len(row) >= 10:
+		index, name, busID, serial, memory, power, maxPower, temperature, vbios, ecc =
+			row[0], row[1], row[2], row[3], row[4], row[5], row[6], row[7], row[8], row[9]
 	case len(row) >= 7:
 		index, name, busID, memory, power, temperature, ecc = row[0], row[1], row[2], row[3], row[4], row[5], row[6]
 	case len(row) >= 5:
@@ -73,15 +80,32 @@ func gpuRowRecord(row []string, rowNum int) contract.Record {
 	}
 
 	return contract.Record{
-		"index":       gpuIndexMeasurement(index),
-		"model":       contract.NewMeasurement(strings.TrimSpace(name), "", "real", contract.StatusOK, ""),
-		"pci_bus_id":  gpuBusIDMeasurement(busID),
-		"memory":      contract.NewMeasurement(strings.TrimSpace(memory), "", "real", contract.StatusOK, ""),
-		"power":       contract.NewMeasurement(strings.TrimSpace(power), "", "real", contract.StatusOK, ""),
-		"temperature": contract.NewMeasurement(strings.TrimSpace(temperature), "", "real", contract.StatusOK, ""),
-		"ecc_status":  contract.NewMeasurement(normalizeECC(ecc), "", "real", contract.StatusOK, ""),
-		"pcie_info":   contract.NewMeasurement(nil, "", "real", contract.StatusUnknown, "未采集 nvidia-smi -q"),
+		"index":                   gpuIndexMeasurement(index),
+		"model":                   contract.NewMeasurement(strings.TrimSpace(name), "", "real", contract.StatusOK, ""),
+		"pci_bus_id":              gpuBusIDMeasurement(busID),
+		"serial":                  gpuTextMeasurement(serial, "nvidia-smi 未返回 serial"),
+		"memory":                  contract.NewMeasurement(strings.TrimSpace(memory), "", "real", contract.StatusOK, ""),
+		"power":                   contract.NewMeasurement(strings.TrimSpace(power), "", "real", contract.StatusOK, ""),
+		"max_power":               gpuTextMeasurement(maxPower, "nvidia-smi 未返回 power.max_limit"),
+		"temperature":             contract.NewMeasurement(strings.TrimSpace(temperature), "", "real", contract.StatusOK, ""),
+		"vbios_version":           gpuTextMeasurement(vbios, "nvidia-smi 未返回 vbios_version"),
+		"ecc_status":              contract.NewMeasurement(normalizeECC(ecc), "", "real", contract.StatusOK, ""),
+		"image_version":           contract.NewMeasurement(nil, "", "real", contract.StatusUnknown, "未采集 nvidia-smi -q"),
+		"pcie_info":               contract.NewMeasurement(nil, "", "real", contract.StatusUnknown, "未采集 nvidia-smi -q"),
+		"pcie_gen_max":            contract.NewMeasurement(nil, "", "real", contract.StatusUnknown, "未采集 nvidia-smi -q"),
+		"pcie_gen_current":        contract.NewMeasurement(nil, "", "real", contract.StatusUnknown, "未采集 nvidia-smi -q"),
+		"pcie_link_width_max":     contract.NewMeasurement(nil, "", "real", contract.StatusUnknown, "未采集 nvidia-smi -q"),
+		"pcie_link_width_current": contract.NewMeasurement(nil, "", "real", contract.StatusUnknown, "未采集 nvidia-smi -q"),
 	}
+}
+
+// gpuTextMeasurement 把 nvidia-smi 的文本列转成 Measurement；空值记为 unknown。
+func gpuTextMeasurement(s, missingDetail string) contract.Measurement {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return contract.NewMeasurement(nil, "", "real", contract.StatusUnknown, missingDetail)
+	}
+	return contract.NewMeasurement(s, "", "real", contract.StatusOK, "")
 }
 
 // gpuIndexMeasurement 把 index 列解析成 int Measurement。
@@ -222,13 +246,54 @@ func assignGPUBlocks(gpus []contract.Record, blocks []gpuQBlock) []int {
 }
 
 // applyGPUQBlocks 把每块卡自己的 -q 数据写回对应的 gpu 记录：
-// pcie_info 取自该卡自己的 PCIe Generation / Link Width 小节。
+// pcie 系列字段取自该卡自己的 PCIe Generation / Link Width 小节；
+// image_version 以及缺失的 serial / vbios_version / max_power 也从 -q 补齐。
 func applyGPUQBlocks(gpus []contract.Record, blocks []gpuQBlock) {
 	assigned := assignGPUBlocks(gpus, blocks)
 	for i, d := range gpus {
-		if j := assigned[i]; j >= 0 {
-			d["pcie_info"] = parsePCIeInfo(blocks[j].Text)
+		j := assigned[i]
+		if j < 0 {
+			continue
 		}
+		text := blocks[j].Text
+		d["pcie_info"] = parsePCIeInfo(text)
+		for k, v := range parsePCIeDetails(text) {
+			d[k] = v
+		}
+		d["image_version"] = qNestedMeasurement(text, "Inforom Version", "Image Version")
+		fillMissingFromQ(d, "serial", "Serial Number", text)
+		fillMissingFromQ(d, "vbios_version", "VBIOS Version", text)
+		fillMissingFromQ(d, "max_power", "Max Power Limit", text)
+	}
+}
+
+// fillMissingFromQ 仅在字段缺失或为 unknown 时用 -q 中的同名键补齐。
+func fillMissingFromQ(d contract.Record, key, qKey, qOut string) {
+	if m, ok := d[key]; ok && m.Status == contract.StatusOK {
+		return
+	}
+	if v := fieldValue(qOut, qKey); v != "" {
+		d[key] = contract.NewMeasurement(v, "", "real", contract.StatusOK, "")
+	}
+}
+
+// qNestedMeasurement 从 `nvidia-smi -q` 指定小节提取一个字段。
+func qNestedMeasurement(qOut, section, key string) contract.Measurement {
+	v := nestedValue(qOut, section, key)
+	if v == "" {
+		return contract.NewMeasurement(nil, "", "real", contract.StatusUnknown,
+			"nvidia-smi -q 缺少 "+section+"/"+key)
+	}
+	return contract.NewMeasurement(v, "", "real", contract.StatusOK, "")
+}
+
+// parsePCIeDetails 提取 PCIe 代数与链路宽度的最大/当前值（分开展示用）。
+func parsePCIeDetails(qOut string) contract.Record {
+	return contract.Record{
+		"pcie_gen_max":            qNestedMeasurement(qOut, "PCIe Generation", "Max"),
+		"pcie_gen_current":        qNestedMeasurement(qOut, "PCIe Generation", "Current"),
+		"pcie_link_width_max":     qNestedMeasurement(qOut, "Link Width", "Max"),
+		"pcie_link_width_current": qNestedMeasurement(qOut, "Link Width", "Current"),
 	}
 }
 
@@ -590,14 +655,22 @@ const mockGPUP2PNVLink = "\tGPU0\n" +
 // mockModule 返回固定的 GPU 样例。
 func (g GPU) mockModule() *contract.Module {
 	rec := contract.Record{
-		"index":       contract.NewMeasurement(0, "", "mock", contract.StatusOK, ""),
-		"model":       contract.NewMeasurement("Mock GPU Model", "", "mock", contract.StatusOK, ""),
-		"pci_bus_id":  contract.NewMeasurement("00000000:01:00.0", "", "mock", contract.StatusOK, ""),
-		"memory":      contract.NewMeasurement("16311 MiB", "", "mock", contract.StatusOK, ""),
-		"power":       contract.NewMeasurement("21.81 W", "", "mock", contract.StatusOK, ""),
-		"temperature": contract.NewMeasurement("30.78", "", "mock", contract.StatusOK, ""),
-		"ecc_status":  contract.NewMeasurement("Enabled", "", "mock", contract.StatusOK, ""),
-		"pcie_info":   contract.NewMeasurement("Gen 4, Width 16x", "", "mock", contract.StatusOK, ""),
+		"index":                   contract.NewMeasurement(0, "", "mock", contract.StatusOK, ""),
+		"model":                   contract.NewMeasurement("Mock GPU Model", "", "mock", contract.StatusOK, ""),
+		"pci_bus_id":              contract.NewMeasurement("00000000:01:00.0", "", "mock", contract.StatusOK, ""),
+		"serial":                  contract.NewMeasurement("MOCK-SERIAL-0", "", "mock", contract.StatusOK, ""),
+		"memory":                  contract.NewMeasurement("16311 MiB", "", "mock", contract.StatusOK, ""),
+		"power":                   contract.NewMeasurement("21.81 W", "", "mock", contract.StatusOK, ""),
+		"max_power":               contract.NewMeasurement("250.00 W", "", "mock", contract.StatusOK, ""),
+		"temperature":             contract.NewMeasurement("30.78", "", "mock", contract.StatusOK, ""),
+		"vbios_version":           contract.NewMeasurement("98.06.4E.40.88", "", "mock", contract.StatusOK, ""),
+		"ecc_status":              contract.NewMeasurement("Enabled", "", "mock", contract.StatusOK, ""),
+		"image_version":           contract.NewMeasurement("G005.0000.98.01", "", "mock", contract.StatusOK, ""),
+		"pcie_info":               contract.NewMeasurement("Gen 4, Width 16x", "", "mock", contract.StatusOK, ""),
+		"pcie_gen_max":            contract.NewMeasurement("4", "", "mock", contract.StatusOK, ""),
+		"pcie_gen_current":        contract.NewMeasurement("4", "", "mock", contract.StatusOK, ""),
+		"pcie_link_width_max":     contract.NewMeasurement("16x", "", "mock", contract.StatusOK, ""),
+		"pcie_link_width_current": contract.NewMeasurement("16x", "", "mock", contract.StatusOK, ""),
 	}
 	for _, k := range gpuECCKeys {
 		val := "0"

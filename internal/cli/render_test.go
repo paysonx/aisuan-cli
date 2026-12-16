@@ -110,8 +110,16 @@ func TestRenderGPUTablesAndTopology(t *testing.T) {
 		"memory":                                 contract.NewMeasurement("16311 MiB", "", "real", contract.StatusOK, ""),
 		"power":                                  contract.NewMeasurement("21.81 W", "", "real", contract.StatusOK, ""),
 		"temperature":                            contract.NewMeasurement("30.78", "", "real", contract.StatusOK, ""),
+		"serial":                                 contract.NewMeasurement("0", "", "real", contract.StatusOK, ""),
+		"max_power":                              contract.NewMeasurement("200.00 W", "", "real", contract.StatusOK, ""),
+		"vbios_version":                          contract.NewMeasurement("98.06.4E.40.88", "", "real", contract.StatusOK, ""),
+		"image_version":                          contract.NewMeasurement("G005.0000.98.01", "", "real", contract.StatusOK, ""),
 		"ecc_status":                             contract.NewMeasurement("N/A", "", "real", contract.StatusOK, ""),
 		"pcie_info":                              contract.NewMeasurement("Gen 5, Width 8x", "", "real", contract.StatusOK, ""),
+		"pcie_gen_max":                           contract.NewMeasurement("5", "", "real", contract.StatusOK, ""),
+		"pcie_gen_current":                       contract.NewMeasurement("5", "", "real", contract.StatusOK, ""),
+		"pcie_link_width_max":                    contract.NewMeasurement("8x", "", "real", contract.StatusOK, ""),
+		"pcie_link_width_current":                contract.NewMeasurement("8x", "", "real", contract.StatusOK, ""),
 		"ecc_mode_current":                       contract.NewMeasurement("Enabled", "", "real", contract.StatusOK, ""),
 		"ecc_mode_pending":                       contract.NewMeasurement("Enabled", "", "real", contract.StatusOK, ""),
 		"ecc_volatile_sram_correctable":          contract.NewMeasurement("0", "", "real", contract.StatusOK, ""),
@@ -141,8 +149,16 @@ func TestRenderGPUTablesAndTopology(t *testing.T) {
 		"memory":                           contract.NewMeasurement("16311 MiB", "", "real", contract.StatusOK, ""),
 		"power":                            contract.NewMeasurement("20.00 W", "", "real", contract.StatusOK, ""),
 		"temperature":                      contract.NewMeasurement("31.00", "", "real", contract.StatusOK, ""),
+		"serial":                           contract.NewMeasurement("1", "", "real", contract.StatusOK, ""),
+		"max_power":                        contract.NewMeasurement("250.00 W", "", "real", contract.StatusOK, ""),
+		"vbios_version":                    contract.NewMeasurement("98.06.4E.40.89", "", "real", contract.StatusOK, ""),
+		"image_version":                    contract.NewMeasurement("G005.0000.98.02", "", "real", contract.StatusOK, ""),
 		"ecc_status":                       contract.NewMeasurement("N/A", "", "real", contract.StatusOK, ""),
 		"pcie_info":                        contract.NewMeasurement("Gen 4, Width 16x", "", "real", contract.StatusOK, ""),
+		"pcie_gen_max":                     contract.NewMeasurement("5", "", "real", contract.StatusOK, ""),
+		"pcie_gen_current":                 contract.NewMeasurement("4", "", "real", contract.StatusOK, ""),
+		"pcie_link_width_max":              contract.NewMeasurement("16x", "", "real", contract.StatusOK, ""),
+		"pcie_link_width_current":          contract.NewMeasurement("16x", "", "real", contract.StatusOK, ""),
 		"ecc_mode_current":                 contract.NewMeasurement("Enabled", "", "real", contract.StatusOK, ""),
 		"ecc_mode_pending":                 contract.NewMeasurement("Enabled", "", "real", contract.StatusOK, ""),
 		"ecc_volatile_dram_correctable":    contract.NewMeasurement("0", "", "real", contract.StatusOK, ""),
@@ -163,7 +179,7 @@ func TestRenderGPUTablesAndTopology(t *testing.T) {
 	}
 	out := renderOne(t, "gpu", mod)
 	for _, want := range []string{
-		"$ nvidia-smi --query-gpu=index,name,pci.bus_id,memory.total,power.draw,temperature.gpu,ecc.mode.current --format=csv,noheader",
+		"$ nvidia-smi --query-gpu=index,name,pci.bus_id,serial,memory.total,power.draw,power.max_limit,temperature.gpu,vbios_version,ecc.mode.current --format=csv,noheader",
 		"$ nvidia-smi -q",
 		"$ nvidia-smi -q -d ECC",
 		"$ nvidia-smi topo -m",
@@ -172,9 +188,18 @@ func TestRenderGPUTablesAndTopology(t *testing.T) {
 			t.Errorf("gpu output missing command %q:\n%s", want, out)
 		}
 	}
-	hasInOrder(t, out, "IDX", "NAME", "PCI", "MEM", "PWR", "TEMP", "ECC")
-	hasInOrder(t, out, "IDX", "PCIE")
-	hasInOrder(t, out, "ECC PARAMETER", "GPU0 00000000:01:00.0", "GPU1 00000000:02:00.0")
+	hasInOrder(t, out, "IDX", "NAME", "PCI", "MEM", "PWR", "MAX_PWR", "TEMP", "VBIOS", "IMAGE", "SERIAL", "ECC")
+	hasInOrder(t, out, "IDX", "PCIE_GEN_MAX", "PCIE_GEN_CUR", "LINK_WIDTH_MAX", "LINK_WIDTH_CUR")
+	hasInOrder(t, out, "ECC PARAMETER", "GPU0 01:00.0", "GPU1 02:00.0")
+	for _, want := range []string{"200.00 W", "250.00 W", "98.06.4E.40.88", "98.06.4E.40.89",
+		"G005.0000.98.01", "G005.0000.98.02"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("gpu info output missing %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "00000000:") {
+		t.Errorf("PCI display should trim all-zero domain prefix:\n%s", out)
+	}
 	hasInOrder(t, out,
 		"ECC Mode", "Current", "Pending",
 		"ECC Errors",
@@ -204,22 +229,30 @@ func TestRenderGPUTablesAndTopology(t *testing.T) {
 	if !strings.Contains(out, "GPU0") || !strings.Contains(out, "GPU1") || !strings.Contains(out, "NIC0") {
 		t.Errorf("topology table missing GPU/NIC labels:\n%s", out)
 	}
-	if !strings.Contains(out, "Gen 5, Width 8x") || !strings.Contains(out, "Gen 4, Width 16x") {
-		t.Errorf("gpu -q table missing per-GPU PCIe info:\n%s", out)
+	if strings.Contains(out, "Gen 5, Width 8x") || strings.Contains(out, "Gen 4, Width 16x") {
+		t.Errorf("legacy combined pcie_info should not be rendered in the split table:\n%s", out)
 	}
 }
 
 func gpuSectionTestData() map[string]any {
 	g0 := contract.Record{
-		"index":            contract.NewMeasurement(0, "", "real", contract.StatusOK, ""),
-		"model":            contract.NewMeasurement("Mock GPU", "", "real", contract.StatusOK, ""),
-		"pci_bus_id":       contract.NewMeasurement("00000000:01:00.0", "", "real", contract.StatusOK, ""),
-		"memory":           contract.NewMeasurement("16311 MiB", "", "real", contract.StatusOK, ""),
-		"power":            contract.NewMeasurement("21.81 W", "", "real", contract.StatusOK, ""),
-		"temperature":      contract.NewMeasurement("30.78", "", "real", contract.StatusOK, ""),
-		"ecc_status":       contract.NewMeasurement("N/A", "", "real", contract.StatusOK, ""),
-		"pcie_info":        contract.NewMeasurement("Gen 5, Width 8x", "", "real", contract.StatusOK, ""),
-		"ecc_mode_current": contract.NewMeasurement("Enabled", "", "real", contract.StatusOK, ""),
+		"index":                   contract.NewMeasurement(0, "", "real", contract.StatusOK, ""),
+		"model":                   contract.NewMeasurement("Mock GPU", "", "real", contract.StatusOK, ""),
+		"pci_bus_id":              contract.NewMeasurement("00000000:01:00.0", "", "real", contract.StatusOK, ""),
+		"memory":                  contract.NewMeasurement("16311 MiB", "", "real", contract.StatusOK, ""),
+		"power":                   contract.NewMeasurement("21.81 W", "", "real", contract.StatusOK, ""),
+		"temperature":             contract.NewMeasurement("30.78", "", "real", contract.StatusOK, ""),
+		"serial":                  contract.NewMeasurement("0", "", "real", contract.StatusOK, ""),
+		"max_power":               contract.NewMeasurement("200.00 W", "", "real", contract.StatusOK, ""),
+		"vbios_version":           contract.NewMeasurement("98.06.4E.40.88", "", "real", contract.StatusOK, ""),
+		"image_version":           contract.NewMeasurement("G005.0000.98.01", "", "real", contract.StatusOK, ""),
+		"ecc_status":              contract.NewMeasurement("N/A", "", "real", contract.StatusOK, ""),
+		"pcie_info":               contract.NewMeasurement("Gen 5, Width 8x", "", "real", contract.StatusOK, ""),
+		"pcie_gen_max":            contract.NewMeasurement("5", "", "real", contract.StatusOK, ""),
+		"pcie_gen_current":        contract.NewMeasurement("5", "", "real", contract.StatusOK, ""),
+		"pcie_link_width_max":     contract.NewMeasurement("8x", "", "real", contract.StatusOK, ""),
+		"pcie_link_width_current": contract.NewMeasurement("8x", "", "real", contract.StatusOK, ""),
+		"ecc_mode_current":        contract.NewMeasurement("Enabled", "", "real", contract.StatusOK, ""),
 	}
 	return map[string]any{
 		"gpus": []contract.Record{g0},
@@ -241,7 +274,7 @@ func TestRenderGPUSections(t *testing.T) {
 	}{
 		{
 			section: "info",
-			want:    []string{"$ nvidia-smi --query-gpu=", "$ nvidia-smi -q", "IDX", "PCIE"},
+			want:    []string{"$ nvidia-smi --query-gpu=", "$ nvidia-smi -q", "IDX", "PCIE_GEN_MAX", "SERIAL", "VBIOS", "IMAGE"},
 			forbid:  []string{"$ nvidia-smi -q -d ECC", "$ nvidia-smi nvlink --status", "$ nvidia-smi topo -m"},
 		},
 		{
@@ -331,7 +364,7 @@ func TestRenderGPUECCWithoutFieldsShowsDashes(t *testing.T) {
 	}
 	hasInOrder(t, out,
 		"$ nvidia-smi -q -d ECC",
-		"ECC PARAMETER", "GPU0 00000000:01:00.0",
+		"ECC PARAMETER", "GPU0 01:00.0",
 		"ECC Mode", "Current", "Pending",
 		"ECC Errors", "Volatile",
 		"Aggregate Uncorrectable SRAM Sources", "SRAM L2", "SRAM SM",

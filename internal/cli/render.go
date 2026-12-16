@@ -509,7 +509,7 @@ func renderNetwork(w io.Writer, data map[string]any) {
 		nrows := make([][]string, 0, len(nics))
 		for _, n := range nics {
 			nrows = append(nrows, []string{
-				recordCell(n, "pci_address"),
+				shortPCIBusID(recordCell(n, "pci_address")),
 				recordCell(n, "model"),
 				recordCell(n, "vendor"),
 				recordCell(n, "interface"),
@@ -540,28 +540,53 @@ func renderGPUSection(w io.Writer, section string, data map[string]any) {
 }
 
 func renderGPUInfo(w io.Writer, gpus []contract.Record) {
-	fmt.Fprintln(w, "$ nvidia-smi --query-gpu=index,name,pci.bus_id,memory.total,power.draw,temperature.gpu,ecc.mode.current --format=csv,noheader")
+	fmt.Fprintln(w, "$ nvidia-smi --query-gpu=index,name,pci.bus_id,serial,memory.total,power.draw,power.max_limit,temperature.gpu,vbios_version,ecc.mode.current --format=csv,noheader")
 	rows := make([][]string, 0, len(gpus))
 	for _, g := range gpus {
 		rows = append(rows, []string{
 			recordCell(g, "index"),
 			recordCell(g, "model"),
-			recordCell(g, "pci_bus_id"),
+			shortPCIBusID(recordCell(g, "pci_bus_id")),
 			recordCell(g, "memory"),
 			recordCell(g, "power"),
+			recordCell(g, "max_power"),
 			recordCell(g, "temperature"),
+			recordCell(g, "vbios_version"),
+			recordCell(g, "image_version"),
+			recordCell(g, "serial"),
 			recordCell(g, "ecc_status"),
 		})
 	}
-	writeTable(w, []string{"IDX", "NAME", "PCI", "MEM", "PWR", "TEMP", "ECC"}, rows)
+	writeTable(w, []string{"IDX", "NAME", "PCI", "MEM", "PWR", "MAX_PWR", "TEMP", "VBIOS", "IMAGE", "SERIAL", "ECC"}, rows)
 
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "$ nvidia-smi -q")
 	qRows := make([][]string, 0, len(gpus))
 	for _, g := range gpus {
-		qRows = append(qRows, []string{recordCell(g, "index"), recordCell(g, "pcie_info")})
+		qRows = append(qRows, []string{
+			recordCell(g, "index"),
+			recordCell(g, "pcie_gen_max"),
+			recordCell(g, "pcie_gen_current"),
+			recordCell(g, "pcie_link_width_max"),
+			recordCell(g, "pcie_link_width_current"),
+		})
 	}
-	writeTable(w, []string{"IDX", "PCIE"}, qRows)
+	writeTable(w, []string{"IDX", "PCIE_GEN_MAX", "PCIE_GEN_CUR", "LINK_WIDTH_MAX", "LINK_WIDTH_CUR"}, qRows)
+}
+
+// shortPCIBusID 去掉 PCI 地址中全 0 的 domain 前缀（如 00000000:01:00.0 -> 01:00.0）。
+func shortPCIBusID(s string) string {
+	if s == "" || s == "-" {
+		return s
+	}
+	i := strings.IndexByte(s, ':')
+	if i < 4 || i > len(s)-1 {
+		return s
+	}
+	if strings.Trim(s[:i], "0") != "" {
+		return s
+	}
+	return s[i+1:]
 }
 
 func renderGPUECC(w io.Writer, gpus []contract.Record) {
@@ -683,7 +708,7 @@ func renderECC(w io.Writer, gpus []contract.Record) {
 		}
 		header := "GPU" + idx
 		if bus := recordCell(g, "pci_bus_id"); bus != "" && bus != "-" {
-			header += " " + bus
+			header += " " + shortPCIBusID(bus)
 		}
 		headers = append(headers, header)
 	}

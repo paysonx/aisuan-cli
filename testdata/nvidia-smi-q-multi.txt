@@ -14,6 +14,9 @@ GPU 00000000:01:00.0
     Persistence Mode                                   : Enabled
     Addressing Mode                                    : HMM
     Serial Number                                      : 0
+    VBIOS Version                                      : 98.06.4E.40.88
+    Inforom Version
+        Image Version                                  : G005.0000.98.01
     GPU UUID                                           : GPU-6f0e485b-1cb6-5c10-fe66-de33dad93874
     Minor Number                                       : 0
     MultiGPU Board                                     : No
@@ -64,6 +67,7 @@ GPU 00000000:01:00.0
         GPU Current Temp                               : 30.78 C
     GPU Power Readings
         Average Power Draw                             : 21.81 W
+        Max Power Limit                                : 200.00 W
     Processes                                          : None
 
 GPU 00000000:02:00.0
@@ -74,6 +78,9 @@ GPU 00000000:02:00.0
     Persistence Mode                                   : Enabled
     Addressing Mode                                    : HMM
     Serial Number                                      : 1
+    VBIOS Version                                      : 98.06.4E.40.89
+    Inforom Version
+        Image Version                                  : G005.0000.98.02
     GPU UUID                                           : GPU-7a1f596c-2dc7-6d21-af77-ef44ebe04985
     Minor Number                                       : 1
     MultiGPU Board                                     : No
@@ -124,5 +131,6 @@ GPU 00000000:02:00.0
         GPU Current Temp                               : 31.00 C
     GPU Power Readings
         Average Power Draw                             : 20.00 W
+        Max Power Limit                                : 250.00 W
     Processes                                          : None
 

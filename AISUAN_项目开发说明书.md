@@ -156,7 +156,7 @@ aisuan/
 | 内存 | dimms(slot / type / capacity / speed / part_number / serial / vendor) / total_modules / total_capacity | 槽位分布与单条信息 |
 | 磁盘 | name / model / capacity / serial / interface / firmware / power_on_hours / temperature / smart_errors | SMART 报错单独列出 |
 | 网卡 | interfaces(name / link_speed / serial / pcie_bandwidth / pcie_speed) / pci_nics(pci_address / model / vendor / interface / link_speed) / cx_count / cx_function_count | 统计 Mellanox ConnectX 数量 |
-| GPU | gpus(index / model / pci_bus_id / memory / power / temperature / ecc_status / pcie_info / ECC 详情字段，含 Aggregate Uncorrectable SRAM Sources 的 SRAM L2/SM/Microcontroller/PCIE/Other) / nvlink_topology / nvlink_status / p2p_pcie / p2p_nvlink | `--gpu` 始终采集 ECC 详情；ECC 单独成一张树形表：行是固定嵌套参数层级（ECC Mode、ECC Errors→Volatile/Aggregate/Aggregate Uncorrectable SRAM Sources 等），列是各 GPU（表头含 busid）。nvlink_status（`nvidia-smi nvlink --status`）、p2p_pcie（`topo -p2p p`）、p2p_nvlink（`topo -p2p n`）保留原始输出文本与 status/source；不支持或失败记 unsupported/unknown，不中断模块采集 |
+| GPU | gpus(index / model / pci_bus_id / serial / memory / power / max_power / temperature / vbios_version / image_version / ecc_status / pcie_info / pcie_gen_max / pcie_gen_current / pcie_link_width_max / pcie_link_width_current / ECC 详情字段，含 Aggregate Uncorrectable SRAM Sources 的 SRAM L2/SM/Microcontroller/PCIE/Other) / nvlink_topology / nvlink_status / p2p_pcie / p2p_nvlink | `--gpu` 始终采集 ECC 详情；ECC 单独成一张树形表：行是固定嵌套参数层级（ECC Mode、ECC Errors→Volatile/Aggregate/Aggregate Uncorrectable SRAM Sources 等），列是各 GPU（表头含 busid）。info 表展示序列号（位于 ECC 前一列）、支持最大功耗 MAX_PWR、VBIOS、Image Version；PCIe 代数与链路宽度的 Max/Current 分列展示；展示层对 PCI 地址去掉全 0 domain 前缀（如 `00000000:01:00.0` → `01:00.0`），JSON 保留原始值。nvlink_status（`nvidia-smi nvlink --status`）、p2p_pcie（`topo -p2p p`）、p2p_nvlink（`topo -p2p n`）保留原始输出文本与 status/source；不支持或失败记 unsupported/unknown，不中断模块采集 |
 | BMC | controller / firmware / sensors{temperature,power,fan} / sel_log | SEL 历史事件日志 |
 | RAID | controller_model / firmware / logical_drives / physical_drives / raid_level / health | 阵列健康状态 |
 | 主板 | serial / vendor / bios_version | 主板序列号 |
@@ -292,7 +292,7 @@ aisuan [全局 flag] <查询 | 子命令>
 ```
 
 - **简单查询用参数，复杂动作走子命令**；参数冲突直接报错（如 `--cpu --memory` 同时给、`--json` 与 `--output` 语义冲突时给出明确提示）。
-- `gpu <section>` 分区：`info`（query-gpu 与 -q）、`nvlink`（nvlink --status）、`topo`（topo -m）、`p2p`（topo -p2p p/n）、`ecc`（ECC 树表）。
+- `gpu <section>` 分区：`info`（query-gpu 与 -q：基础信息表含 SERIAL/MAX_PWR/VBIOS/IMAGE，PCIe 表按 MAX/CUR 分列展示代数与链路宽度）、`nvlink`（nvlink --status）、`topo`（topo -m）、`p2p`（topo -p2p p/n）、`ecc`（ECC 树表）。
 - 流控制器：文本输出在真实 TTY 下自动分页（Enter 下一页 / q 退出），`--json`、重定向/管道自动禁用，`--no-pager` 可显式关闭。
 - `--gpuburn N` 的 `N` 单位是**分钟**，程序内部换算成秒传给 `gpu_burn`。
 

@@ -1,0 +1,211 @@
+package cli
+
+import (
+	"bytes"
+	"strings"
+	"testing"
+
+	"aisuan/internal/contract"
+)
+
+func renderOne(t *testing.T, name string, m *contract.Module) string {
+	t.Helper()
+	var buf bytes.Buffer
+	renderReport(&buf, &contract.Report{Modules: map[string]*contract.Module{name: m}})
+	return buf.String()
+}
+
+func hasInOrder(t *testing.T, out string, parts ...string) {
+	t.Helper()
+	start := 0
+	for _, p := range parts {
+		rel := strings.Index(out[start:], p)
+		if rel < 0 {
+			t.Errorf("output missing %q after offset %d\n%s", p, start, out)
+			return
+		}
+		start += rel + len(p)
+	}
+}
+
+func TestRenderCPUHorizontal(t *testing.T) {
+	mod := &contract.Module{
+		Status: contract.ModuleOK,
+		Data: map[string]any{
+			"model":         contract.NewMeasurement("AMD Ryzen 9 9950X3D 16-Core Processor", "", "real", contract.StatusOK, ""),
+			"sockets":       contract.NewMeasurement(1, "", "real", contract.StatusOK, ""),
+			"cores":         contract.NewMeasurement(16, "", "real", contract.StatusOK, ""),
+			"threads":       contract.NewMeasurement(2, "", "real", contract.StatusOK, ""),
+			"max_clock_mhz": contract.NewMeasurement(5752.0, "", "real", contract.StatusOK, ""),
+			"min_clock_mhz": contract.NewMeasurement(600.0, "", "real", contract.StatusOK, ""),
+		},
+	}
+	out := renderOne(t, "cpu", mod)
+	hasInOrder(t, out, "MODEL", "SOCKETS", "CORES", "THREADS", "MAX_MHZ", "MIN_MHZ")
+	hasInOrder(t, out, "AMD Ryzen 9 9950X3D 16-Core Processor", "1", "16", "2", "5752", "600")
+	if strings.Contains(out, "base_clock_mhz") {
+		t.Errorf("unexpected base_clock_mhz in output:\n%s", out)
+	}
+}
+
+func TestRenderDiskHumanSize(t *testing.T) {
+	mod := &contract.Module{
+		Status: contract.ModuleOK,
+		Data: map[string]any{
+			"disks": []contract.Record{{
+				"name":      contract.NewMeasurement("sda", "", "real", contract.StatusOK, ""),
+				"model":     contract.NewMeasurement("SSD", "", "real", contract.StatusOK, ""),
+				"serial":    contract.NewMeasurement("S7HUNJOX10201103737#", "", "real", contract.StatusOK, ""),
+				"capacity":  contract.NewMeasurement(int64(256060514304), "B", "real", contract.StatusOK, ""),
+				"interface": contract.NewMeasurement("sata", "", "real", contract.StatusOK, ""),
+				"firmware":  contract.NewMeasurement("01A2", "", "real", contract.StatusOK, ""),
+			}},
+		},
+	}
+	out := renderOne(t, "disk", mod)
+	hasInOrder(t, out, "NAME", "MODEL", "SERIAL", "SIZE", "TRAN", "REV")
+	if !strings.Contains(out, "238.5G") {
+		t.Errorf("output missing human size 238.5G:\n%s", out)
+	}
+	if !strings.Contains(out, "sata") || !strings.Contains(out, "01A2") {
+		t.Errorf("disk row missing fields:\n%s", out)
+	}
+}
+
+func TestRenderNetworkCXCards(t *testing.T) {
+	mod := &contract.Module{
+		Status: contract.ModuleOK,
+		Data: map[string]any{
+			"interfaces": []contract.Record{{
+				"name":           contract.NewMeasurement("enp6s0", "", "real", contract.StatusOK, ""),
+				"link_speed":     contract.NewMeasurement("1000Mb/s", "", "real", contract.StatusOK, ""),
+				"serial":         contract.NewMeasurement("48:5f:08:4d:1f:0d", "", "real", contract.StatusOK, ""),
+				"pcie_bandwidth": contract.NewMeasurement("Width x4", "", "real", contract.StatusOK, ""),
+				"pcie_speed":     contract.NewMeasurement("Width x1", "", "real", contract.StatusOK, ""),
+			}},
+			"cx_count":          contract.NewMeasurement(2, "", "real", contract.StatusOK, ""),
+			"cx_function_count": contract.NewMeasurement(3, "", "real", contract.StatusOK, ""),
+			"pci_nics": []contract.Record{{
+				"pci_address": contract.NewMeasurement("01:00.0", "", "real", contract.StatusOK, ""),
+				"model":       contract.NewMeasurement("MT28800 Family [ConnectX-5 Ex]", "", "real", contract.StatusOK, ""),
+				"vendor":      contract.NewMeasurement("Mellanox Technologies", "", "real", contract.StatusOK, ""),
+				"interface":   contract.NewMeasurement("enp6s0", "", "real", contract.StatusOK, ""),
+				"link_speed":  contract.NewMeasurement("1000Mb/s", "", "real", contract.StatusOK, ""),
+			}},
+		},
+	}
+	out := renderOne(t, "network", mod)
+	hasInOrder(t, out, "CX_COUNT", "CX_FUNCTION_COUNT")
+	hasInOrder(t, out, "PCI_ADDRESS", "MODEL", "VENDOR", "INTERFACE", "LINK_SPEED")
+	if !strings.Contains(out, "01:00.0") || !strings.Contains(out, "ConnectX-5 Ex") {
+		t.Errorf("network output missing CX card:\n%s", out)
+	}
+}
+
+func TestRenderGPUTablesAndTopology(t *testing.T) {
+	g0 := contract.Record{
+		"index":             contract.NewMeasurement(0, "", "real", contract.StatusOK, ""),
+		"model":             contract.NewMeasurement("NVIDIA GeForce RTX 5060 Ti", "", "real", contract.StatusOK, ""),
+		"pci_bus_id":        contract.NewMeasurement("00000000:01:00.0", "", "real", contract.StatusOK, ""),
+		"memory":            contract.NewMeasurement("16311 MiB", "", "real", contract.StatusOK, ""),
+		"power":             contract.NewMeasurement("21.81 W", "", "real", contract.StatusOK, ""),
+		"temperature":       contract.NewMeasurement("30.78", "", "real", contract.StatusOK, ""),
+		"ecc_status":        contract.NewMeasurement("N/A", "", "real", contract.StatusOK, ""),
+		"pcie_info":         contract.NewMeasurement("Gen 5, Width 8x", "", "real", contract.StatusOK, ""),
+		"ecc_correctable":   contract.NewMeasurement("2", "", "real", contract.StatusOK, ""),
+		"ecc_uncorrectable": contract.NewMeasurement("0", "", "real", contract.StatusOK, ""),
+	}
+	g1 := contract.Record{
+		"index":             contract.NewMeasurement(1, "", "real", contract.StatusOK, ""),
+		"model":             contract.NewMeasurement("NVIDIA GeForce RTX 5060 Ti", "", "real", contract.StatusOK, ""),
+		"pci_bus_id":        contract.NewMeasurement("00000000:02:00.0", "", "real", contract.StatusOK, ""),
+		"memory":            contract.NewMeasurement("16311 MiB", "", "real", contract.StatusOK, ""),
+		"power":             contract.NewMeasurement("20.00 W", "", "real", contract.StatusOK, ""),
+		"temperature":       contract.NewMeasurement("31.00", "", "real", contract.StatusOK, ""),
+		"ecc_status":        contract.NewMeasurement("N/A", "", "real", contract.StatusOK, ""),
+		"pcie_info":         contract.NewMeasurement("Gen 4, Width 16x", "", "real", contract.StatusOK, ""),
+		"ecc_correctable":   contract.NewMeasurement("0", "", "real", contract.StatusOK, ""),
+		"ecc_uncorrectable": contract.NewMeasurement("0", "", "real", contract.StatusOK, ""),
+	}
+	topo := "\x1b[4m\tGPU0\tGPU1\tNIC0\tCPU Affinity\tGPU NUMA ID\x1b[0m\n" +
+		"GPU0\t X \t NV4 \t PIX \t 0-31 \t N/A\n" +
+		"GPU1\t NV4 \t X \t PIX \t 32-63 \t N/A\n\n" +
+		"Legend:\n  X = Self\n"
+	mod := &contract.Module{
+		Status: contract.ModuleOK,
+		Data: map[string]any{
+			"gpus":            []contract.Record{g0, g1},
+			"nvlink_topology": contract.NewMeasurement(topo, "", "real", contract.StatusOK, ""),
+		},
+	}
+	out := renderOne(t, "gpu", mod)
+	for _, want := range []string{
+		"$ nvidia-smi --query-gpu=index,name,pci.bus_id,memory.total,power.draw,temperature.gpu,ecc.mode.current --format=csv,noheader",
+		"$ nvidia-smi -q",
+		"$ nvidia-smi topo -m",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("gpu output missing command %q:\n%s", want, out)
+		}
+	}
+	hasInOrder(t, out, "IDX", "NAME", "PCI", "MEM", "PWR", "TEMP", "ECC")
+	hasInOrder(t, out, "IDX", "PCIE", "CORR", "UNCORR")
+	if strings.Contains(out, "CPU Affinity") {
+		t.Errorf("topology table should drop CPU Affinity column:\n%s", out)
+	}
+	if strings.Contains(out, "GPU NUMA ID") {
+		t.Errorf("topology table should drop GPU NUMA ID column:\n%s", out)
+	}
+	if strings.Contains(out, "\x1b") {
+		t.Errorf("topology output still has ANSI escapes:\n%s", out)
+	}
+	if !strings.Contains(out, "GPU0") || !strings.Contains(out, "GPU1") || !strings.Contains(out, "NIC0") {
+		t.Errorf("topology table missing GPU/NIC labels:\n%s", out)
+	}
+	if !strings.Contains(out, "Gen 5, Width 8x") || !strings.Contains(out, "Gen 4, Width 16x") {
+		t.Errorf("gpu -q table missing per-GPU PCIe info:\n%s", out)
+	}
+}
+
+func TestRenderGPUVerticalNoECCDetail(t *testing.T) {
+	mod := &contract.Module{
+		Status: contract.ModuleOK,
+		Data: map[string]any{
+			"gpus": []contract.Record{{
+				"index":       contract.NewMeasurement(0, "", "real", contract.StatusOK, ""),
+				"model":       contract.NewMeasurement("Mock GPU", "", "real", contract.StatusOK, ""),
+				"pci_bus_id":  contract.NewMeasurement("00000000:01:00.0", "", "real", contract.StatusOK, ""),
+				"memory":      contract.NewMeasurement("16311 MiB", "", "real", contract.StatusOK, ""),
+				"power":       contract.NewMeasurement("21.81 W", "", "real", contract.StatusOK, ""),
+				"temperature": contract.NewMeasurement("30.78", "", "real", contract.StatusOK, ""),
+				"ecc_status":  contract.NewMeasurement("N/A", "", "real", contract.StatusOK, ""),
+				"pcie_info":   contract.NewMeasurement("Gen 5, Width 8x", "", "real", contract.StatusOK, ""),
+			}},
+		},
+	}
+	out := renderOne(t, "gpu", mod)
+	if strings.Contains(out, "CORR") || strings.Contains(out, "UNCORR") {
+		t.Errorf("without --ecc output should not show ECC detail columns:\n%s", out)
+	}
+}
+
+func TestRenderModuleErrorDetail(t *testing.T) {
+	errLeaf := contract.NewMeasurement(nil, "", "real", contract.StatusError, "ipmitool 未安装")
+	mod := &contract.Module{
+		Status: contract.ModuleError,
+		Data: map[string]any{
+			"controller": errLeaf,
+			"firmware":   errLeaf,
+		},
+	}
+	out := renderOne(t, "bmc", mod)
+	if !strings.Contains(out, "=== bmc === [失败]") {
+		t.Errorf("missing failure header:\n%s", out)
+	}
+	if !strings.Contains(out, "ipmitool 未安装") {
+		t.Errorf("failure reason should be shown:\n%s", out)
+	}
+	if strings.Count(out, "ipmitool 未安装") != 1 {
+		t.Errorf("duplicate failure details should be de-duplicated:\n%s", out)
+	}
+}

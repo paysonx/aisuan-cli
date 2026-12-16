@@ -35,9 +35,24 @@ func TestParseLscpu(t *testing.T) {
 		t.Errorf("sockets.Value = %v, want 1", sockets.Value)
 	}
 
-	base := mod.Data["base_clock_mhz"].(contract.Measurement)
-	if base.Status != contract.StatusOK {
-		t.Errorf("base_clock_mhz.Status = %q, want ok", base.Status)
+	maxClock := mod.Data["max_clock_mhz"].(contract.Measurement)
+	if maxClock.Status != contract.StatusOK {
+		t.Errorf("max_clock_mhz.Status = %q, want ok", maxClock.Status)
+	}
+	if maxClock.Value != 5752.0 {
+		t.Errorf("max_clock_mhz.Value = %v, want 5752.0", maxClock.Value)
+	}
+
+	minClock := mod.Data["min_clock_mhz"].(contract.Measurement)
+	if minClock.Status != contract.StatusOK {
+		t.Errorf("min_clock_mhz.Status = %q, want ok", minClock.Status)
+	}
+	if minClock.Value != 600.0 {
+		t.Errorf("min_clock_mhz.Value = %v, want 600.0", minClock.Value)
+	}
+
+	if _, ok := mod.Data["base_clock_mhz"]; ok {
+		t.Errorf("Data 仍包含已废弃的 base_clock_mhz 字段")
 	}
 }
 
@@ -62,5 +77,17 @@ func TestCPUMock(t *testing.T) {
 	model := mod.Data["model"].(contract.Measurement)
 	if model.Source != "mock" {
 		t.Errorf("mock model.Source = %q, want mock", model.Source)
+	}
+
+	maxClock := mod.Data["max_clock_mhz"].(contract.Measurement)
+	if maxClock.Source != "mock" || maxClock.Value != 4200.0 {
+		t.Errorf("mock max_clock_mhz = %+v, want source=mock value=4200.0", maxClock)
+	}
+	minClock := mod.Data["min_clock_mhz"].(contract.Measurement)
+	if minClock.Source != "mock" || minClock.Value != 800.0 {
+		t.Errorf("mock min_clock_mhz = %+v, want source=mock value=800.0", minClock)
+	}
+	if _, ok := mod.Data["base_clock_mhz"]; ok {
+		t.Errorf("mock Data 仍包含已废弃的 base_clock_mhz 字段")
 	}
 }

@@ -1,0 +1,128 @@
+
+==============NVSMI LOG==============
+
+Timestamp                                              : Wed Dec 16 00:04:02 2026
+Driver Version                                         : 620.70.06
+CUDA Version                                           : 13.5
+
+Attached GPUs                                          : 2
+GPU 00000000:01:00.0
+    Product Name                                       : NVIDIA GeForce RTX 5060 Ti
+    Product Brand                                      : GeForce
+    Product Architecture                               : Blackwell
+    Display Attached                                   : No
+    Persistence Mode                                   : Enabled
+    Addressing Mode                                    : HMM
+    Serial Number                                      : 0
+    GPU UUID                                           : GPU-6f0e485b-1cb6-5c10-fe66-de33dad93874
+    Minor Number                                       : 0
+    MultiGPU Board                                     : No
+    Board ID                                           : 0x100
+    PCI
+        Bus                                            : 0x01
+        Device                                         : 0x00
+        Domain                                         : 0x0000
+        Device Id                                      : 0x2D0410DE
+        Bus Id                                         : 00000000:01:00.0
+        GPU Link Info
+            PCIe Generation
+                Max                                    : 5
+                Current                                : 5
+                Device Current                         : 5
+                Device Max                             : 5
+                Host Max                               : 5
+            Link Width
+                Max                                    : 8x
+                Current                                : 8x
+        Bridge Chip
+            Type                                       : N/A
+            Firmware                                   : N/A
+    FB Memory Usage
+        Total                                          : 16311 MiB
+        Reserved                                       : 424 MiB
+        Used                                           : 20 MiB
+        Free                                           : 15868 MiB
+    Compute Mode                                       : Default
+    ECC Mode
+        Current                                        : Enabled
+        Pending                                        : Enabled
+    ECC Errors
+        Volatile
+            SRAM Correctable                           : 0
+            SRAM Uncorrectable Parity                  : 0
+            SRAM Uncorrectable SEC-DED                 : 0
+            DRAM Correctable                           : 2
+            DRAM Uncorrectable                         : 0
+        Aggregate
+            SRAM Correctable                           : 0
+            SRAM Uncorrectable Parity                  : 0
+            SRAM Uncorrectable SEC-DED                 : 0
+            DRAM Correctable                           : 7
+            DRAM Uncorrectable                         : 1
+        Unrepairable Memory                            : N/A
+    Temperature
+        GPU Current Temp                               : 30.78 C
+    GPU Power Readings
+        Average Power Draw                             : 21.81 W
+    Processes                                          : None
+
+GPU 00000000:02:00.0
+    Product Name                                       : NVIDIA GeForce RTX 5060 Ti
+    Product Brand                                      : GeForce
+    Product Architecture                               : Blackwell
+    Display Attached                                   : No
+    Persistence Mode                                   : Enabled
+    Addressing Mode                                    : HMM
+    Serial Number                                      : 1
+    GPU UUID                                           : GPU-7a1f596c-2dc7-6d21-af77-ef44ebe04985
+    Minor Number                                       : 1
+    MultiGPU Board                                     : No
+    Board ID                                           : 0x200
+    PCI
+        Bus                                            : 0x02
+        Device                                         : 0x00
+        Domain                                         : 0x0000
+        Device Id                                      : 0x2D0410DE
+        Bus Id                                         : 00000000:02:00.0
+        GPU Link Info
+            PCIe Generation
+                Max                                    : 5
+                Current                                : 4
+                Device Current                         : 4
+                Device Max                             : 5
+                Host Max                               : 5
+            Link Width
+                Max                                    : 16x
+                Current                                : 16x
+        Bridge Chip
+            Type                                       : N/A
+            Firmware                                   : N/A
+    FB Memory Usage
+        Total                                          : 16311 MiB
+        Reserved                                       : 424 MiB
+        Used                                           : 18 MiB
+        Free                                           : 15870 MiB
+    Compute Mode                                       : Default
+    ECC Mode
+        Current                                        : Enabled
+        Pending                                        : Enabled
+    ECC Errors
+        Volatile
+            SRAM Correctable                           : 0
+            SRAM Uncorrectable Parity                  : 0
+            SRAM Uncorrectable SEC-DED                 : 0
+            DRAM Correctable                           : 0
+            DRAM Uncorrectable                         : 0
+        Aggregate
+            SRAM Correctable                           : 0
+            SRAM Uncorrectable Parity                  : 0
+            SRAM Uncorrectable SEC-DED                 : 0
+            DRAM Correctable                           : 0
+            DRAM Uncorrectable                         : 0
+        Unrepairable Memory                            : N/A
+    Temperature
+        GPU Current Temp                               : 31.00 C
+    GPU Power Readings
+        Average Power Draw                             : 20.00 W
+    Processes                                          : None
+

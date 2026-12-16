@@ -41,11 +41,12 @@ func parseLscpu(out string) *contract.Module {
 	return &contract.Module{
 		Status: contract.ModuleOK,
 		Data: map[string]any{
-			"model":          strMeasurement(entries["Model name:"]),
-			"sockets":        intMeasurement(entries["Socket(s):"]),
-			"cores":          intMeasurement(entries["Core(s) per socket:"]),
-			"threads":        intMeasurement(entries["Thread(s) per core:"]),
-			"base_clock_mhz": floatMeasurement(entries["CPU max MHz:"]),
+			"model":         strMeasurement(entries["Model name:"]),
+			"sockets":       intMeasurement(entries["Socket(s):"]),
+			"cores":         intMeasurement(entries["Core(s) per socket:"]),
+			"threads":       intMeasurement(entries["Thread(s) per core:"]),
+			"max_clock_mhz": floatMeasurement(entries["CPU max MHz:"]),
+			"min_clock_mhz": floatMeasurement(entries["CPU min MHz:"]),
 		},
 	}
 }
@@ -88,11 +89,12 @@ func (CPU) Collect(ctx context.Context, mode contract.Mode) (*contract.Module, e
 		return &contract.Module{
 			Status: contract.ModuleOK,
 			Data: map[string]any{
-				"model":          contract.NewMeasurement("Mock CPU Model", "", "mock", contract.StatusOK, ""),
-				"sockets":        contract.NewMeasurement(1, "", "mock", contract.StatusOK, ""),
-				"cores":          contract.NewMeasurement(8, "", "mock", contract.StatusOK, ""),
-				"threads":        contract.NewMeasurement(2, "", "mock", contract.StatusOK, ""),
-				"base_clock_mhz": contract.NewMeasurement(3500.0, "", "mock", contract.StatusOK, ""),
+				"model":         contract.NewMeasurement("Mock CPU Model", "", "mock", contract.StatusOK, ""),
+				"sockets":       contract.NewMeasurement(1, "", "mock", contract.StatusOK, ""),
+				"cores":         contract.NewMeasurement(8, "", "mock", contract.StatusOK, ""),
+				"threads":       contract.NewMeasurement(2, "", "mock", contract.StatusOK, ""),
+				"max_clock_mhz": contract.NewMeasurement(4200.0, "", "mock", contract.StatusOK, ""),
+				"min_clock_mhz": contract.NewMeasurement(800.0, "", "mock", contract.StatusOK, ""),
 			},
 		}, nil
 	}

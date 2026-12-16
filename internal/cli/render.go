@@ -3,88 +3,628 @@ package cli
 import (
 	"fmt"
 	"io"
+	"regexp"
 	"sort"
+	"strings"
 	"text/tabwriter"
 
 	"aisuan/internal/contract"
 )
 
-// flatRow is one flattened leaf of a module's data tree, for table rendering.
-type flatRow struct {
-	path   string
-	value  string
-	status string
-	detail string
-}
+var ansiRE = regexp.MustCompile("\x1b\\[[0-9;?]*[A-Za-z]")
 
-// renderReport 用 text/tabwriter 输出对齐的模块表格。
+// topoColRE 匹配 nvidia-smi topo -m 矩阵中的 GPU/NIC 列名（如 GPU0、NIC1）。
+var topoColRE = regexp.MustCompile(`^(?:GPU|NIC)[0-9]+$`)
+
+// renderReport 按模块输出横向列格式的设备表格（每台设备一行）。
 func renderReport(w io.Writer, r *contract.Report) {
-	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(tw, "MODULE\tSTATUS\tFIELD\tVALUE\tDETAIL")
-
 	names := make([]string, 0, len(r.Modules))
 	for name := range r.Modules {
 		names = append(names, name)
 	}
 	sort.Strings(names)
 
-	for _, name := range names {
-		m := r.Modules[name]
-		rows := flattenModule(m.Data)
-		if len(rows) == 0 {
-			fmt.Fprintf(tw, "%s\t%s\t-\t-\t-\n", name, m.Status.Label())
-			continue
+	for i, name := range names {
+		if i > 0 {
+			fmt.Fprintln(w)
 		}
-		for _, row := range rows {
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", name, m.Status.Label(), row.path, row.value, row.detail)
+		renderModule(w, name, r.Modules[name])
+	}
+}
+
+func renderModule(w io.Writer, name string, m *contract.Module) {
+	if m == nil {
+		fmt.Fprintf(w, "=== %s === [%s]\n", name, contract.ModuleMissing.Label())
+		return
+	}
+	if m.Status == contract.ModuleOK {
+		fmt.Fprintf(w, "=== %s ===\n", name)
+	} else {
+		fmt.Fprintf(w, "=== %s === [%s]\n", name, m.Status.Label())
+	}
+
+	if m.Status == contract.ModuleOK || hasOKMeasurement(m.Data) {
+		data := m.Data
+		if data == nil {
+			data = map[string]any{}
 		}
+		switch name {
+		case "cpu":
+			renderCPU(w, data)
+		case "memory":
+			renderMemory(w, data)
+		case "disk":
+			renderDisk(w, data)
+		case "network":
+			renderNetwork(w, data)
+		case "gpu":
+			renderGPU(w, data)
+		case "bmc":
+			renderBMC(w, data)
+		case "raid":
+			renderRAID(w, data)
+		case "motherboard":
+			renderMotherboard(w, data)
+		default:
+			renderFallback(w, data)
+		}
+	} else if details := errorDetails(m.Data); len(details) > 0 {
+		for _, d := range details {
+			fmt.Fprintln(w, d)
+		}
+	}
+
+	for _, warning := range m.Warnings {
+		fmt.Fprintf(w, "warning: %s\n", warning)
+	}
+}
+
+// errorDetails 收集失败模块数据树中非 ok 叶子的 detail 文本（去重且按遍历顺序稳定）。
+func errorDetails(v any) []string {
+	seen := make(map[string]bool)
+	var out []string
+	add := func(m contract.Measurement) {
+		if m.Status == contract.StatusOK || m.Detail == "" || seen[m.Detail] {
+			return
+		}
+		seen[m.Detail] = true
+		out = append(out, m.Detail)
+	}
+	var walk func(any)
+	walk = func(v any) {
+		switch t := v.(type) {
+		case contract.Measurement:
+			add(t)
+		case contract.Record:
+			keys := make([]string, 0, len(t))
+			for k := range t {
+				keys = append(keys, k)
+			}
+			sort.Strings(keys)
+			for _, k := range keys {
+				walk(t[k])
+			}
+		case map[string]any:
+			keys := make([]string, 0, len(t))
+			for k := range t {
+				keys = append(keys, k)
+			}
+			sort.Strings(keys)
+			for _, k := range keys {
+				walk(t[k])
+			}
+		case []contract.Record:
+			for _, r := range t {
+				walk(r)
+			}
+		case []contract.Measurement:
+			for _, m := range t {
+				walk(m)
+			}
+		case map[string][]contract.Record:
+			keys := make([]string, 0, len(t))
+			for k := range t {
+				keys = append(keys, k)
+			}
+			sort.Strings(keys)
+			for _, k := range keys {
+				walk(t[k])
+			}
+		}
+	}
+	walk(v)
+	return out
+}
+
+// writeTable 用 text/tabwriter 输出一个无边框对齐表格（首行为列名）。
+func writeTable(w io.Writer, headers []string, rows [][]string) {
+	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(tw, strings.Join(headers, "\t"))
+	for _, row := range rows {
+		fmt.Fprintln(tw, strings.Join(row, "\t"))
 	}
 	tw.Flush()
 }
 
-// flattenModule 递归展开 Module.Data 树，叶子 Measurement 展开为一行。
-func flattenModule(data map[string]any) []flatRow {
-	var rows []flatRow
-	var walk func(prefix string, v any)
-	walk = func(prefix string, v any) {
-		switch t := v.(type) {
-		case contract.Measurement:
-			value := ""
-			if t.Status == contract.StatusOK && t.Value != nil {
-				value = fmt.Sprintf("%v", t.Value)
-			}
-			rows = append(rows, flatRow{prefix, value, t.Status.Label(), t.Detail})
-		case contract.Record:
-			for k, m := range t {
-				walk(joinKey(prefix, k), m)
-			}
-		case map[string]any:
-			for k, sub := range t {
-				walk(joinKey(prefix, k), sub)
-			}
-		case []contract.Record:
-			for i, rec := range t {
-				walk(fmt.Sprintf("%s[%d]", prefix, i), rec)
-			}
-		case []contract.Measurement:
-			for i, m := range t {
-				walk(fmt.Sprintf("%s[%d]", prefix, i), m)
-			}
-		default:
-			rows = append(rows, flatRow{prefix, fmt.Sprintf("%v", t), "", ""})
-		}
+// cell 把 Measurement 渲染为单元格文本；非 ok 值显示 "-"。
+func cell(m contract.Measurement) string {
+	if m.Status != contract.StatusOK || m.Value == nil {
+		return "-"
 	}
-	for k, v := range data {
-		walk(k, v)
-	}
-	return rows
+	return fmt.Sprintf("%v", m.Value)
 }
 
-func joinKey(prefix, k string) string {
-	if prefix == "" {
-		return k
+// unitCell 在单元格值后附带单位。
+func unitCell(m contract.Measurement) string {
+	if m.Status != contract.StatusOK || m.Value == nil {
+		return "-"
 	}
-	return prefix + "." + k
+	v := fmt.Sprintf("%v", m.Value)
+	if m.Unit != "" {
+		return v + " " + m.Unit
+	}
+	return v
+}
+
+func dataCell(data map[string]any, key string) string {
+	if m, ok := data[key].(contract.Measurement); ok {
+		return cell(m)
+	}
+	return "-"
+}
+
+func dataUnitCell(data map[string]any, key string) string {
+	if m, ok := data[key].(contract.Measurement); ok {
+		return unitCell(m)
+	}
+	return "-"
+}
+
+func recordCell(rec contract.Record, key string) string {
+	if m, ok := rec[key]; ok {
+		return cell(m)
+	}
+	return "-"
+}
+
+func recordUnitCell(rec contract.Record, key string) string {
+	if m, ok := rec[key]; ok {
+		return unitCell(m)
+	}
+	return "-"
+}
+
+func dataRecordSlice(data map[string]any, key string) []contract.Record {
+	if s, ok := data[key].([]contract.Record); ok {
+		return s
+	}
+	return nil
+}
+
+// humanBytes 把字节数渲染为 1024 进制的人类可读尺寸（如 238.5G、3.7T）。
+func humanBytes(m contract.Measurement) string {
+	if m.Status != contract.StatusOK || m.Value == nil {
+		return "-"
+	}
+	var n float64
+	switch t := m.Value.(type) {
+	case int64:
+		n = float64(t)
+	case int:
+		n = float64(t)
+	case float64:
+		n = t
+	default:
+		return "-"
+	}
+	if n <= 0 {
+		return "-"
+	}
+	units := []string{"B", "K", "M", "G", "T", "P", "E"}
+	i := 0
+	for n >= 1024 && i < len(units)-1 {
+		n /= 1024
+		i++
+	}
+	if i == 0 {
+		return fmt.Sprintf("%.0f%s", n, units[i])
+	}
+	return fmt.Sprintf("%.1f%s", n, units[i])
+}
+
+func renderCPU(w io.Writer, data map[string]any) {
+	writeTable(w,
+		[]string{"MODEL", "SOCKETS", "CORES", "THREADS", "MAX_MHZ", "MIN_MHZ"},
+		[][]string{{
+			dataCell(data, "model"),
+			dataCell(data, "sockets"),
+			dataCell(data, "cores"),
+			dataCell(data, "threads"),
+			dataCell(data, "max_clock_mhz"),
+			dataCell(data, "min_clock_mhz"),
+		}},
+	)
+}
+
+func renderMemory(w io.Writer, data map[string]any) {
+	dimms := dataRecordSlice(data, "dimms")
+	rows := make([][]string, 0, len(dimms))
+	for _, d := range dimms {
+		rows = append(rows, []string{
+			recordCell(d, "slot"),
+			recordCell(d, "type"),
+			recordUnitCell(d, "capacity"),
+			recordCell(d, "speed"),
+			recordCell(d, "part_number"),
+			recordCell(d, "serial"),
+			recordCell(d, "vendor"),
+		})
+	}
+	writeTable(w,
+		[]string{"SLOT", "TYPE", "CAPACITY", "SPEED", "PART_NUMBER", "SERIAL", "VENDOR"},
+		rows,
+	)
+	fmt.Fprintln(w)
+	writeTable(w,
+		[]string{"TOTAL_MODULES", "TOTAL_CAPACITY"},
+		[][]string{{dataCell(data, "total_modules"), dataUnitCell(data, "total_capacity")}},
+	)
+}
+
+func renderDisk(w io.Writer, data map[string]any) {
+	disks := dataRecordSlice(data, "disks")
+	rows := make([][]string, 0, len(disks))
+	smartRows := make([][]string, 0, len(disks))
+	haveSMART := false
+	for _, d := range disks {
+		var capacity contract.Measurement
+		if m, ok := d["capacity"]; ok {
+			capacity = m
+		}
+		rows = append(rows, []string{
+			recordCell(d, "name"),
+			recordCell(d, "model"),
+			recordCell(d, "serial"),
+			humanBytes(capacity),
+			recordCell(d, "interface"),
+			recordCell(d, "firmware"),
+		})
+		for _, k := range []string{"power_on_hours", "temperature", "smart_errors"} {
+			if m, ok := d[k]; ok && m.Status == contract.StatusOK {
+				haveSMART = true
+			}
+		}
+		smartRows = append(smartRows, []string{
+			recordCell(d, "name"),
+			recordUnitCell(d, "power_on_hours"),
+			recordUnitCell(d, "temperature"),
+			recordCell(d, "smart_errors"),
+		})
+	}
+	writeTable(w, []string{"NAME", "MODEL", "SERIAL", "SIZE", "TRAN", "REV"}, rows)
+	if haveSMART {
+		fmt.Fprintln(w)
+		writeTable(w,
+			[]string{"NAME", "POWER_ON_HOURS", "TEMPERATURE", "SMART_ERRORS"},
+			smartRows,
+		)
+	}
+}
+
+func renderNetwork(w io.Writer, data map[string]any) {
+	ifaces := dataRecordSlice(data, "interfaces")
+	rows := make([][]string, 0, len(ifaces))
+	for _, d := range ifaces {
+		rows = append(rows, []string{
+			recordCell(d, "name"),
+			recordCell(d, "link_speed"),
+			recordCell(d, "serial"),
+			recordCell(d, "pcie_bandwidth"),
+			recordCell(d, "pcie_speed"),
+		})
+	}
+	writeTable(w, []string{"NAME", "LINK_SPEED", "SERIAL", "PCIE_BANDWIDTH", "PCIE_SPEED"}, rows)
+
+	fmt.Fprintln(w)
+	writeTable(w,
+		[]string{"CX_COUNT", "CX_FUNCTION_COUNT"},
+		[][]string{{dataCell(data, "cx_count"), dataCell(data, "cx_function_count")}},
+	)
+
+	nics := dataRecordSlice(data, "pci_nics")
+	if len(nics) > 0 {
+		fmt.Fprintln(w)
+		nrows := make([][]string, 0, len(nics))
+		for _, n := range nics {
+			nrows = append(nrows, []string{
+				recordCell(n, "pci_address"),
+				recordCell(n, "model"),
+				recordCell(n, "vendor"),
+				recordCell(n, "interface"),
+				recordCell(n, "link_speed"),
+			})
+		}
+		writeTable(w, []string{"PCI_ADDRESS", "MODEL", "VENDOR", "INTERFACE", "LINK_SPEED"}, nrows)
+	}
+}
+
+func renderGPU(w io.Writer, data map[string]any) {
+	gpus := dataRecordSlice(data, "gpus")
+	if len(gpus) == 0 {
+		return
+	}
+
+	fmt.Fprintln(w, "$ nvidia-smi --query-gpu=index,name,pci.bus_id,memory.total,power.draw,temperature.gpu,ecc.mode.current --format=csv,noheader")
+	rows := make([][]string, 0, len(gpus))
+	hasECCDetail := false
+	for _, g := range gpus {
+		rows = append(rows, []string{
+			recordCell(g, "index"),
+			recordCell(g, "model"),
+			recordCell(g, "pci_bus_id"),
+			recordCell(g, "memory"),
+			recordCell(g, "power"),
+			recordCell(g, "temperature"),
+			recordCell(g, "ecc_status"),
+		})
+		if _, ok := g["ecc_correctable"]; ok {
+			hasECCDetail = true
+		}
+	}
+	writeTable(w, []string{"IDX", "NAME", "PCI", "MEM", "PWR", "TEMP", "ECC"}, rows)
+
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "$ nvidia-smi -q")
+	qHeaders := []string{"IDX", "PCIE"}
+	if hasECCDetail {
+		qHeaders = append(qHeaders, "CORR", "UNCORR")
+	}
+	qRows := make([][]string, 0, len(gpus))
+	for _, g := range gpus {
+		row := []string{recordCell(g, "index"), recordCell(g, "pcie_info")}
+		if hasECCDetail {
+			row = append(row, recordCell(g, "ecc_correctable"), recordCell(g, "ecc_uncorrectable"))
+		}
+		qRows = append(qRows, row)
+	}
+	writeTable(w, qHeaders, qRows)
+
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "$ nvidia-smi topo -m")
+	renderTopology(w, data)
+}
+
+func renderTopology(w io.Writer, data map[string]any) {
+	var raw string
+	if m, ok := data["nvlink_topology"].(contract.Measurement); ok &&
+		m.Status == contract.StatusOK && m.Value != nil {
+		raw, _ = m.Value.(string)
+	}
+	raw = strings.TrimRight(stripANSI(raw), "\n")
+	if strings.TrimSpace(raw) == "" {
+		fmt.Fprintln(w, "-")
+		return
+	}
+
+	lines := strings.Split(raw, "\n")
+	headerIdx := -1
+	for i, line := range lines {
+		t := strings.TrimSpace(line)
+		if t == "" {
+			continue
+		}
+		if strings.HasPrefix(t, "Legend") {
+			break
+		}
+		if strings.Contains(t, "GPU0") && strings.Contains(line, "\t") {
+			headerIdx = i
+			break
+		}
+	}
+	if headerIdx < 0 {
+		fmt.Fprintln(w, raw)
+		return
+	}
+
+	headerCells := strings.Split(lines[headerIdx], "\t")
+	if len(headerCells) > 0 && strings.TrimSpace(headerCells[0]) != "" {
+		headerCells = append([]string{""}, headerCells...)
+	}
+	var keep []int
+	headers := []string{"GPU"}
+	for i, h := range headerCells {
+		h = strings.TrimSpace(h)
+		if topoColRE.MatchString(h) {
+			keep = append(keep, i)
+			headers = append(headers, h)
+		}
+	}
+
+	var rows [][]string
+	for i := headerIdx + 1; i < len(lines); i++ {
+		t := strings.TrimSpace(lines[i])
+		if t == "" {
+			continue
+		}
+		if strings.HasPrefix(t, "Legend") {
+			break
+		}
+		cells := strings.Split(lines[i], "\t")
+		label := strings.TrimSpace(cells[0])
+		if !topoColRE.MatchString(label) || !strings.HasPrefix(label, "GPU") {
+			continue
+		}
+		row := []string{label}
+		for _, idx := range keep {
+			if idx < len(cells) {
+				row = append(row, strings.TrimSpace(cells[idx]))
+			} else {
+				row = append(row, "")
+			}
+		}
+		rows = append(rows, row)
+	}
+	if len(rows) == 0 {
+		fmt.Fprintln(w, raw)
+		return
+	}
+	writeTable(w, headers, rows)
+}
+
+func stripANSI(s string) string {
+	return ansiRE.ReplaceAllString(s, "")
+}
+
+func renderBMC(w io.Writer, data map[string]any) {
+	writeTable(w,
+		[]string{"CONTROLLER", "FIRMWARE"},
+		[][]string{{dataCell(data, "controller"), dataCell(data, "firmware")}},
+	)
+
+	if sensors, ok := data["sensors"].(map[string][]contract.Record); ok {
+		cats := make([]string, 0, len(sensors))
+		for cat := range sensors {
+			cats = append(cats, cat)
+		}
+		sort.Strings(cats)
+		for _, cat := range cats {
+			recs := sensors[cat]
+			if len(recs) == 0 {
+				continue
+			}
+			fmt.Fprintln(w)
+			fmt.Fprintf(w, "[%s]\n", cat)
+			rows := make([][]string, 0, len(recs))
+			for _, r := range recs {
+				rows = append(rows, []string{
+					recordCell(r, "name"),
+					recordCell(r, "reading"),
+				})
+			}
+			writeTable(w, []string{"NAME", "READING"}, rows)
+		}
+	}
+
+	if sel, ok := data["sel_log"].(contract.Measurement); ok &&
+		sel.Status == contract.StatusOK && sel.Value != nil {
+		text := strings.TrimRight(fmt.Sprintf("%v", sel.Value), "\n")
+		if strings.TrimSpace(text) != "" {
+			fmt.Fprintln(w)
+			fmt.Fprintln(w, "[sel_log]")
+			fmt.Fprintln(w, text)
+		}
+	}
+}
+
+func renderRAID(w io.Writer, data map[string]any) {
+	writeTable(w,
+		[]string{"CONTROLLER_MODEL", "FIRMWARE", "RAID_LEVEL", "HEALTH"},
+		[][]string{{
+			dataCell(data, "controller_model"),
+			dataCell(data, "firmware"),
+			dataCell(data, "raid_level"),
+			dataCell(data, "health"),
+		}},
+	)
+
+	vds := dataRecordSlice(data, "logical_drives")
+	if len(vds) > 0 {
+		fmt.Fprintln(w)
+		rows := make([][]string, 0, len(vds))
+		for _, v := range vds {
+			rows = append(rows, []string{
+				recordCell(v, "vd_id"),
+				recordCell(v, "raid_level"),
+				recordCell(v, "state"),
+				recordCell(v, "size"),
+				recordCell(v, "name"),
+			})
+		}
+		writeTable(w, []string{"VD_ID", "RAID_LEVEL", "STATE", "SIZE", "NAME"}, rows)
+	}
+
+	pds := dataRecordSlice(data, "physical_drives")
+	if len(pds) > 0 {
+		fmt.Fprintln(w)
+		rows := make([][]string, 0, len(pds))
+		for _, p := range pds {
+			rows = append(rows, []string{
+				recordCell(p, "slot"),
+				recordCell(p, "state"),
+				recordCell(p, "size"),
+				recordCell(p, "model"),
+			})
+		}
+		writeTable(w, []string{"SLOT", "STATE", "SIZE", "MODEL"}, rows)
+	}
+}
+
+func renderMotherboard(w io.Writer, data map[string]any) {
+	writeTable(w,
+		[]string{"SERIAL", "VENDOR", "BIOS_VERSION"},
+		[][]string{{
+			dataCell(data, "serial"),
+			dataCell(data, "vendor"),
+			dataCell(data, "bios_version"),
+		}},
+	)
+}
+
+// renderFallback 用于未知模块：退化为逐叶子两列表格。
+func renderFallback(w io.Writer, data map[string]any) {
+	keys := make([]string, 0, len(data))
+	for k := range data {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	rows := make([][]string, 0, len(keys))
+	for _, k := range keys {
+		if m, ok := data[k].(contract.Measurement); ok {
+			rows = append(rows, []string{k, cell(m)})
+		} else {
+			rows = append(rows, []string{k, fmt.Sprintf("%v", data[k])})
+		}
+	}
+	writeTable(w, []string{"FIELD", "VALUE"}, rows)
+}
+
+// hasOKMeasurement 判断数据树中是否至少存在一个 StatusOK 的叶子。
+func hasOKMeasurement(v any) bool {
+	switch t := v.(type) {
+	case contract.Measurement:
+		return t.Status == contract.StatusOK
+	case contract.Record:
+		for _, m := range t {
+			if hasOKMeasurement(m) {
+				return true
+			}
+		}
+	case map[string]any:
+		for _, sub := range t {
+			if hasOKMeasurement(sub) {
+				return true
+			}
+		}
+	case []contract.Record:
+		for _, r := range t {
+			if hasOKMeasurement(r) {
+				return true
+			}
+		}
+	case []contract.Measurement:
+		for _, m := range t {
+			if m.Status == contract.StatusOK {
+				return true
+			}
+		}
+	case map[string][]contract.Record:
+		for _, recs := range t {
+			if hasOKMeasurement(recs) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // renderToolchain 输出 check-tools 的工具探测表。

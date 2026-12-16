@@ -456,6 +456,36 @@ func TestRenderModuleErrorDetail(t *testing.T) {
 	}
 }
 
+func TestRenderPSU(t *testing.T) {
+	mod := &contract.Module{
+		Status: contract.ModuleOK,
+		Data: map[string]any{
+			"psus": []contract.Record{{
+				"slot":            contract.NewMeasurement("PSU1", "", "real", contract.StatusOK, ""),
+				"name":            contract.NewMeasurement("CRPS2700D2", "", "real", contract.StatusOK, ""),
+				"manufacturer":    contract.NewMeasurement("Great Wall", "", "real", contract.StatusOK, ""),
+				"serial":          contract.NewMeasurement("Q0Q84073518", "", "real", contract.StatusOK, ""),
+				"revision":        contract.NewMeasurement("1", "", "real", contract.StatusOK, ""),
+				"type":            contract.NewMeasurement("Switching", "", "real", contract.StatusOK, ""),
+				"max_power":       contract.NewMeasurement("2700 W", "", "real", contract.StatusOK, ""),
+				"status":          contract.NewMeasurement("Present, OK", "", "real", contract.StatusOK, ""),
+				"plugged":         contract.NewMeasurement("Yes", "", "real", contract.StatusOK, ""),
+				"hot_replaceable": contract.NewMeasurement("Yes", "", "real", contract.StatusOK, ""),
+			}},
+		},
+	}
+	out := renderOne(t, "psu", mod)
+	for _, want := range []string{
+		"SLOT", "NAME", "MANUFACTURER", "SERIAL", "REVISION", "TYPE",
+		"MAX_POWER", "STATUS", "PLUGGED", "HOT_REPLACEABLE",
+		"PSU1", "CRPS2700D2", "Great Wall", "2700 W", "Present, OK",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("psu output missing %q:\n%s", want, out)
+		}
+	}
+}
+
 func TestRenderBMCRawSections(t *testing.T) {
 	mod := &contract.Module{
 		Status: contract.ModuleOK,

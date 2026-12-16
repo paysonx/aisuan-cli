@@ -1,0 +1,71 @@
+# dmidecode 3.5
+Getting SMBIOS data from sysfs.
+SMBIOS 3.8.0 present.
+
+Handle 0x003A, DMI type 39, 22 bytes
+System Power Supply
+	Power Supply Group: 2
+	Location: PSU1
+	Name: CRPS2700D2
+	Manufacturer: Great Wall
+	Serial Number: Q0Q84073518
+	Asset Tag: Not Specified
+	Model Part Number: CRPS2700D2
+	Revision: 1
+	Max Power Capacity: 2700 W
+	Status: Present, OK
+	Type: Switching
+	Input Voltage Switching: Unknown
+	Plugged: Yes
+	Hot Replaceable: Yes
+
+Handle 0x003B, DMI type 39, 22 bytes
+System Power Supply
+	Power Supply Group: 2
+	Location: PSU2
+	Name: CRPS2700D2
+	Manufacturer: Great Wall
+	Serial Number: Q0Q84073524
+	Asset Tag: Not Specified
+	Model Part Number: CRPS2700D2
+	Revision: 1
+	Max Power Capacity: 2700 W
+	Status: Present, OK
+	Type: Switching
+	Input Voltage Switching: Unknown
+	Plugged: Yes
+	Hot Replaceable: Yes
+
+Handle 0x003C, DMI type 39, 22 bytes
+System Power Supply
+	Power Supply Group: 2
+	Location: PSU3
+	Name: CRPS2700D2
+	Manufacturer: Great Wall
+	Serial Number: Q0Q84073523
+	Asset Tag: Not Specified
+	Model Part Number: CRPS2700D2
+	Revision: 1
+	Max Power Capacity: 2700 W
+	Status: Present, OK
+	Type: Switching
+	Input Voltage Switching: Unknown
+	Plugged: Yes
+	Hot Replaceable: Yes
+
+Handle 0x003D, DMI type 39, 22 bytes
+System Power Supply
+	Power Supply Group: 2
+	Location: PSU4
+	Name: CRPS2700D2
+	Manufacturer: Great Wall
+	Serial Number: Q0Q84073521
+	Asset Tag: Not Specified
+	Model Part Number: CRPS2700D2
+	Revision: 1
+	Max Power Capacity: 2700 W
+	Status: Present, OK
+	Type: Switching
+	Input Voltage Switching: Unknown
+	Plugged: Yes
+	Hot Replaceable: Yes

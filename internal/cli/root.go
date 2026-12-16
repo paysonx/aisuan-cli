@@ -30,7 +30,7 @@ type rootOpts struct {
 	mock, json, verbose, noPager bool
 	output, config               string
 
-	cpu, memory, disk, network, gpu, bmc, raid, motherboard, all bool
+	cpu, memory, disk, network, gpu, bmc, raid, motherboard, psu, all bool
 }
 
 // Execute 是 CLI 的进程入口：os.Exit(cli.Execute())。
@@ -97,6 +97,7 @@ func newRootCmd(out io.Writer, in io.Reader) *cobra.Command {
 	root.Flags().BoolVar(&opts.bmc, "bmc", false, "采集 BMC 模块")
 	root.Flags().BoolVar(&opts.raid, "raid", false, "采集 RAID 模块")
 	root.Flags().BoolVar(&opts.motherboard, "motherboard", false, "采集主板模块")
+	root.Flags().BoolVar(&opts.psu, "psu", false, "采集电源（PSU）模块")
 	root.Flags().BoolVar(&opts.all, "all", false, "采集全部模块")
 
 	root.AddCommand(newCheckToolsCmd(out), newGPUCmd(out, in, &opts))
@@ -369,6 +370,9 @@ func (o *rootOpts) selectedModules() ([]string, error) {
 	}
 	if o.motherboard {
 		names = append(names, "motherboard")
+	}
+	if o.psu {
+		names = append(names, "psu")
 	}
 
 	if o.all {

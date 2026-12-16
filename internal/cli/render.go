@@ -64,6 +64,8 @@ func renderModule(w io.Writer, name string, m *contract.Module) {
 			renderRAID(w, data)
 		case "motherboard":
 			renderMotherboard(w, data)
+		case "psu":
+			renderPSU(w, data)
 		default:
 			renderFallback(w, data)
 		}
@@ -886,6 +888,29 @@ func renderMotherboard(w io.Writer, data map[string]any) {
 			dataCell(data, "vendor"),
 			dataCell(data, "bios_version"),
 		}},
+	)
+}
+
+func renderPSU(w io.Writer, data map[string]any) {
+	psus := dataRecordSlice(data, "psus")
+	rows := make([][]string, 0, len(psus))
+	for _, p := range psus {
+		rows = append(rows, []string{
+			recordCell(p, "slot"),
+			recordCell(p, "name"),
+			recordCell(p, "manufacturer"),
+			recordCell(p, "serial"),
+			recordCell(p, "revision"),
+			recordCell(p, "type"),
+			recordCell(p, "max_power"),
+			recordCell(p, "status"),
+			recordCell(p, "plugged"),
+			recordCell(p, "hot_replaceable"),
+		})
+	}
+	writeTable(w,
+		[]string{"SLOT", "NAME", "MANUFACTURER", "SERIAL", "REVISION", "TYPE", "MAX_POWER", "STATUS", "PLUGGED", "HOT_REPLACEABLE"},
+		rows,
 	)
 }
 

@@ -83,8 +83,37 @@ func TestAllJSONMock(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &r); err != nil {
 		t.Fatalf("json.Unmarshal: %v", err)
 	}
-	if len(r.Modules) != 8 {
-		t.Errorf("len(Modules) = %d, want 8", len(r.Modules))
+	if len(r.Modules) != 9 {
+		t.Errorf("len(Modules) = %d, want 9", len(r.Modules))
+	}
+}
+
+func TestPSUMockOutput(t *testing.T) {
+	code, out := runCLI("--psu", "--mock", "--no-pager")
+	if code != contract.ExitOK {
+		t.Fatalf("--psu --mock --no-pager exit = %d, want 0; output=%s", code, out)
+	}
+	for _, want := range []string{"=== psu ===", "SLOT", "NAME", "MANUFACTURER", "PSU1", "CRPS2700D2", "2700 W"} {
+		if !bytes.Contains([]byte(out), []byte(want)) {
+			t.Errorf("--psu output missing %q:\n%s", want, out)
+		}
+	}
+
+	code, jsonOut := runCLI("--psu", "--mock", "--json")
+	if code != contract.ExitOK {
+		t.Fatalf("--psu --mock --json exit = %d, want 0; output=%s", code, jsonOut)
+	}
+	var r contract.Report
+	if err := json.Unmarshal([]byte(jsonOut), &r); err != nil {
+		t.Fatalf("json.Unmarshal: %v", err)
+	}
+	mod, ok := r.Modules["psu"]
+	if !ok {
+		t.Fatalf("Modules missing psu")
+	}
+	psus, ok := mod.Data["psus"].([]any)
+	if !ok || len(psus) != 4 {
+		t.Errorf("psu data psus = %v, want 4 records", mod.Data["psus"])
 	}
 }
 

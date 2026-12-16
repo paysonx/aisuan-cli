@@ -14,7 +14,7 @@ type Collector interface {
 	Collect(ctx context.Context, mode contract.Mode) (*contract.Module, error)
 }
 
-// All returns the eight collectors in a fixed, documented order.
+// All returns the nine collectors in a fixed, documented order.
 func All() []Collector {
 	return []Collector{
 		&CPU{},
@@ -25,6 +25,7 @@ func All() []Collector {
 		&BMC{},
 		&RAID{},
 		&Motherboard{},
+		&PSU{},
 	}
 }
 

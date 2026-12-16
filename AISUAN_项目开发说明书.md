@@ -22,7 +22,7 @@
 | :--- | :--- |
 | 目标机器 | x86_64 OEM 服务器；首个支持系统为 **Ubuntu Server 24.04 LTS**；先做有盘场景，后续扩展无盘（PXE）启动。 |
 | 运行环境与权限 | 车间、客户现场或隔离内网，**核心功能完全离线可用**。工具默认以 **root 权限**运行（保证能直接读取各类硬件底层信息）。 |
-| 覆盖硬件 | CPU、内存、磁盘、网卡（优先支持 ConnectX）、GPU（优先支持 NVIDIA 数据中心卡）、BMC、RAID 卡、主板。 |
+| 覆盖硬件 | CPU、内存、磁盘、网卡（优先支持 ConnectX）、GPU（优先支持 NVIDIA 数据中心卡）、BMC、RAID 卡、主板、电源（PSU）。 |
 | 业务范围 | 硬件信息采集、配置单生成、基础参数核对、GPU 压力测试、人工复核录入、交付报告生成、批量节点管理。 |
 | **明确不做的事** | **1. 不自动判定整机合格**：软件只出数据和异常提示，最终合格与否必须由交付工程师人工确认。<br>**2. 不改动硬件状态**："只读检测"的意思是只查信息，**严禁自动刷固件、改 BIOS/RAID 配置、擦除数据或自动修复**。<br>**3. 不做大而全的运维平台**：不写非 GPU 压测（如磁盘写入压测、网络打流），也不做复杂的工作流引擎或多余的后台兜底服务。 |
 
@@ -61,7 +61,7 @@ aisuan/
 │   └── aisuan-server/    # 中央服务入口（M4 启用）
 ├── internal/
 │   ├── contract/         # 单一事实来源：JSON schema、状态机、退出码、字段状态枚举
-│   ├── collector/        # 硬件采集：cpu / memory / disk / network / gpu / bmc / raid / motherboard
+│   ├── collector/        # 硬件采集：cpu / memory / disk / network / gpu / bmc / raid / motherboard / psu
 │   ├── gpu/              # gpu-burn 压测、预检、基线快照对比
 │   ├── task/             # 任务管理、本地锁、状态文件、systemd 托管
 │   ├── report/           # 配置单与报告生成（JSON + Markdown）
@@ -144,11 +144,11 @@ aisuan/
     "collected_at": "2026-01-01T00:00:00Z"
   },
   "toolchain": { "lscpu": {"present": true, "version": "..."}, "smartctl": {"present": false, "version": ""} },
-  "modules": { "cpu": {}, "memory": {}, "disk": {}, "network": {}, "gpu": {}, "bmc": {}, "raid": {}, "motherboard": {} }
+  "modules": { "cpu": {}, "memory": {}, "disk": {}, "network": {}, "gpu": {}, "bmc": {}, "raid": {}, "motherboard": {}, "psu": {} }
 }
 ```
 
-#### 1.4 八大模块采集字段
+#### 1.4 九大模块采集字段
 
 | 模块 | 字段（`--<模块>`） | 备注 |
 | :--- | :--- | :--- |
@@ -160,8 +160,9 @@ aisuan/
 | BMC | controller / firmware / sensors（`ipmitool sdr` 原始输出） / sel_log（`ipmitool sel elist` 原始输出） / fru（`ipmitool fru print` 原始输出） | 用 ipmitool 采集；传感器不分类，保留原始输出；SEL 与 FRU 保留原文；不假设厂商固定值 |
 | RAID | controller_model / firmware / logical_drives / physical_drives / raid_level / health | 阵列健康状态 |
 | 主板 | serial / vendor / bios_version | 主板序列号 |
+| 电源（PSU） | psus(slot / name / manufacturer / serial / revision / type / max_power / status / plugged / hot_replaceable) | 通过 `dmidecode -t 39` 采集；无 System Power Supply 条目时记为缺失 |
 
-> 多设备模块（内存、磁盘、网卡、GPU）在 `data` 里用列表字段承载：内存 `dimms`、磁盘 `disks`、网卡 `interfaces`、GPU `gpus`，每个列表元素是一条 `record`（`map[string]measurement`），另配总量字段（如 `total_modules` / `total_capacity`）。见 1.2。
+> 多设备模块（内存、磁盘、网卡、GPU、电源）在 `data` 里用列表字段承载：内存 `dimms`、磁盘 `disks`、网卡 `interfaces`、GPU `gpus`、电源 `psus`，每个列表元素是一条 `record`（`map[string]measurement`），另配总量字段（如 `total_modules` / `total_capacity`）。见 1.2。
 
 ### 2. 状态机（含合法迁移表）
 
@@ -277,7 +278,7 @@ aisuan [全局 flag] <查询 | 子命令>
 全局 flag:  --json --output <path> --config <path> --mock --verbose --no-pager
 
 【查询：每次只能选一个模块，或 --all】
-  --cpu --memory --disk --network --gpu --bmc --raid --motherboard --all
+  --cpu --memory --disk --network --gpu --bmc --raid --motherboard --psu --all
   模块匹配 flag:  --gpu              # GPU 查询（全量，含 ECC 详情）
 
 【子命令】
@@ -389,7 +390,7 @@ TUI 是 CLI 的另一张脸，不是另一套逻辑：TUI 的每一个动作最�
 
 | 里程碑 | 内部技术切片 | 怎么算验收过关 |
 | :--- | :--- | :--- |
-| **M1** | ① Go 项目骨架 + `contract`（schema/状态/退出码）<br>② Cobra CLI 骨架 + 全命令树<br>③ 工具探测 `--check-tools`<br>④ 模拟数据源 + `--mock` 隔离<br>⑤ 八大模块采集器逐一接入 | 能离线运行；能准确报出缺了哪些外部工具；模拟与真实完全隔离；基础单测可重复通过；**真实 Ubuntu 24.04 上采集结果与原生命令手工核对一致**。 |
+| **M1** | ① Go 项目骨架 + `contract`（schema/状态/退出码）<br>② Cobra CLI 骨架 + 全命令树<br>③ 工具探测 `--check-tools`<br>④ 模拟数据源 + `--mock` 隔离<br>⑤ 九大模块采集器逐一接入 | 能离线运行；能准确报出缺了哪些外部工具；模拟与真实完全隔离；基础单测可重复通过；**真实 Ubuntu 24.04 上采集结果与原生命令手工核对一致**。 |
 | **M2** | ① gpu-burn 接入 + 预检<br>② systemd 后台任务 + 状态文件<br>③ ECC/Remapped 基线对比<br>④ 配置单生成<br>⑤ 人工复核录入 `review`<br>⑥ 报告导出 `report` | SSH 断开后压测继续跑；能正常停止和超时结束；预检拦得住异常；异常重启识别为中断；一台真实服务器完整走通"采集→配置单→压测→人工结论→导报告"，异常项和未测项清晰可见。 |
 | **M3** | ① Bubble Tea TUI<br>② 离线安装包 + SHA256<br>③ 升级/回滚<br>④ 使用说明 | 同一台机器上 CLI 和 TUI 查出的结果、执行规则完全一致；新手按 TUI 提示能独立完成单机交付；离线安装和回滚验证通过。 |
 | **M4** | ① 节点 Agent + 凭证认证<br>② 心跳 + 远程下发<br>③ 结果同步（断网缓存、恢复补传）<br>④ Web 界面 + 批次调度<br>⑤ 角色权限 + 审计 + 集中报告 | 至少 2 台节点联调通过；断网时本地任务继续跑且结果缓存，恢复后自动补传；重复指令不触发重复压测；3 台节点同时跑完端到端批量流程；单台节点挂掉不影响其他节点；中央数据库备份恢复有效。 |

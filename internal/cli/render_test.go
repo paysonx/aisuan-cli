@@ -206,7 +206,26 @@ func TestRenderMemoryTotalsInSameTable(t *testing.T) {
 	if got := strings.Count(out, "┌"); got != 1 {
 		t.Errorf("memory should render a single table, got %d:\n%s", got, out)
 	}
-	hasInOrder(t, out, "DIMMA1", "TOTAL_MODULES", "2", "TOTAL_CAPACITY", "96 GB")
+	hasInOrder(t, out, "DIMMA1", "个数", "2", "总容量", "96 GB")
+	if strings.Contains(out, "TOTAL_MODULES") || strings.Contains(out, "TOTAL_CAPACITY") {
+		t.Errorf("total labels should be 个数/总容量:\n%s", out)
+	}
+	if strings.Count(out, "├") != 2 {
+		t.Errorf("expected a separator line before footer rows:\n%s", out)
+	}
+	lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
+	wantWidth := 0
+	for i, line := range lines {
+		if !strings.HasPrefix(line, "┌") && !strings.HasPrefix(line, "├") && !strings.HasPrefix(line, "└") && !strings.HasPrefix(line, "│") {
+			continue
+		}
+		if wantWidth == 0 {
+			wantWidth = visibleWidth(line)
+		}
+		if got := visibleWidth(line); got != wantWidth {
+			t.Errorf("line %d visible width = %d, want %d:\n%s", i, got, wantWidth, out)
+		}
+	}
 }
 
 func TestWriteTableBoxStyle(t *testing.T) {

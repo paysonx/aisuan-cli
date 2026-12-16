@@ -139,6 +139,13 @@ const headerStyle = "\x1b[1;36m"
 
 // writeTable 输出 Unicode 细线边框表格（列宽按内容自动计算，表头加粗高亮）。
 func writeTable(w io.Writer, headers []string, rows [][]string) {
+	writeTableWithFooters(w, headers, rows, nil)
+}
+
+// writeTableWithFooters 在普通表格末尾追加若干“两列占满”的汇总行。
+// footers 每行必须为 {标签, 值}：标签占第一列宽度，值独占其后的全部空白；
+// 汇总区与正文之间用带分隔符的横线隔开。
+func writeTableWithFooters(w io.Writer, headers []string, rows [][]string, footers [][]string) {
 	widths := make([]int, len(headers))
 	for i, h := range headers {
 		widths[i] = visibleWidth(h)
@@ -155,6 +162,29 @@ func writeTable(w io.Writer, headers []string, rows [][]string) {
 			}
 		}
 		normalized[r] = cells
+	}
+
+	if len(footers) > 0 {
+		for _, f := range footers {
+			if len(f) > 0 {
+				if n := visibleWidth(f[0]); n > widths[0] {
+					widths[0] = n
+				}
+			}
+		}
+		if len(widths) > 1 {
+			maxVal := 0
+			for _, f := range footers {
+				if len(f) > 1 {
+					if n := visibleWidth(f[1]); n > maxVal {
+						maxVal = n
+					}
+				}
+			}
+			if vw := footerValueWidth(widths); maxVal > vw {
+				widths[len(widths)-1] += maxVal - vw
+			}
+		}
 	}
 
 	border := func(left, mid, right string) {
@@ -186,7 +216,76 @@ func writeTable(w io.Writer, headers []string, rows [][]string) {
 		}
 		fmt.Fprintln(w)
 	}
-	border("└", "┴", "┘")
+
+	if len(footers) == 0 {
+		border("└", "┴", "┘")
+		return
+	}
+
+	// 汇总区上方的分隔线：第一列边界保留竖线（┼），其余列边界向下不再有竖线（┴）。
+	if len(widths) == 1 {
+		border("├", "─", "┤")
+	} else {
+		var b strings.Builder
+		b.WriteString("├")
+		b.WriteString(strings.Repeat("─", widths[0]+2))
+		b.WriteString("┼")
+		for i := 1; i < len(widths); i++ {
+			if i > 1 {
+				b.WriteString("┴")
+			}
+			b.WriteString(strings.Repeat("─", widths[i]+2))
+		}
+		b.WriteString("┤")
+		fmt.Fprintln(w, b.String())
+	}
+
+	vw := 0
+	if len(widths) > 1 {
+		vw = footerValueWidth(widths)
+	}
+	for _, f := range footers {
+		label, val := "", ""
+		if len(f) > 0 {
+			label = f[0]
+		}
+		if len(f) > 1 {
+			val = f[1]
+		}
+		fmt.Fprintf(w, "│ %s%s │", label, strings.Repeat(" ", widths[0]-visibleWidth(label)))
+		if len(widths) > 1 {
+			fmt.Fprintf(w, " %s%s │", val, strings.Repeat(" ", vw-visibleWidth(val)))
+		}
+		fmt.Fprintln(w)
+	}
+
+	var b strings.Builder
+	b.WriteString("└")
+	total := 0
+	for i, cw := range widths {
+		if i > 0 {
+			total++
+		}
+		total += cw + 2
+	}
+	b.WriteString(strings.Repeat("─", total))
+	b.WriteString("┘")
+	fmt.Fprintln(w, b.String())
+}
+
+// footerValueWidth 计算汇总行第二列（值列）可用的字符宽度。
+func footerValueWidth(widths []int) int {
+	if len(widths) < 2 {
+		return 0
+	}
+	vw := 0
+	for i := 1; i < len(widths); i++ {
+		if i > 1 {
+			vw++
+		}
+		vw += widths[i] + 2
+	}
+	return vw - 2
 }
 
 // visibleWidth 计算字符串在终端中的显示宽度（忽略 ANSI 转义序列，CJK 宽字符计 2）。
@@ -334,13 +433,13 @@ func renderMemory(w io.Writer, data map[string]any) {
 			recordCell(d, "vendor"),
 		})
 	}
-	rows = append(rows,
-		[]string{"TOTAL_MODULES", dataCell(data, "total_modules")},
-		[]string{"TOTAL_CAPACITY", dataUnitCell(data, "total_capacity")},
-	)
-	writeTable(w,
+	writeTableWithFooters(w,
 		[]string{"SLOT", "TYPE", "CAPACITY", "SPEED", "PART_NUMBER", "SERIAL", "VENDOR"},
 		rows,
+		[][]string{
+			{"个数", dataCell(data, "total_modules")},
+			{"总容量", dataUnitCell(data, "total_capacity")},
+		},
 	)
 }
 

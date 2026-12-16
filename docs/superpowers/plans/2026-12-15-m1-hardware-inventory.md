@@ -26,7 +26,7 @@
 
 1. **多设备模块**：磁盘/网卡/GPU/内存条可能为 0 个或多个。`disks`/`interfaces`/`gpus`/`dimms` 必须用列表承载；0 个设备时模块 `status=missing`、列表为空，而不是报错或给单数占位。→ Task 5/6/7/4 各加一条"空列表 + status=missing"断言。
 2. **工具缺失 vs 读取失败**：`ipmitool`、`storcli` 缺失时，BMC/RAID 采集必须返回模块级 `status=error` 且每个叶子 `status=error`（detail 写明工具缺失），而不是 `no_device`；退出码走 `2`。→ Task 8/9 各加"工具不存在"断言。
-3. **`--ecc` 只对 `--gpu` 有效**：`aisuan --ecc`（无 `--gpu`）必须 exit 1 并报参数错误；`aisuan --cpu --ecc` 同样 exit 1。→ Task 12。
+3. **`--ecc` 已移除**：`--gpu` 始终采集完整 ECC 详情，并在输出中新增以 `PCI` 为唯一标识列的 ECC 表格；`aisuan --ecc` 作为未知参数 exit 1。→ Task 7/12。
 4. **互相冲突的查询 flag**：`aisuan --cpu --memory` 必须 exit 1；`--all` 与任一单项同给也必须 exit 1。→ Task 12。
 5. **mock 数据混入真实输出**：`mode=real` 时绝不出现 `source=="mock"` 的 measurement；`mode=mock` 的报告顶层必须 `"mode":"mock"` 且不能写进正式报告路径。→ Task 12 加"real 模式下无 mock 来源"与"mock 报告 mode 字段"断言。
 
@@ -165,8 +165,8 @@
 
 **Files:** `internal/collector/gpu.go`, `testdata/nvidia-smi.csv`（`nvidia-smi --query-gpu=name,memory.total,power.draw,temperature.gpu,ecc.mode.current --format=csv,noheader` 捕获）, `testdata/nvidia-smi-topo.txt`（`nvidia-smi topo -m` 捕获）, `testdata/nvidia-smi-q.txt`（`nvidia-smi -q` 捕获，含 ECC Errors 段）, `internal/collector/gpu_test.go`
 
-**Interfaces:** `type GPU struct{}` 实现 `Collector`；`func parseGPU(csv string) *contract.Module`；`func (GPU) withECC() bool` 由 `--ecc` 传入。`RequiredTools()==[]string{"nvidia-smi"}`。
-- `Data`：`gpus`（`[]contract.Record`，每元素 `model`←`name`、`memory`←`memory.total`（MiB）、`power`←`power.draw`、`temperature`←`temperature.gpu`、`ecc_status`←`ecc.mode.current`（Enabled/Disabled，**默认采集**）、`pcie_info`←`nvidia-smi -q` 的 PCIe 字段、`nvlink_topology`←`topo -m` 输出文本）。`withECC==true`（即 `--gpu --ecc`）时额外加 `ecc_detail`（`contract.Record`，取自 `nvidia-smi -q` 的 ECC Errors 段：`correctable`/`uncorrectable` 计数）。`nvidia-smi` 返回 "No devices were found" 时模块 `Status==ModuleMissing`。
+**Interfaces:** `type GPU struct{}` 实现 `Collector`；`func parseGPU(csv string) *contract.Module`；`func applyGPUQBlocks(gpus []contract.Record, blocks []gpuQBlock)`；`func applyGPUECCBlocks(gpus []contract.Record, blocks []gpuQBlock)`；`func parseECCBlock(out string) contract.Record`。`RequiredTools()==[]string{"nvidia-smi"}`。
+- `Data`：`gpus`（`[]contract.Record`，每元素 `index`、`model`←`name`、`pci_bus_id`、`memory`←`memory.total`（MiB）、`power`←`power.draw`、`temperature`←`temperature.gpu`、`ecc_status`←`ecc.mode.current`（Enabled/Disabled）、`pcie_info`←`nvidia-smi -q` 的 PCIe 字段，以及始终采集的 ECC 详情字段：`ecc_mode_current`、`ecc_mode_pending`、`ecc_volatile_sram_correctable`、`ecc_volatile_sram_uncorrectable_parity`、`ecc_volatile_sram_uncorrectable_sec_ded`、`ecc_volatile_dram_correctable`、`ecc_volatile_dram_uncorrectable`、`ecc_aggregate_sram_correctable`、`ecc_aggregate_sram_uncorrectable_parity`、`ecc_aggregate_sram_uncorrectable_sec_ded`、`ecc_aggregate_dram_correctable`、`ecc_aggregate_dram_uncorrectable`、`ecc_aggregate_sram_threshold_exceeded`、`ecc_channel_repair_pending`、`ecc_tpc_repair_pending`、`ecc_unrepairable_memory`）；模块级 `nvlink_topology`←`topo -m` 输出文本。ECC 详情通过 `nvidia-smi -q -d ECC` 按 GPU 块采集。表格输出新增 ECC 表（首列 `PCI` 为每张卡的唯一标识）。`nvidia-smi` 返回 "No devices were found" 时模块 `Status==ModuleMissing`。
 - **Review Focus 1 断言**：无 GPU 样本时 `gpus` 空、模块 `Status==ModuleMissing`。
 
 ---
@@ -237,17 +237,17 @@
 - Produces:
   - `func Execute() int`（返回进程退出码；`cmd/aisuan/main.go` 调它后 `os.Exit`）
   - `func CollectReport(ctx context.Context, mode contract.Mode, names []string) (*contract.Report, error)`（在 `internal/collector` 包；`names` 空=全模块；组装 `device`（hostname + DMI system-uuid，失败回退 hostname）、`toolchain`（`checktools.Detect(RequiredTools(), nil)`）、`modules`）
-- 命令树：根 `aisuan` 挂持久 flag `--mock --json --output --config --verbose`；查询 flag `--cpu --memory --disk --network --gpu --bmc --raid --motherboard --all`（互斥，恰好一个）；模块 flag `--ecc`（仅 `--gpu`，触发 GPU 采集器 `withECC==true` 以展开 `ecc_detail`）；子命令 `check-tools`（`checktools.Detect(collector.RequiredTools(), nil)` + 打印 + `checktools.Status`）。`stress/task/review/report/tui/agent` 留到 M2/M3/M4，M1 不注册。默认输出表格，`--json` 输出 `contract.Report` 的 JSON。
+- 命令树：根 `aisuan` 挂持久 flag `--mock --json --output --config --verbose`；查询 flag `--cpu --memory --disk --network --gpu --bmc --raid --motherboard --all`（互斥，恰好一个）；`--gpu` 自动采集并渲染 ECC 详情表（无单独 `--ecc` flag）；子命令 `check-tools`（`checktools.Detect(collector.RequiredTools(), nil)` + 打印 + `checktools.Status`）。`stress/task/review/report/tui/agent` 留到 M2/M3/M4，M1 不注册。默认输出表格，`--json` 输出 `contract.Report` 的 JSON。
 
 - [ ] **Step 1: 写失败测试** `root_test.go`（全部用 `--mock`，不依赖真实硬件）：
-  - `Execute()` 场景：`--cpu --memory` → 返回 `1`；`--ecc`（无 `--gpu`）→ 返回 `1`；`--all` 与 `--cpu` 同给 → 返回 `1`（**Review Focus 3/4**）；
+  - `Execute()` 场景：`--cpu --memory` → 返回 `1`；`--ecc`（已移除的未知参数）→ 返回 `1`；`--all` 与 `--cpu` 同给 → 返回 `1`（**Review Focus 3/4**）；
   - `--gpu --json --mock` → 返回 `0`，stdout 可 `json.Unmarshal` 成 `contract.Report` 且 `Mode==ModeMock`；
   - `--all --json --mock` → 返回 `0`，`len(Modules)==8`；
   - 断言 mock 报告的 `Modules["cpu"].Data["model"].(contract.Measurement).Source=="mock"`（**Review Focus 5**）。
 
 - [ ] **Step 2: 运行测试确认失败** `go test ./internal/cli/ -v`。
 
-- [ ] **Step 3: 实现** 用 Cobra 建根命令，`Args`/`PreRunE` 校验 flag 互斥与 `--ecc` 依赖；查询分支按选中模块调用 `CollectReport`，映射模块 `ModuleStatus` 到退出码（任一非 `ModuleOK` → `2`，否则 `0`）；参数校验失败 → `1`。`render.go` 用 `text/tabwriter` 输出对齐表格。测试里捕获 stdout 用注入的 `Execute` 变体（`Execute` 内部把输出写到可注入的 `io.Writer`，默认 `os.Stdout`）。
+- [ ] **Step 3: 实现** 用 Cobra 建根命令，`Args`/`PreRunE` 校验 flag 互斥（`--ecc` 已移除）；查询分支按选中模块调用 `CollectReport`，映射模块 `ModuleStatus` 到退出码（任一非 `ModuleOK` → `2`，否则 `0`）；参数校验失败 → `1`。`render.go` 用 `text/tabwriter` 输出对齐表格。测试里捕获 stdout 用注入的 `Execute` 变体（`Execute` 内部把输出写到可注入的 `io.Writer`，默认 `os.Stdout`）。
 
 - [ ] **Step 4: 运行测试确认通过** `go test ./internal/cli/ -v`。
 

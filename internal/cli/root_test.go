@@ -38,10 +38,15 @@ func TestMutuallyExclusiveQueryFlags(t *testing.T) {
 	}
 }
 
-func TestECCRequiresGPU(t *testing.T) {
-	code, _ := runCLI("--ecc")
-	if code != contract.ExitError {
-		t.Errorf("--ecc exit = %d, want %d", code, contract.ExitError)
+func TestECCParameterRemoved(t *testing.T) {
+	for _, args := range [][]string{{"--ecc"}, {"--gpu", "--ecc"}} {
+		code, out := runCLI(args...)
+		if code != contract.ExitError {
+			t.Errorf("%v exit = %d, want %d", args, code, contract.ExitError)
+		}
+		if !bytes.Contains([]byte(out), []byte("--ecc")) {
+			t.Errorf("%v output should mention removed flag --ecc:\n%s", args, out)
+		}
 	}
 }
 
@@ -84,7 +89,7 @@ func TestAllJSONMock(t *testing.T) {
 }
 
 func TestCollectReportMockSource(t *testing.T) {
-	r, err := collector.CollectReport(context.Background(), contract.ModeMock, nil, false)
+	r, err := collector.CollectReport(context.Background(), contract.ModeMock, nil)
 	if err != nil {
 		t.Fatalf("CollectReport: %v", err)
 	}

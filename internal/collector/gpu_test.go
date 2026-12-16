@@ -124,17 +124,6 @@ func TestParsePCIeInfo(t *testing.T) {
 	}
 }
 
-func TestParseECCDetail(t *testing.T) {
-	correctable, uncorrectable := parseECCDetail(readTestdata(t, "nvidia-smi-q.txt"))
-
-	if correctable.Value != "N/A" {
-		t.Errorf("correctable.Value = %v, want N/A", correctable.Value)
-	}
-	if uncorrectable.Value != "N/A" {
-		t.Errorf("uncorrectable.Value = %v, want N/A", uncorrectable.Value)
-	}
-}
-
 func TestParseGPUQBlocks(t *testing.T) {
 	blocks := parseGPUQBlocks(readTestdata(t, "nvidia-smi-q-multi.txt"))
 
@@ -156,14 +145,6 @@ func TestParseGPUQBlocks(t *testing.T) {
 	}
 	if got := parsePCIeInfo(blocks[1].Text); got.Value != "Gen 4, Width 16x" {
 		t.Errorf("blocks[1] pcie = %v, want Gen 4, Width 16x", got.Value)
-	}
-	c0, u0 := parseECCDetail(blocks[0].Text)
-	if c0.Value != "2" || u0.Value != "0" {
-		t.Errorf("blocks[0] ecc = %v/%v, want 2/0", c0.Value, u0.Value)
-	}
-	c1, u1 := parseECCDetail(blocks[1].Text)
-	if c1.Value != "0" || u1.Value != "0" {
-		t.Errorf("blocks[1] ecc = %v/%v, want 0/0", c1.Value, u1.Value)
 	}
 }
 
@@ -188,22 +169,16 @@ func TestApplyGPUQBlocksMatchesByBusID(t *testing.T) {
 		{BusID: "0000:01:00.0", Text: blocks[0].Text},
 	}
 
-	applyGPUQBlocks(gpus, reordered, true)
+	applyGPUQBlocks(gpus, reordered)
 
 	if got := gpus[0]["pcie_info"].Value; got != "Gen 5, Width 8x" {
 		t.Errorf("gpus[0].pcie_info = %v, want Gen 5, Width 8x", got)
 	}
-	if got := gpus[0]["ecc_correctable"].Value; got != "2" {
-		t.Errorf("gpus[0].ecc_correctable = %v, want 2", got)
-	}
-	if got := gpus[0]["ecc_uncorrectable"].Value; got != "0" {
-		t.Errorf("gpus[0].ecc_uncorrectable = %v, want 0", got)
-	}
 	if got := gpus[1]["pcie_info"].Value; got != "Gen 4, Width 16x" {
 		t.Errorf("gpus[1].pcie_info = %v, want Gen 4, Width 16x", got)
 	}
-	if got := gpus[1]["ecc_correctable"].Value; got != "0" {
-		t.Errorf("gpus[1].ecc_correctable = %v, want 0", got)
+	if _, ok := gpus[0]["ecc_mode_current"]; ok {
+		t.Errorf("applyGPUQBlocks must not add ECC fields")
 	}
 	// 同一块 -q 数据不能被多张卡共用。
 	if gpus[0]["pcie_info"].Value == gpus[1]["pcie_info"].Value {
@@ -216,15 +191,15 @@ func TestApplyGPUQBlocksPositionalFallback(t *testing.T) {
 
 	// 旧格式 csv 没有 bus id：按位置各自认领一块，仍然不是同一块套给所有卡。
 	gpus, _ := parseGPU("A, 1 MiB, 1 W, 1, [N/A]\nB, 2 MiB, 2 W, 2, [N/A]\n").Data["gpus"].([]contract.Record)
-	applyGPUQBlocks(gpus, blocks, false)
+	applyGPUQBlocks(gpus, blocks)
 	if got := gpus[0]["pcie_info"].Value; got != "Gen 5, Width 8x" {
 		t.Errorf("gpus[0].pcie_info = %v, want Gen 5, Width 8x", got)
 	}
 	if got := gpus[1]["pcie_info"].Value; got != "Gen 4, Width 16x" {
 		t.Errorf("gpus[1].pcie_info = %v, want Gen 4, Width 16x", got)
 	}
-	if _, ok := gpus[0]["ecc_correctable"]; ok {
-		t.Errorf("ecc=false must not add ecc_correctable")
+	if _, ok := gpus[0]["ecc_mode_current"]; ok {
+		t.Errorf("applyGPUQBlocks must not add ECC fields")
 	}
 
 	// 块比卡少：没有可认领的块的卡保持 unknown，而不是复制别的卡的数据。
@@ -232,15 +207,12 @@ func TestApplyGPUQBlocksPositionalFallback(t *testing.T) {
 	gpus2, _ := parseGPU(readTestdata(t, "nvidia-smi-multi.csv")).Data["gpus"].([]contract.Record)
 	gpus2[0]["pci_bus_id"] = contract.NewMeasurement("00000000:09:00.0", "", "real", contract.StatusOK, "")
 	gpus2[1]["pci_bus_id"] = contract.NewMeasurement("00000000:0A:00.0", "", "real", contract.StatusOK, "")
-	applyGPUQBlocks(gpus2, one, true)
+	applyGPUQBlocks(gpus2, one)
 	if got := gpus2[0]["pcie_info"].Value; got != "Gen 5, Width 8x" {
 		t.Errorf("gpus2[0].pcie_info = %v, want the single block by position", got)
 	}
 	if gpus2[1]["pcie_info"].Status != contract.StatusUnknown || gpus2[1]["pcie_info"].Value != nil {
 		t.Errorf("gpus2[1].pcie_info = %+v, want unknown (block already claimed)", gpus2[1]["pcie_info"])
-	}
-	if gpus2[1]["ecc_correctable"].Status != contract.StatusUnknown {
-		t.Errorf("gpus2[1].ecc_correctable status = %q, want unknown", gpus2[1]["ecc_correctable"].Status)
 	}
 }
 
@@ -298,11 +270,19 @@ func TestGPUMock(t *testing.T) {
 	if _, ok := g["nvlink_topology"]; ok {
 		t.Errorf("mock per-GPU nvlink_topology should be removed (module level only)")
 	}
-	if _, ok := g["ecc_correctable"]; ok {
-		t.Errorf("mock without --ecc must not carry ecc_correctable")
-	}
-	if _, ok := g["ecc_uncorrectable"]; ok {
-		t.Errorf("mock without --ecc must not carry ecc_uncorrectable")
+	for _, k := range []string{
+		"ecc_mode_current", "ecc_mode_pending",
+		"ecc_volatile_dram_correctable", "ecc_volatile_dram_uncorrectable",
+		"ecc_aggregate_dram_correctable", "ecc_aggregate_dram_uncorrectable",
+	} {
+		m, ok := g[k]
+		if !ok {
+			t.Errorf("mock GPU missing ECC field %q", k)
+			continue
+		}
+		if m.Source != "mock" || m.Status != contract.StatusOK {
+			t.Errorf("mock %s = %+v, want ok from mock", k, m)
+		}
 	}
 
 	topo, ok := mod.Data["nvlink_topology"].(contract.Measurement)
@@ -315,29 +295,6 @@ func TestGPUMock(t *testing.T) {
 	text, _ := topo.Value.(string)
 	if !strings.Contains(text, "GPU0") || !strings.Contains(text, "Legend") {
 		t.Errorf("mock nvlink_topology value = %q, want a GPU0 row and a Legend section", text)
-	}
-}
-
-func TestGPUMockECC(t *testing.T) {
-	g := GPU{}
-	g.SetECC(true)
-	mod, err := g.Collect(context.Background(), contract.ModeMock)
-	if err != nil {
-		t.Fatalf("Collect(mock, ecc) err = %v", err)
-	}
-	gpus, _ := mod.Data["gpus"].([]contract.Record)
-	if len(gpus) != 1 {
-		t.Fatalf("mock gpus len = %d, want 1", len(gpus))
-	}
-	for _, k := range []string{"ecc_correctable", "ecc_uncorrectable"} {
-		m, ok := gpus[0][k]
-		if !ok {
-			t.Errorf("mock with --ecc missing %q", k)
-			continue
-		}
-		if m.Source != "mock" || m.Status != contract.StatusOK {
-			t.Errorf("mock %s = %+v, want ok from mock", k, m)
-		}
 	}
 }
 

@@ -152,11 +152,11 @@ aisuan/
 
 | 模块 | 字段（`--<模块>`） | 备注 |
 | :--- | :--- | :--- |
-| CPU | model / sockets / cores / threads / base_clock_mhz | 插槽数、核心/线程数、主频 |
-| 内存 | slot / type / capacity_per_module / speed / part_number / serial / vendor / total_modules / total_capacity | 槽位分布与单条信息 |
+| CPU | model / sockets / cores / threads / max_clock_mhz / min_clock_mhz | 插槽数、核心/线程数、最大/最小主频 |
+| 内存 | dimms(slot / type / capacity / speed / part_number / serial / vendor) / total_modules / total_capacity | 槽位分布与单条信息 |
 | 磁盘 | name / model / capacity / serial / interface / firmware / power_on_hours / temperature / smart_errors | SMART 报错单独列出 |
-| 网卡 | name / link_speed / pcie_bandwidth / pcie_speed / serial | ConnectX 优先 |
-| GPU | model / memory / power / temperature / ecc_status / pcie_info / nvlink_topology | `--ecc` 扩展 ECC 详情 |
+| 网卡 | interfaces(name / link_speed / serial / pcie_bandwidth / pcie_speed) / pci_nics(pci_address / model / vendor / interface / link_speed) / cx_count / cx_function_count | 统计 Mellanox ConnectX 数量 |
+| GPU | gpus(index / model / pci_bus_id / memory / power / temperature / ecc_status / pcie_info / ECC 详情字段) / nvlink_topology | `--gpu` 始终采集 ECC 详情并单独成表 |
 | BMC | controller / firmware / sensors{temperature,power,fan} / sel_log | SEL 历史事件日志 |
 | RAID | controller_model / firmware / logical_drives / physical_drives / raid_level / health | 阵列健康状态 |
 | 主板 | serial / vendor / bios_version | 主板序列号 |
@@ -278,7 +278,7 @@ aisuan [全局 flag] <查询 | 子命令>
 
 【查询：每次只能选一个模块，或 --all】
   --cpu --memory --disk --network --gpu --bmc --raid --motherboard --all
-  模块匹配 flag:  --gpu --ecc        # ecc 仅与 --gpu 搭配
+  模块匹配 flag:  --gpu              # GPU 查询（含 ECC 详情）
 
 【子命令】
   check-tools                       # 探测本机依赖工具是否齐全
@@ -290,13 +290,13 @@ aisuan [全局 flag] <查询 | 子命令>
   agent                             # 节点 Agent（M4）
 ```
 
-- **简单查询用参数，复杂动作走子命令**；参数冲突直接报错（如 `--cpu --memory` 同时给、`--ecc` 不给 `--gpu`、`--json` 与 `--output` 语义冲突时给出明确提示）。
+- **简单查询用参数，复杂动作走子命令**；参数冲突直接报错（如 `--cpu --memory` 同时给、`--json` 与 `--output` 语义冲突时给出明确提示）。
 - `--gpuburn N` 的 `N` 单位是**分钟**，程序内部换算成秒传给 `gpu_burn`。
 
 ### 2. 命令示例
 
 ```bash
-aisuan --gpu --ecc                # GPU + ECC 详情
+aisuan --gpu                      # GPU 查询（含 ECC 详情表）
 aisuan --all                      # 全量采集
 aisuan --gpu --json               # 机器可读 JSON
 aisuan --check-tools              # 依赖工具探测

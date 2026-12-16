@@ -28,7 +28,7 @@ type rootOpts struct {
 	mock, json, verbose bool
 	output, config      string
 
-	cpu, memory, disk, network, gpu, bmc, raid, motherboard, all, ecc bool
+	cpu, memory, disk, network, gpu, bmc, raid, motherboard, all bool
 }
 
 // Execute 是 CLI 的进程入口：os.Exit(cli.Execute())。
@@ -91,7 +91,6 @@ func newRootCmd(out io.Writer) *cobra.Command {
 	root.Flags().BoolVar(&opts.raid, "raid", false, "采集 RAID 模块")
 	root.Flags().BoolVar(&opts.motherboard, "motherboard", false, "采集主板模块")
 	root.Flags().BoolVar(&opts.all, "all", false, "采集全部模块")
-	root.Flags().BoolVar(&opts.ecc, "ecc", false, "采集 GPU 时展开 ECC 错误计数（仅 --gpu）")
 
 	root.AddCommand(newCheckToolsCmd(out))
 	return root
@@ -116,16 +115,12 @@ func runCollect(o *rootOpts, out io.Writer) error {
 	if err != nil {
 		return &exitError{code: contract.ExitError, msg: err.Error()}
 	}
-	if o.ecc && !o.gpu {
-		return &exitError{code: contract.ExitError, msg: "--ecc 仅可与 --gpu 同时使用"}
-	}
-
 	mode := contract.ModeReal
 	if o.mock {
 		mode = contract.ModeMock
 	}
 
-	report, err := collector.CollectReport(context.Background(), mode, names, o.ecc)
+	report, err := collector.CollectReport(context.Background(), mode, names)
 	if err != nil {
 		return &exitError{code: contract.ExitError, msg: err.Error()}
 	}

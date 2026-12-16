@@ -10,10 +10,8 @@ import (
 	"aisuan/internal/contract"
 )
 
-// GPU 采集器。ecc 字段由 CLI 通过 SetECC 打开，用于在 --ecc 时额外采集 ECC 错误计数。
-type GPU struct{ ecc bool }
-
-func (g *GPU) SetECC(v bool) { g.ecc = v }
+// GPU 采集器。ECC 详情始终随 --gpu 一并采集，不再需要单独的开关。
+type GPU struct{}
 
 func (GPU) Name() string            { return "gpu" }
 func (GPU) RequiredTools() []string { return []string{"nvidia-smi"} }
@@ -183,13 +181,10 @@ func gpuBusIDMatch(a, b string) bool {
 	return normalizeGPUBusID(a) == normalizeGPUBusID(b)
 }
 
-// applyGPUQBlocks 把每块卡自己的 -q 数据写回对应的 gpu 记录：
-// pcie_info 取自该卡自己的 PCIe Generation / Link Width 小节，
-// ecc 为 true 时再取该卡自己的 DRAM Correctable / Uncorrectable。
-// 匹配按 pci_bus_id（忽略大小写与 domain 前导零）；匹配不到时按位置兜底，
-// 且同一块 -q 数据只会用在一张卡上（不会把第一块卡的数据套给所有卡）。
-// 没有匹配到任何块的卡：pcie_info 保持 unknown；ecc 为 true 时补 unknown 占位。
-func applyGPUQBlocks(gpus []contract.Record, blocks []gpuQBlock, ecc bool) {
+// assignGPUBlocks 把每张卡对应到一块 -q 数据：
+// 先按 pci_bus_id 匹配（忽略大小写与 domain 前导零），匹配不到时按位置兜底，
+// 同一块数据只会被一张卡认领。返回每张卡对应的块下标，-1 表示没有可用的块。
+func assignGPUBlocks(gpus []contract.Record, blocks []gpuQBlock) []int {
 	assigned := make([]int, len(gpus))
 	for i := range assigned {
 		assigned[i] = -1
@@ -223,24 +218,187 @@ func applyGPUQBlocks(gpus []contract.Record, blocks []gpuQBlock, ecc bool) {
 			}
 		}
 	}
+	return assigned
+}
 
-	const noBlock = "未匹配到该卡的 nvidia-smi -q 数据"
+// applyGPUQBlocks 把每块卡自己的 -q 数据写回对应的 gpu 记录：
+// pcie_info 取自该卡自己的 PCIe Generation / Link Width 小节。
+func applyGPUQBlocks(gpus []contract.Record, blocks []gpuQBlock) {
+	assigned := assignGPUBlocks(gpus, blocks)
+	for i, d := range gpus {
+		if j := assigned[i]; j >= 0 {
+			d["pcie_info"] = parsePCIeInfo(blocks[j].Text)
+		}
+	}
+}
+
+// gpuECCKeys 是 ECC 详情表与 mock 使用的全部扁平字段。
+var gpuECCKeys = []string{
+	"ecc_mode_current", "ecc_mode_pending",
+	"ecc_volatile_sram_correctable", "ecc_volatile_sram_uncorrectable_parity",
+	"ecc_volatile_sram_uncorrectable_sec_ded", "ecc_volatile_dram_correctable",
+	"ecc_volatile_dram_uncorrectable", "ecc_aggregate_sram_correctable",
+	"ecc_aggregate_sram_uncorrectable_parity", "ecc_aggregate_sram_uncorrectable_sec_ded",
+	"ecc_aggregate_dram_correctable", "ecc_aggregate_dram_uncorrectable",
+	"ecc_aggregate_sram_threshold_exceeded", "ecc_channel_repair_pending",
+	"ecc_tpc_repair_pending", "ecc_unrepairable_memory",
+}
+
+// applyGPUECCBlocks 把 `nvidia-smi -q -d ECC` 的每卡块解析并写回对应 gpu 记录。
+func applyGPUECCBlocks(gpus []contract.Record, blocks []gpuQBlock) {
+	const noBlock = "未匹配到该卡的 nvidia-smi -q -d ECC 数据"
+	assigned := assignGPUBlocks(gpus, blocks)
 	for i, d := range gpus {
 		j := assigned[i]
 		if j < 0 {
-			if ecc {
-				d["ecc_correctable"] = contract.NewMeasurement(nil, "", "real", contract.StatusUnknown, noBlock)
-				d["ecc_uncorrectable"] = contract.NewMeasurement(nil, "", "real", contract.StatusUnknown, noBlock)
+			for _, k := range gpuECCKeys {
+				d[k] = contract.NewMeasurement(nil, "", "real", contract.StatusUnknown, noBlock)
 			}
 			continue
 		}
-		d["pcie_info"] = parsePCIeInfo(blocks[j].Text)
-		if ecc {
-			correctable, uncorrectable := parseECCDetail(blocks[j].Text)
-			d["ecc_correctable"] = correctable
-			d["ecc_uncorrectable"] = uncorrectable
+		for k, v := range parseECCBlock(blocks[j].Text) {
+			d[k] = v
 		}
 	}
+}
+
+// eccMeasurement 把 ECC 文本值转成 Measurement；缺失字段记为 unknown。
+func eccMeasurement(v string) contract.Measurement {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return contract.NewMeasurement(nil, "", "real", contract.StatusUnknown, "nvidia-smi -q -d ECC 缺少字段")
+	}
+	return contract.NewMeasurement(v, "", "real", contract.StatusOK, "")
+}
+
+// smiKeyValue 拆分 "Key : Value" 形式的行。
+func smiKeyValue(line string) (key, value string, ok bool) {
+	i := strings.Index(line, ":")
+	if i < 0 {
+		return "", "", false
+	}
+	key = strings.TrimSpace(line[:i])
+	if key == "" {
+		return "", "", false
+	}
+	return key, strings.TrimSpace(line[i+1:]), true
+}
+
+// leadingSpaces 返回行首空格数，用于识别 nvidia-smi 输出的缩进层级。
+func leadingSpaces(s string) int {
+	n := 0
+	for _, r := range s {
+		if r != ' ' {
+			break
+		}
+		n++
+	}
+	return n
+}
+
+// eccErrKey 把 "Volatile/Aggregate" 下的错误名称映射为扁平字段名。
+func eccErrKey(scope, name string) string {
+	var prefix string
+	switch scope {
+	case "Volatile":
+		prefix = "ecc_volatile_"
+	case "Aggregate":
+		prefix = "ecc_aggregate_"
+	default:
+		return ""
+	}
+	switch name {
+	case "SRAM Correctable":
+		return prefix + "sram_correctable"
+	case "SRAM Uncorrectable Parity":
+		return prefix + "sram_uncorrectable_parity"
+	case "SRAM Uncorrectable SEC-DED":
+		return prefix + "sram_uncorrectable_sec_ded"
+	case "DRAM Correctable":
+		return prefix + "dram_correctable"
+	case "DRAM Uncorrectable":
+		return prefix + "dram_uncorrectable"
+	case "SRAM Threshold Exceeded":
+		if scope == "Aggregate" {
+			return prefix + "sram_threshold_exceeded"
+		}
+	}
+	return ""
+}
+
+// parseECCBlock 解析单个 GPU 块的 `nvidia-smi -q -d ECC` 输出，返回扁平 ECC 字段。
+func parseECCBlock(out string) contract.Record {
+	rec := contract.Record{}
+	lines := strings.Split(out, "\n")
+	for i, raw := range lines {
+		line := strings.TrimRight(raw, "\r")
+		t := strings.TrimSpace(line)
+		base := leadingSpaces(line)
+
+		if t == "ECC Mode" {
+			for _, l := range lines[i+1:] {
+				l = strings.TrimRight(l, "\r")
+				lt := strings.TrimSpace(l)
+				if lt == "" {
+					continue
+				}
+				if leadingSpaces(l) <= base {
+					break
+				}
+				k, v, ok := smiKeyValue(lt)
+				if !ok {
+					continue
+				}
+				switch k {
+				case "Current":
+					rec["ecc_mode_current"] = eccMeasurement(v)
+				case "Pending":
+					rec["ecc_mode_pending"] = eccMeasurement(v)
+				}
+			}
+			continue
+		}
+
+		if t == "ECC Errors" {
+			scope := ""
+			for _, l := range lines[i+1:] {
+				l = strings.TrimRight(l, "\r")
+				lt := strings.TrimSpace(l)
+				if lt == "" {
+					continue
+				}
+				ind := leadingSpaces(l)
+				if ind <= base {
+					break
+				}
+				k, v, ok := smiKeyValue(lt)
+				if ok {
+					if ind <= base+4 {
+						switch k {
+						case "Channel Repair Pending":
+							rec["ecc_channel_repair_pending"] = eccMeasurement(v)
+						case "TPC Repair Pending":
+							rec["ecc_tpc_repair_pending"] = eccMeasurement(v)
+						case "Unrepairable Memory":
+							rec["ecc_unrepairable_memory"] = eccMeasurement(v)
+						}
+					} else if key := eccErrKey(scope, k); key != "" {
+						rec[key] = eccMeasurement(v)
+					}
+					continue
+				}
+				if ind == base+4 {
+					scope = lt
+				}
+			}
+		}
+	}
+	for _, k := range gpuECCKeys {
+		if _, ok := rec[k]; !ok {
+			rec[k] = eccMeasurement("")
+		}
+	}
+	return rec
 }
 
 // parsePCIeInfo 从 `nvidia-smi -q` 提取 PCIe 代数与链路宽度，组合为 "Gen 5, Width 8x"。
@@ -271,13 +429,6 @@ func nestedValue(out, section, key string) string {
 	return ""
 }
 
-// parseECCDetail 从 `nvidia-smi -q` 提取 ECC 错误计数（DRAM 可纠正/不可纠正）。
-// 返回原始字符串（有 ECC 时为计数，无 ECC 时为 "N/A"）。
-func parseECCDetail(qOut string) (correctable, uncorrectable contract.Measurement) {
-	return contract.NewMeasurement(fieldValue(qOut, "DRAM Correctable"), "", "real", contract.StatusOK, ""),
-		contract.NewMeasurement(fieldValue(qOut, "DRAM Uncorrectable"), "", "real", contract.StatusOK, "")
-}
-
 // Collect 采集 GPU 信息（mock 模式返回固定样例）。
 func (g GPU) Collect(ctx context.Context, mode contract.Mode) (*contract.Module, error) {
 	if mode == contract.ModeMock {
@@ -298,16 +449,32 @@ func (g GPU) Collect(ctx context.Context, mode contract.Mode) (*contract.Module,
 	}
 	gpus, _ := m.Data["gpus"].([]contract.Record)
 
-	// 用 -q 逐卡补充 pcie_info 与（可选）ecc 错误计数：
+	// 用 -q 逐卡补充 pcie_info：
 	// 按 pci_bus_id 把每块卡自己的 -q 片段对回自己的记录，不把第一块卡的数据套给所有卡。
 	if qOut, qErr := run(ctx, "nvidia-smi", "-q"); qErr == nil {
 		blocks := parseGPUQBlocks(qOut)
 		if len(blocks) == 0 {
 			blocks = []gpuQBlock{{Text: qOut}} // 没有 "GPU <busid>" 头行时，整段当作单卡
 		}
-		applyGPUQBlocks(gpus, blocks, g.ecc)
+		applyGPUQBlocks(gpus, blocks)
 	} else {
 		m.Warnings = append(m.Warnings, "nvidia-smi -q 失败: "+qErr.Error())
+	}
+
+	// ECC 详情始终随 --gpu 采集：`nvidia-smi -q -d ECC`。
+	if eccOut, eErr := run(ctx, "nvidia-smi", "-q", "-d", "ECC"); eErr == nil {
+		blocks := parseGPUQBlocks(eccOut)
+		if len(blocks) == 0 {
+			blocks = []gpuQBlock{{Text: eccOut}}
+		}
+		applyGPUECCBlocks(gpus, blocks)
+	} else {
+		m.Warnings = append(m.Warnings, "nvidia-smi -q -d ECC 失败: "+eErr.Error())
+		for _, d := range gpus {
+			for _, k := range gpuECCKeys {
+				d[k] = contract.NewMeasurement(nil, "", "real", contract.StatusUnknown, "未采集 nvidia-smi -q -d ECC")
+			}
+		}
 	}
 
 	// topo -m 是整机拓扑，存模块级 nvlink_topology（不再放进每张卡）。
@@ -346,9 +513,16 @@ func (g GPU) mockModule() *contract.Module {
 		"ecc_status":  contract.NewMeasurement("Enabled", "", "mock", contract.StatusOK, ""),
 		"pcie_info":   contract.NewMeasurement("Gen 4, Width 16x", "", "mock", contract.StatusOK, ""),
 	}
-	if g.ecc {
-		rec["ecc_correctable"] = contract.NewMeasurement(0, "", "mock", contract.StatusOK, "")
-		rec["ecc_uncorrectable"] = contract.NewMeasurement(0, "", "mock", contract.StatusOK, "")
+	for _, k := range gpuECCKeys {
+		val := "0"
+		switch k {
+		case "ecc_mode_current", "ecc_mode_pending":
+			val = "Enabled"
+		case "ecc_aggregate_sram_threshold_exceeded",
+			"ecc_channel_repair_pending", "ecc_tpc_repair_pending", "ecc_unrepairable_memory":
+			val = "No"
+		}
+		rec[k] = contract.NewMeasurement(val, "", "mock", contract.StatusOK, "")
 	}
 	return &contract.Module{
 		Status: contract.ModuleOK,

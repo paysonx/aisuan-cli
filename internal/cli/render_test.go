@@ -104,28 +104,46 @@ func TestRenderNetworkCXCards(t *testing.T) {
 
 func TestRenderGPUTablesAndTopology(t *testing.T) {
 	g0 := contract.Record{
-		"index":             contract.NewMeasurement(0, "", "real", contract.StatusOK, ""),
-		"model":             contract.NewMeasurement("NVIDIA GeForce RTX 5060 Ti", "", "real", contract.StatusOK, ""),
-		"pci_bus_id":        contract.NewMeasurement("00000000:01:00.0", "", "real", contract.StatusOK, ""),
-		"memory":            contract.NewMeasurement("16311 MiB", "", "real", contract.StatusOK, ""),
-		"power":             contract.NewMeasurement("21.81 W", "", "real", contract.StatusOK, ""),
-		"temperature":       contract.NewMeasurement("30.78", "", "real", contract.StatusOK, ""),
-		"ecc_status":        contract.NewMeasurement("N/A", "", "real", contract.StatusOK, ""),
-		"pcie_info":         contract.NewMeasurement("Gen 5, Width 8x", "", "real", contract.StatusOK, ""),
-		"ecc_correctable":   contract.NewMeasurement("2", "", "real", contract.StatusOK, ""),
-		"ecc_uncorrectable": contract.NewMeasurement("0", "", "real", contract.StatusOK, ""),
+		"index":                                  contract.NewMeasurement(0, "", "real", contract.StatusOK, ""),
+		"model":                                  contract.NewMeasurement("NVIDIA GeForce RTX 5060 Ti", "", "real", contract.StatusOK, ""),
+		"pci_bus_id":                             contract.NewMeasurement("00000000:01:00.0", "", "real", contract.StatusOK, ""),
+		"memory":                                 contract.NewMeasurement("16311 MiB", "", "real", contract.StatusOK, ""),
+		"power":                                  contract.NewMeasurement("21.81 W", "", "real", contract.StatusOK, ""),
+		"temperature":                            contract.NewMeasurement("30.78", "", "real", contract.StatusOK, ""),
+		"ecc_status":                             contract.NewMeasurement("N/A", "", "real", contract.StatusOK, ""),
+		"pcie_info":                              contract.NewMeasurement("Gen 5, Width 8x", "", "real", contract.StatusOK, ""),
+		"ecc_mode_current":                       contract.NewMeasurement("Enabled", "", "real", contract.StatusOK, ""),
+		"ecc_mode_pending":                       contract.NewMeasurement("Enabled", "", "real", contract.StatusOK, ""),
+		"ecc_volatile_sram_correctable":          contract.NewMeasurement("0", "", "real", contract.StatusOK, ""),
+		"ecc_volatile_sram_uncorrectable_parity": contract.NewMeasurement("0", "", "real", contract.StatusOK, ""),
+		"ecc_volatile_sram_uncorrectable_sec_ded":  contract.NewMeasurement("0", "", "real", contract.StatusOK, ""),
+		"ecc_volatile_dram_correctable":            contract.NewMeasurement("2", "", "real", contract.StatusOK, ""),
+		"ecc_volatile_dram_uncorrectable":          contract.NewMeasurement("0", "", "real", contract.StatusOK, ""),
+		"ecc_aggregate_sram_correctable":           contract.NewMeasurement("0", "", "real", contract.StatusOK, ""),
+		"ecc_aggregate_sram_uncorrectable_parity":  contract.NewMeasurement("0", "", "real", contract.StatusOK, ""),
+		"ecc_aggregate_sram_uncorrectable_sec_ded": contract.NewMeasurement("0", "", "real", contract.StatusOK, ""),
+		"ecc_aggregate_dram_correctable":           contract.NewMeasurement("7", "", "real", contract.StatusOK, ""),
+		"ecc_aggregate_dram_uncorrectable":         contract.NewMeasurement("1", "", "real", contract.StatusOK, ""),
+		"ecc_aggregate_sram_threshold_exceeded":    contract.NewMeasurement("No", "", "real", contract.StatusOK, ""),
+		"ecc_channel_repair_pending":               contract.NewMeasurement("No", "", "real", contract.StatusOK, ""),
+		"ecc_tpc_repair_pending":                   contract.NewMeasurement("No", "", "real", contract.StatusOK, ""),
+		"ecc_unrepairable_memory":                  contract.NewMeasurement("No", "", "real", contract.StatusOK, ""),
 	}
 	g1 := contract.Record{
-		"index":             contract.NewMeasurement(1, "", "real", contract.StatusOK, ""),
-		"model":             contract.NewMeasurement("NVIDIA GeForce RTX 5060 Ti", "", "real", contract.StatusOK, ""),
-		"pci_bus_id":        contract.NewMeasurement("00000000:02:00.0", "", "real", contract.StatusOK, ""),
-		"memory":            contract.NewMeasurement("16311 MiB", "", "real", contract.StatusOK, ""),
-		"power":             contract.NewMeasurement("20.00 W", "", "real", contract.StatusOK, ""),
-		"temperature":       contract.NewMeasurement("31.00", "", "real", contract.StatusOK, ""),
-		"ecc_status":        contract.NewMeasurement("N/A", "", "real", contract.StatusOK, ""),
-		"pcie_info":         contract.NewMeasurement("Gen 4, Width 16x", "", "real", contract.StatusOK, ""),
-		"ecc_correctable":   contract.NewMeasurement("0", "", "real", contract.StatusOK, ""),
-		"ecc_uncorrectable": contract.NewMeasurement("0", "", "real", contract.StatusOK, ""),
+		"index":                            contract.NewMeasurement(1, "", "real", contract.StatusOK, ""),
+		"model":                            contract.NewMeasurement("NVIDIA GeForce RTX 5060 Ti", "", "real", contract.StatusOK, ""),
+		"pci_bus_id":                       contract.NewMeasurement("00000000:02:00.0", "", "real", contract.StatusOK, ""),
+		"memory":                           contract.NewMeasurement("16311 MiB", "", "real", contract.StatusOK, ""),
+		"power":                            contract.NewMeasurement("20.00 W", "", "real", contract.StatusOK, ""),
+		"temperature":                      contract.NewMeasurement("31.00", "", "real", contract.StatusOK, ""),
+		"ecc_status":                       contract.NewMeasurement("N/A", "", "real", contract.StatusOK, ""),
+		"pcie_info":                        contract.NewMeasurement("Gen 4, Width 16x", "", "real", contract.StatusOK, ""),
+		"ecc_mode_current":                 contract.NewMeasurement("Enabled", "", "real", contract.StatusOK, ""),
+		"ecc_mode_pending":                 contract.NewMeasurement("Enabled", "", "real", contract.StatusOK, ""),
+		"ecc_volatile_dram_correctable":    contract.NewMeasurement("0", "", "real", contract.StatusOK, ""),
+		"ecc_volatile_dram_uncorrectable":  contract.NewMeasurement("0", "", "real", contract.StatusOK, ""),
+		"ecc_aggregate_dram_correctable":   contract.NewMeasurement("0", "", "real", contract.StatusOK, ""),
+		"ecc_aggregate_dram_uncorrectable": contract.NewMeasurement("0", "", "real", contract.StatusOK, ""),
 	}
 	topo := "\x1b[4m\tGPU0\tGPU1\tNIC0\tCPU Affinity\tGPU NUMA ID\x1b[0m\n" +
 		"GPU0\t X \t NV4 \t PIX \t 0-31 \t N/A\n" +
@@ -142,6 +160,7 @@ func TestRenderGPUTablesAndTopology(t *testing.T) {
 	for _, want := range []string{
 		"$ nvidia-smi --query-gpu=index,name,pci.bus_id,memory.total,power.draw,temperature.gpu,ecc.mode.current --format=csv,noheader",
 		"$ nvidia-smi -q",
+		"$ nvidia-smi -q -d ECC",
 		"$ nvidia-smi topo -m",
 	} {
 		if !strings.Contains(out, want) {
@@ -149,7 +168,8 @@ func TestRenderGPUTablesAndTopology(t *testing.T) {
 		}
 	}
 	hasInOrder(t, out, "IDX", "NAME", "PCI", "MEM", "PWR", "TEMP", "ECC")
-	hasInOrder(t, out, "IDX", "PCIE", "CORR", "UNCORR")
+	hasInOrder(t, out, "IDX", "PCIE")
+	hasInOrder(t, out, "PCI", "ECC_MODE", "PENDING", "V_DRAM_CORR", "V_DRAM_UNC", "A_DRAM_CORR", "A_DRAM_UNC", "SRAM_THRESH", "CH_REPAIR", "TPC_REPAIR", "UNREPAIRABLE")
 	if strings.Contains(out, "CPU Affinity") {
 		t.Errorf("topology table should drop CPU Affinity column:\n%s", out)
 	}
@@ -167,7 +187,7 @@ func TestRenderGPUTablesAndTopology(t *testing.T) {
 	}
 }
 
-func TestRenderGPUVerticalNoECCDetail(t *testing.T) {
+func TestRenderGPUECCWithoutFieldsShowsDashes(t *testing.T) {
 	mod := &contract.Module{
 		Status: contract.ModuleOK,
 		Data: map[string]any{
@@ -184,9 +204,10 @@ func TestRenderGPUVerticalNoECCDetail(t *testing.T) {
 		},
 	}
 	out := renderOne(t, "gpu", mod)
-	if strings.Contains(out, "CORR") || strings.Contains(out, "UNCORR") {
-		t.Errorf("without --ecc output should not show ECC detail columns:\n%s", out)
+	if !strings.Contains(out, "$ nvidia-smi -q -d ECC") {
+		t.Errorf("--gpu output should always show the ECC table command:\n%s", out)
 	}
+	hasInOrder(t, out, "$ nvidia-smi -q -d ECC", "PCI", "ECC_MODE")
 }
 
 func TestRenderMemoryTotalsInSameTable(t *testing.T) {

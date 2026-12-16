@@ -528,7 +528,6 @@ func renderGPU(w io.Writer, data map[string]any) {
 
 	fmt.Fprintln(w, "$ nvidia-smi --query-gpu=index,name,pci.bus_id,memory.total,power.draw,temperature.gpu,ecc.mode.current --format=csv,noheader")
 	rows := make([][]string, 0, len(gpus))
-	hasECCDetail := false
 	for _, g := range gpus {
 		rows = append(rows, []string{
 			recordCell(g, "index"),
@@ -539,27 +538,49 @@ func renderGPU(w io.Writer, data map[string]any) {
 			recordCell(g, "temperature"),
 			recordCell(g, "ecc_status"),
 		})
-		if _, ok := g["ecc_correctable"]; ok {
-			hasECCDetail = true
-		}
 	}
 	writeTable(w, []string{"IDX", "NAME", "PCI", "MEM", "PWR", "TEMP", "ECC"}, rows)
 
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "$ nvidia-smi -q")
-	qHeaders := []string{"IDX", "PCIE"}
-	if hasECCDetail {
-		qHeaders = append(qHeaders, "CORR", "UNCORR")
-	}
 	qRows := make([][]string, 0, len(gpus))
 	for _, g := range gpus {
-		row := []string{recordCell(g, "index"), recordCell(g, "pcie_info")}
-		if hasECCDetail {
-			row = append(row, recordCell(g, "ecc_correctable"), recordCell(g, "ecc_uncorrectable"))
-		}
-		qRows = append(qRows, row)
+		qRows = append(qRows, []string{recordCell(g, "index"), recordCell(g, "pcie_info")})
 	}
-	writeTable(w, qHeaders, qRows)
+	writeTable(w, []string{"IDX", "PCIE"}, qRows)
+
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "$ nvidia-smi -q -d ECC")
+	eccRows := make([][]string, 0, len(gpus))
+	for _, g := range gpus {
+		eccRows = append(eccRows, []string{
+			recordCell(g, "pci_bus_id"),
+			recordCell(g, "ecc_mode_current"),
+			recordCell(g, "ecc_mode_pending"),
+			recordCell(g, "ecc_volatile_sram_correctable"),
+			recordCell(g, "ecc_volatile_sram_uncorrectable_parity"),
+			recordCell(g, "ecc_volatile_sram_uncorrectable_sec_ded"),
+			recordCell(g, "ecc_volatile_dram_correctable"),
+			recordCell(g, "ecc_volatile_dram_uncorrectable"),
+			recordCell(g, "ecc_aggregate_sram_correctable"),
+			recordCell(g, "ecc_aggregate_sram_uncorrectable_parity"),
+			recordCell(g, "ecc_aggregate_sram_uncorrectable_sec_ded"),
+			recordCell(g, "ecc_aggregate_dram_correctable"),
+			recordCell(g, "ecc_aggregate_dram_uncorrectable"),
+			recordCell(g, "ecc_aggregate_sram_threshold_exceeded"),
+			recordCell(g, "ecc_channel_repair_pending"),
+			recordCell(g, "ecc_tpc_repair_pending"),
+			recordCell(g, "ecc_unrepairable_memory"),
+		})
+	}
+	writeTable(w, []string{
+		"PCI", "ECC_MODE", "PENDING",
+		"V_SRAM_CORR", "V_SRAM_UNC_P", "V_SRAM_UNC_S",
+		"V_DRAM_CORR", "V_DRAM_UNC",
+		"A_SRAM_CORR", "A_SRAM_UNC_P", "A_SRAM_UNC_S",
+		"A_DRAM_CORR", "A_DRAM_UNC",
+		"SRAM_THRESH", "CH_REPAIR", "TPC_REPAIR", "UNREPAIRABLE",
+	}, eccRows)
 
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "$ nvidia-smi topo -m")

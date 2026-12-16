@@ -12,9 +12,9 @@ import (
 )
 
 // CollectReport 组装一次采集的完整报告。
-// names 为空表示采集全部模块；withECC 为 true 时打开 GPU 采集器的 ecc_detail 展开。
+// names 为空表示采集全部模块。
 // 单个采集器失败不中断整体：该模块记为 ModuleError（叶子无 detail），全局失败（如未知模块）才返回 error。
-func CollectReport(ctx context.Context, mode contract.Mode, names []string, withECC bool) (*contract.Report, error) {
+func CollectReport(ctx context.Context, mode contract.Mode, names []string) (*contract.Report, error) {
 	var cs []Collector
 	if len(names) == 0 {
 		cs = All()
@@ -25,12 +25,6 @@ func CollectReport(ctx context.Context, mode contract.Mode, names []string, with
 				return nil, fmt.Errorf("未知模块: %s", n)
 			}
 			cs = append(cs, c)
-		}
-	}
-
-	for _, c := range cs {
-		if g, ok := c.(*GPU); ok {
-			g.SetECC(withECC)
 		}
 	}
 

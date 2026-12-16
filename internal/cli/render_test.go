@@ -29,11 +29,35 @@ func hasInOrder(t *testing.T, out string, parts ...string) {
 }
 
 func TestRenderCPUHorizontal(t *testing.T) {
+	cpu := func(socket string, model contract.Measurement, empty bool) contract.Record {
+		if empty {
+			return contract.Record{
+				"socket":        contract.NewMeasurement(socket, "", "real", contract.StatusOK, ""),
+				"model":         contract.NewMeasurement(nil, "", "real", contract.StatusUnknown, "未安装"),
+				"cores":         contract.NewMeasurement(nil, "", "real", contract.StatusUnknown, "未安装"),
+				"threads":       contract.NewMeasurement(nil, "", "real", contract.StatusUnknown, "未安装"),
+				"max_clock_mhz": contract.NewMeasurement(nil, "", "real", contract.StatusUnknown, "未安装"),
+				"min_clock_mhz": contract.NewMeasurement(nil, "", "real", contract.StatusUnknown, "未安装"),
+			}
+		}
+		return contract.Record{
+			"socket":        contract.NewMeasurement(socket, "", "real", contract.StatusOK, ""),
+			"model":         model,
+			"cores":         contract.NewMeasurement(16, "", "real", contract.StatusOK, ""),
+			"threads":       contract.NewMeasurement(2, "", "real", contract.StatusOK, ""),
+			"max_clock_mhz": contract.NewMeasurement(5752.0, "", "real", contract.StatusOK, ""),
+			"min_clock_mhz": contract.NewMeasurement(600.0, "", "real", contract.StatusOK, ""),
+		}
+	}
 	mod := &contract.Module{
 		Status: contract.ModuleOK,
 		Data: map[string]any{
+			"cpus": []contract.Record{
+				cpu("CPU0", contract.NewMeasurement("AMD Ryzen 9 9950X3D 16-Core Processor", "", "real", contract.StatusOK, ""), false),
+				cpu("CPU1", contract.Measurement{}, true),
+			},
 			"model":         contract.NewMeasurement("AMD Ryzen 9 9950X3D 16-Core Processor", "", "real", contract.StatusOK, ""),
-			"sockets":       contract.NewMeasurement(1, "", "real", contract.StatusOK, ""),
+			"sockets":       contract.NewMeasurement(2, "", "real", contract.StatusOK, ""),
 			"cores":         contract.NewMeasurement(16, "", "real", contract.StatusOK, ""),
 			"threads":       contract.NewMeasurement(2, "", "real", contract.StatusOK, ""),
 			"max_clock_mhz": contract.NewMeasurement(5752.0, "", "real", contract.StatusOK, ""),
@@ -41,8 +65,9 @@ func TestRenderCPUHorizontal(t *testing.T) {
 		},
 	}
 	out := renderOne(t, "cpu", mod)
-	hasInOrder(t, out, "MODEL", "SOCKETS", "CORES", "THREADS", "MAX_MHZ", "MIN_MHZ")
-	hasInOrder(t, out, "AMD Ryzen 9 9950X3D 16-Core Processor", "1", "16", "2", "5752", "600")
+	hasInOrder(t, out, "SOCKET", "MODEL", "CORES", "THREADS", "MAX_MHZ", "MIN_MHZ")
+	hasInOrder(t, out, "CPU0", "AMD Ryzen 9 9950X3D 16-Core Processor", "16", "2", "5752", "600")
+	hasInOrder(t, out, "CPU1", "-", "-", "-", "-", "-")
 	if strings.Contains(out, "base_clock_mhz") {
 		t.Errorf("unexpected base_clock_mhz in output:\n%s", out)
 	}

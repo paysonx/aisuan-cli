@@ -408,16 +408,31 @@ func humanBytes(m contract.Measurement) string {
 }
 
 func renderCPU(w io.Writer, data map[string]any) {
-	writeTable(w,
-		[]string{"MODEL", "SOCKETS", "CORES", "THREADS", "MAX_MHZ", "MIN_MHZ"},
-		[][]string{{
+	cpus := dataRecordSlice(data, "cpus")
+	rows := make([][]string, 0, len(cpus))
+	for _, c := range cpus {
+		rows = append(rows, []string{
+			recordCell(c, "socket"),
+			recordCell(c, "model"),
+			recordCell(c, "cores"),
+			recordCell(c, "threads"),
+			recordCell(c, "max_clock_mhz"),
+			recordCell(c, "min_clock_mhz"),
+		})
+	}
+	if len(rows) == 0 {
+		rows = append(rows, []string{
+			"-",
 			dataCell(data, "model"),
-			dataCell(data, "sockets"),
 			dataCell(data, "cores"),
 			dataCell(data, "threads"),
 			dataCell(data, "max_clock_mhz"),
 			dataCell(data, "min_clock_mhz"),
-		}},
+		})
+	}
+	writeTable(w,
+		[]string{"SOCKET", "MODEL", "CORES", "THREADS", "MAX_MHZ", "MIN_MHZ"},
+		rows,
 	)
 }
 

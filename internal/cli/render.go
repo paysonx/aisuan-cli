@@ -73,35 +73,40 @@ func renderModule(w io.Writer, name string, m *contract.Module) {
 // In an OK module, optional fields keep their table placeholders, while failed
 // reads and GPU command results still carry their diagnostic reasons.
 func writeModuleDiagnostics(w io.Writer, status contract.ModuleStatus, data map[string]any, warnings []string) {
-	// Some collectors repeat a measurement's detail in a command warning.
-	// Keep the warning's full text and the measurement's status in that case.
-	warningByDetail := make(map[string]string, len(warnings))
+	// Raw command measurements are matched by command and detail. Ordinary
+	// measurements have no command metadata and use the first matching warning.
+	type warningKey struct {
+		command, detail string
+	}
+	matchingWarning := make(map[warningKey]string)
 	for _, warning := range warnings {
 		command, detail, ok := strings.Cut(warning, " 失败: ")
 		if !ok || detail == "" {
 			continue
 		}
-		if _, exists := warningByDetail[detail]; !exists {
-			warningByDetail[detail] = warning
+		matchingWarning[warningKey{command, detail}] = warning
+		key := warningKey{detail: detail}
+		if _, exists := matchingWarning[key]; !exists {
+			matchingWarning[key] = warning
 		}
 		for _, source := range gpuDiagnosticSources {
 			if source.command == command {
-				// The collector also uses this placeholder for an unavailable command result.
-				warningByDetail["未采集 "+command] = warning
+				// The collector uses this placeholder for unavailable command results.
+				placeholder := "未采集 " + command
+				matchingWarning[warningKey{command, placeholder}] = warning
+				matchingWarning[warningKey{detail: placeholder}] = warning
 				break
 			}
 		}
 	}
-	seen := make(map[string]bool)
+	seenDetails := make(map[string]bool)
+	seenLines := make(map[string]bool)
 	writeMeasurement := func(m contract.Measurement, command string) {
-		if m.Status == contract.StatusOK || (m.Detail == "" && command == "") {
-			return
-		}
-		if m.Detail != "" && seen[m.Detail] {
+		if m.Status == contract.StatusOK || (command == "" && (m.Detail == "" || seenDetails[m.Detail])) {
 			return
 		}
 		detail := m.Detail
-		if warning, ok := warningByDetail[m.Detail]; ok {
+		if warning, ok := matchingWarning[warningKey{command, m.Detail}]; ok {
 			detail = warning
 		} else if command != "" {
 			detail = command
@@ -109,9 +114,10 @@ func writeModuleDiagnostics(w io.Writer, status contract.ModuleStatus, data map[
 				detail += ": " + m.Detail
 			}
 		}
-		if !seen[detail] {
+		if !seenLines[detail] {
 			writeDiagnostic(w, m.Status.Label(), diagnosticStyle(m.Status), detail)
-			seen[m.Detail], seen[detail] = true, true
+			seenDetails[m.Detail] = true
+			seenLines[detail] = true
 		}
 	}
 	for _, source := range gpuDiagnosticSources {
@@ -127,9 +133,9 @@ func writeModuleDiagnostics(w io.Writer, status contract.ModuleStatus, data map[
 		}
 	})
 	for _, warning := range warnings {
-		if !seen[warning] {
+		if !seenLines[warning] {
 			writeDiagnostic(w, "警告", statusWarnStyle, warning)
-			seen[warning] = true
+			seenLines[warning] = true
 		}
 	}
 }

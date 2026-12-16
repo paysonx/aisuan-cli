@@ -640,3 +640,93 @@ func TestModuleWarnings(t *testing.T) {
 		hasInOrder(t, out, c.label, "original reason")
 	}
 }
+
+func TestDisplayStatusMappings(t *testing.T) {
+	for _, tc := range []struct {
+		field, value, want string
+	}{
+		{"psu_status", "Not Present", "\x1b[33m不在位\x1b[0m"},
+		{"psu_status", "Present, Critical", "\x1b[31m在位，严重故障\x1b[0m"},
+		{"psu_status", "Present, Non-critical", "\x1b[33m在位，非严重告警\x1b[0m"},
+		{"raid_state", "Dgrd", "\x1b[33m降级（Dgrd）\x1b[0m"},
+		{"raid_state", "Pdgd", "\x1b[33m部分降级（Pdgd）\x1b[0m"},
+		{"raid_state", "Rbld", "\x1b[33m重建中（Rbld）\x1b[0m"},
+		{"raid_state", "Offln", "\x1b[31m离线（Offln）\x1b[0m"},
+		{"raid_state", "Msng", "\x1b[33m缺失（Msng）\x1b[0m"},
+		{"raid_state", "Fld", "\x1b[31m故障（Fld）\x1b[0m"},
+		{"raid_health", "degraded", "\x1b[33m降级（degraded）\x1b[0m"},
+		{"ecc_status", "Disabled", "已禁用"},
+		{"ecc_mode_current", "N/A", "\x1b[33m不适用\x1b[0m"},
+	} {
+		if got := displayStatus(tc.field, tc.value); got != tc.want {
+			t.Errorf("displayStatus(%q, %q) = %q, want %q", tc.field, tc.value, got, tc.want)
+		}
+	}
+}
+
+func TestGPUCommandDiagnosticsWithSharedDetail(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		detail    string
+		status    contract.Status
+		warnings  []string
+		wantLines []string
+	}{
+		{
+			name:   "multiple commands fail",
+			detail: "GPU driver unavailable",
+			status: contract.StatusUnknown,
+			warnings: []string{
+				"nvidia-smi -q 失败: GPU driver unavailable",
+				"nvidia-smi -q -d ECC 失败: GPU driver unavailable",
+				"nvidia-smi topo -m 失败: GPU driver unavailable",
+				"nvidia-smi nvlink --status 失败: GPU driver unavailable",
+				"nvidia-smi topo -p2p p 失败: GPU driver unavailable",
+				"nvidia-smi topo -p2p n 失败: GPU driver unavailable",
+			},
+			wantLines: []string{
+				"[未知] nvidia-smi topo -m 失败: GPU driver unavailable",
+				"[未知] nvidia-smi nvlink --status 失败: GPU driver unavailable",
+				"[未知] nvidia-smi topo -p2p p 失败: GPU driver unavailable",
+				"[未知] nvidia-smi topo -p2p n 失败: GPU driver unavailable",
+				"[警告] nvidia-smi -q 失败: GPU driver unavailable",
+				"[警告] nvidia-smi -q -d ECC 失败: GPU driver unavailable",
+			},
+		},
+		{
+			name:   "raw measurements have no warning",
+			detail: "Operation not supported",
+			status: contract.StatusUnsupported,
+			warnings: []string{
+				"nvidia-smi -q 失败: Operation not supported",
+				"nvidia-smi topo -m 失败: Operation not supported",
+			},
+			wantLines: []string{
+				"[未知] nvidia-smi topo -m 失败: Operation not supported",
+				"[不支持] nvidia-smi nvlink --status: Operation not supported",
+				"[不支持] nvidia-smi topo -p2p p: Operation not supported",
+				"[不支持] nvidia-smi topo -p2p n: Operation not supported",
+				"[警告] nvidia-smi -q 失败: Operation not supported",
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			measurement := contract.NewMeasurement(nil, "", "real", tc.status, tc.detail)
+			module := &contract.Module{
+				Status: contract.ModulePartial,
+				Data: map[string]any{
+					"nvlink_topology": contract.NewMeasurement(nil, "", "real", contract.StatusUnknown, "未采集 nvidia-smi topo -m"),
+					"nvlink_status":   measurement,
+					"p2p_pcie":        measurement,
+					"p2p_nvlink":      measurement,
+				},
+				Warnings: tc.warnings,
+			}
+			out := stripANSI(renderOne(t, "gpu", module))
+			_, diagnostics, _ := strings.Cut(strings.TrimSpace(out), "\n")
+			if want := strings.Join(tc.wantLines, "\n"); diagnostics != want {
+				t.Errorf("GPU diagnostics:\n%s\nwant:\n%s", diagnostics, want)
+			}
+		})
+	}
+}

@@ -292,7 +292,7 @@ aisuan [全局 flag] <查询 | 子命令>
 ```
 
 - **简单查询用参数，复杂动作走子命令**；参数冲突直接报错（如 `--cpu --memory` 同时给、`--json` 与 `--output` 语义冲突时给出明确提示）。
-- `gpu <section>` 分区：`info`（query-gpu 与 -q：基础信息表含 SERIAL/MAX_PWR/VBIOS/IMAGE，PCIe 表按 MAX/CUR 分列展示代数与链路宽度）、`nvlink`（nvlink --status）、`topo`（topo -m）、`p2p`（topo -p2p p/n）、`ecc`（ECC 树表）。
+- `gpu <section>` 分区：`info`（query-gpu 与 -q：基础信息表含 SERIAL/MAX_PWR/VBIOS/IMAGE，PCIe 表按 MAX/CUR 分列展示代数与链路宽度）、`nvlink`（nvlink --status）、`topo`（topo -m）、`p2p`（topo -p2p p/n）、`ecc`（ECC 树表）。`--json` 同样只输出所选分区的数据（info/ecc 裁剪每卡字段，nvlink/topo/p2p 只含对应原始输出字段）。
 - 流控制器：文本输出在真实 TTY 下自动分页（Enter 下一页 / q 退出），`--json`、重定向/管道自动禁用，`--no-pager` 可显式关闭。
 - `--gpuburn N` 的 `N` 单位是**分钟**，程序内部换算成秒传给 `gpu_burn`。
 

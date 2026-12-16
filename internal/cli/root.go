@@ -200,7 +200,7 @@ func runGPU(o *rootOpts, out io.Writer, in io.Reader, section string) error {
 	}
 
 	if o.json {
-		if err := writeReportJSON(out, report); err != nil {
+		if err := writeReportJSON(out, filterGPUReportBySection(report, section)); err != nil {
 			return &exitError{code: contract.ExitError, msg: err.Error()}
 		}
 	} else {
@@ -222,6 +222,98 @@ func writeReportJSON(out io.Writer, report *contract.Report) error {
 	}
 	fmt.Fprintln(out, string(b))
 	return nil
+}
+
+// gpuInfoJSONKeys 是 info 分区 JSON 中每张 GPU 保留的字段
+// （query-gpu 基础信息与 -q 的 PCIe 字段）。
+var gpuInfoJSONKeys = []string{
+	"index", "model", "serial", "pci_bus_id", "memory", "power", "max_power",
+	"temperature", "vbios_version", "image_version", "ecc_status",
+	"pcie_info", "pcie_gen_max", "pcie_gen_current",
+	"pcie_link_width_max", "pcie_link_width_current",
+}
+
+// filterGPUReportBySection 返回只包含 gpu 指定分区数据的报告副本，
+// 使 `gpu <section> --json` 与对应文本输出表达同一分区，而不是整个 GPU 模块。
+func filterGPUReportBySection(report *contract.Report, section string) *contract.Report {
+	if report == nil {
+		return nil
+	}
+	m, ok := report.Modules["gpu"]
+	if !ok || m == nil {
+		return report
+	}
+	cloned := *report
+	cloned.Modules = make(map[string]*contract.Module, len(report.Modules))
+	for name, mod := range report.Modules {
+		cloned.Modules[name] = mod
+	}
+	gm := *m
+	gm.Data = filterGPUSectionData(m.Data, section)
+	cloned.Modules["gpu"] = &gm
+	return &cloned
+}
+
+// filterGPUSectionData 按分区裁剪 gpu 模块的 Data；非 ok 模块保留原始数据以便仍能看到错误原因。
+func filterGPUSectionData(data map[string]any, section string) map[string]any {
+	out := map[string]any{}
+	if data == nil {
+		return out
+	}
+	if !hasOKMeasurement(data) {
+		for k, v := range data {
+			out[k] = v
+		}
+		return out
+	}
+	switch section {
+	case "info":
+		out["gpus"] = filterGPURecords(data["gpus"], gpuInfoJSONKeys)
+	case "ecc":
+		keys := []string{"index", "model", "pci_bus_id"}
+		for _, row := range eccTreeRows {
+			if row.key != "" {
+				keys = append(keys, row.key)
+			}
+		}
+		out["gpus"] = filterGPURecords(data["gpus"], keys)
+	case "nvlink":
+		copyGPUDataKeys(out, data, "nvlink_status")
+	case "topo":
+		copyGPUDataKeys(out, data, "nvlink_topology")
+	case "p2p":
+		copyGPUDataKeys(out, data, "p2p_pcie", "p2p_nvlink")
+	default:
+		for k, v := range data {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+// filterGPURecords 按字段集合裁剪 GPU 记录。
+func filterGPURecords(raw any, keys []string) []contract.Record {
+	gpus, _ := raw.([]contract.Record)
+	result := make([]contract.Record, 0, len(gpus))
+	for _, g := range gpus {
+		rec := contract.Record{}
+		for _, k := range keys {
+			if v, ok := g[k]; ok {
+				rec[k] = v
+			}
+		}
+		result = append(result, rec)
+	}
+	return result
+}
+
+// copyGPUDataKeys 复制 Data 中指定键（不存在则跳过）。
+func copyGPUDataKeys(dst, src map[string]any, keys ...string) {
+	for _, k := range keys {
+		if v, ok := src[k]; ok {
+			dst[k] = v
+		}
+	}
 }
 
 // renderGPUModuleSection 输出 GPU 模块头、指定分区内容与告警。

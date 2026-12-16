@@ -124,29 +124,91 @@ func TestGPUSubcommandSections(t *testing.T) {
 	}
 }
 
-func TestGPUSubcommandJSONIncludesRawSections(t *testing.T) {
-	code, out := runCLI("gpu", "nvlink", "--mock", "--json")
+func TestGPUSubcommandJSONFiltersBySection(t *testing.T) {
+	code, nvOut := runCLI("gpu", "nvlink", "--mock", "--json")
 	if code != contract.ExitOK {
-		t.Fatalf("gpu nvlink --json --mock exit = %d, want 0; output=%s", code, out)
+		t.Fatalf("gpu nvlink --json --mock exit = %d, want 0; output=%s", code, nvOut)
 	}
 	var r contract.Report
-	if err := json.Unmarshal([]byte(out), &r); err != nil {
+	if err := json.Unmarshal([]byte(nvOut), &r); err != nil {
 		t.Fatalf("json.Unmarshal: %v", err)
 	}
 	mod, ok := r.Modules["gpu"]
 	if !ok {
 		t.Fatalf("Modules missing gpu")
 	}
-	for _, key := range []string{"nvlink_status", "nvlink_topology", "p2p_pcie", "p2p_nvlink"} {
-		raw, ok := mod.Data[key].(map[string]any)
-		if !ok {
-			t.Errorf("gpu data missing raw measurement %q: %v", key, mod.Data[key])
-			continue
-		}
-		if raw["status"] != "ok" || raw["source"] != "mock" {
-			t.Errorf("gpu data %q = %v, want status ok/source mock", key, raw)
+	raw, ok := mod.Data["nvlink_status"].(map[string]any)
+	if !ok {
+		t.Errorf("gpu nvlink data missing nvlink_status: %v", mod.Data)
+	} else if raw["status"] != "ok" || raw["source"] != "mock" {
+		t.Errorf("gpu nvlink_status = %v, want status ok/source mock", raw)
+	}
+	for _, key := range []string{"gpus", "nvlink_topology", "p2p_pcie", "p2p_nvlink"} {
+		if _, ok := mod.Data[key]; ok {
+			t.Errorf("gpu nvlink --json should not contain %q: %v", key, mod.Data)
 		}
 	}
+
+	code, infoOut := runCLI("gpu", "info", "--mock", "--json")
+	if code != contract.ExitOK {
+		t.Fatalf("gpu info --json --mock exit = %d, want 0; output=%s", code, infoOut)
+	}
+	code, eccOut := runCLI("gpu", "ecc", "--mock", "--json")
+	if code != contract.ExitOK {
+		t.Fatalf("gpu ecc --json --mock exit = %d, want 0; output=%s", code, eccOut)
+	}
+	if infoOut == eccOut {
+		t.Fatalf("gpu info --json and gpu ecc --json should differ")
+	}
+
+	var infoReport, eccReport contract.Report
+	if err := json.Unmarshal([]byte(infoOut), &infoReport); err != nil {
+		t.Fatalf("info json.Unmarshal: %v", err)
+	}
+	if err := json.Unmarshal([]byte(eccOut), &eccReport); err != nil {
+		t.Fatalf("ecc json.Unmarshal: %v", err)
+	}
+	infoGPU := firstGPUJSONRecord(t, infoReport)
+	eccGPU := firstGPUJSONRecord(t, eccReport)
+	for _, key := range []string{"serial", "vbios_version", "image_version", "pcie_gen_max"} {
+		if _, ok := infoGPU[key]; !ok {
+			t.Errorf("gpu info --json missing %q", key)
+		}
+	}
+	if _, ok := infoGPU["ecc_mode_current"]; ok {
+		t.Errorf("gpu info --json should not contain ecc detail field ecc_mode_current")
+	}
+	for _, key := range []string{"ecc_mode_current", "ecc_volatile_sram_correctable"} {
+		if _, ok := eccGPU[key]; !ok {
+			t.Errorf("gpu ecc --json missing %q", key)
+		}
+	}
+	if _, ok := eccGPU["serial"]; ok {
+		t.Errorf("gpu ecc --json should not contain serial")
+	}
+	if _, ok := infoReport.Modules["gpu"].Data["nvlink_status"]; ok {
+		t.Errorf("gpu info --json should not contain nvlink_status")
+	}
+	if _, ok := eccReport.Modules["gpu"].Data["nvlink_status"]; ok {
+		t.Errorf("gpu ecc --json should not contain nvlink_status")
+	}
+}
+
+func firstGPUJSONRecord(t *testing.T, r contract.Report) map[string]any {
+	t.Helper()
+	mod, ok := r.Modules["gpu"]
+	if !ok {
+		t.Fatalf("Modules missing gpu")
+	}
+	gpus, ok := mod.Data["gpus"].([]any)
+	if !ok || len(gpus) == 0 {
+		t.Fatalf("gpu data missing gpus: %v", mod.Data)
+	}
+	rec, ok := gpus[0].(map[string]any)
+	if !ok {
+		t.Fatalf("gpu record is not an object: %v", gpus[0])
+	}
+	return rec
 }
 
 func TestGPUSubcommandRejectsUnknownSection(t *testing.T) {

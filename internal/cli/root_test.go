@@ -16,6 +16,21 @@ func runCLI(args ...string) (int, string) {
 	return code, buf.String()
 }
 
+func TestNoArgsShowsHelp(t *testing.T) {
+	code, out := runCLI()
+	if code != contract.ExitOK {
+		t.Fatalf("no args exit = %d, want %d; output=%s", code, contract.ExitOK, out)
+	}
+	for _, want := range []string{"Usage:", "Available Commands:", "check-tools", "--all", "--cpu"} {
+		if !bytes.Contains([]byte(out), []byte(want)) {
+			t.Errorf("help output missing %q:\n%s", want, out)
+		}
+	}
+	if bytes.Contains([]byte(out), []byte("需指定一个查询模块")) {
+		t.Errorf("no args should not print module-required error:\n%s", out)
+	}
+}
+
 func TestMutuallyExclusiveQueryFlags(t *testing.T) {
 	code, _ := runCLI("--cpu", "--memory")
 	if code != contract.ExitError {

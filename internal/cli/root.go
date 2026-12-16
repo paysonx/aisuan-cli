@@ -67,6 +67,9 @@ func newRootCmd(out io.Writer) *cobra.Command {
 		Use:   "aisuan",
 		Short: "Ubuntu Server 服务器交付验收与硬件诊断工具",
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if len(args) == 0 && cmd.Flags().NFlag() == 0 {
+				return cmd.Help()
+			}
 			return runCollect(&opts, out)
 		},
 	}

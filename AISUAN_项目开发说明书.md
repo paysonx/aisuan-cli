@@ -156,7 +156,7 @@ aisuan/
 | 内存 | dimms(slot / type / capacity / speed / part_number / serial / vendor) / total_modules / total_capacity | 槽位分布与单条信息 |
 | 磁盘 | name / model / capacity / serial / interface / firmware / power_on_hours / temperature / smart_errors | SMART 报错单独列出 |
 | 网卡 | interfaces(name / link_speed / serial / pcie_bandwidth / pcie_speed) / pci_nics(pci_address / model / vendor / interface / link_speed) / cx_count / cx_function_count | 统计 Mellanox ConnectX 数量 |
-| GPU | gpus(index / model / pci_bus_id / memory / power / temperature / ecc_status / pcie_info / ECC 详情字段) / nvlink_topology | `--gpu` 始终采集 ECC 详情并单独成表 |
+| GPU | gpus(index / model / pci_bus_id / memory / power / temperature / ecc_status / pcie_info / ECC 详情字段，含 Aggregate Uncorrectable SRAM Sources 的 SRAM L2/SM/Microcontroller/PCIE/Other) / nvlink_topology | `--gpu` 始终采集 ECC 详情；ECC 单独成一张树形表：行是固定嵌套参数层级（ECC Mode、ECC Errors→Volatile/Aggregate/Aggregate Uncorrectable SRAM Sources 等），列是各 GPU（表头含 busid） |
 | BMC | controller / firmware / sensors{temperature,power,fan} / sel_log | SEL 历史事件日志 |
 | RAID | controller_model / firmware / logical_drives / physical_drives / raid_level / health | 阵列健康状态 |
 | 主板 | serial / vendor / bios_version | 主板序列号 |

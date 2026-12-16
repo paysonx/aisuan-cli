@@ -23,6 +23,12 @@ GPU 00000000:01:00.0
             DRAM Correctable                           : 7
             DRAM Uncorrectable                         : 1
             SRAM Threshold Exceeded                    : No
+        Aggregate Uncorrectable SRAM Sources
+            SRAM L2                                    : 1
+            SRAM SM                                    : 2
+            SRAM Microcontroller                       : 0
+            SRAM PCIE                                  : 0
+            SRAM Other                                 : 3
         Channel Repair Pending                         : No
         TPC Repair Pending                             : No
         Unrepairable Memory                            : No

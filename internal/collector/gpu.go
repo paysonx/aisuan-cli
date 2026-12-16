@@ -240,8 +240,11 @@ var gpuECCKeys = []string{
 	"ecc_volatile_dram_uncorrectable", "ecc_aggregate_sram_correctable",
 	"ecc_aggregate_sram_uncorrectable_parity", "ecc_aggregate_sram_uncorrectable_sec_ded",
 	"ecc_aggregate_dram_correctable", "ecc_aggregate_dram_uncorrectable",
-	"ecc_aggregate_sram_threshold_exceeded", "ecc_channel_repair_pending",
-	"ecc_tpc_repair_pending", "ecc_unrepairable_memory",
+	"ecc_aggregate_sram_threshold_exceeded",
+	"ecc_aggregate_sram_sources_l2", "ecc_aggregate_sram_sources_sm",
+	"ecc_aggregate_sram_sources_microcontroller", "ecc_aggregate_sram_sources_pcie",
+	"ecc_aggregate_sram_sources_other",
+	"ecc_channel_repair_pending", "ecc_tpc_repair_pending", "ecc_unrepairable_memory",
 }
 
 // applyGPUECCBlocks 把 `nvidia-smi -q -d ECC` 的每卡块解析并写回对应 gpu 记录。
@@ -304,6 +307,20 @@ func eccErrKey(scope, name string) string {
 		prefix = "ecc_volatile_"
 	case "Aggregate":
 		prefix = "ecc_aggregate_"
+	case "Aggregate Uncorrectable SRAM Sources":
+		switch name {
+		case "SRAM L2":
+			return "ecc_aggregate_sram_sources_l2"
+		case "SRAM SM":
+			return "ecc_aggregate_sram_sources_sm"
+		case "SRAM Microcontroller":
+			return "ecc_aggregate_sram_sources_microcontroller"
+		case "SRAM PCIE":
+			return "ecc_aggregate_sram_sources_pcie"
+		case "SRAM Other":
+			return "ecc_aggregate_sram_sources_other"
+		}
+		return ""
 	default:
 		return ""
 	}

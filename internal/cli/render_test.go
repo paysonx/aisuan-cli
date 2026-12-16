@@ -116,18 +116,23 @@ func TestRenderGPUTablesAndTopology(t *testing.T) {
 		"ecc_mode_pending":                       contract.NewMeasurement("Enabled", "", "real", contract.StatusOK, ""),
 		"ecc_volatile_sram_correctable":          contract.NewMeasurement("0", "", "real", contract.StatusOK, ""),
 		"ecc_volatile_sram_uncorrectable_parity": contract.NewMeasurement("0", "", "real", contract.StatusOK, ""),
-		"ecc_volatile_sram_uncorrectable_sec_ded":  contract.NewMeasurement("0", "", "real", contract.StatusOK, ""),
-		"ecc_volatile_dram_correctable":            contract.NewMeasurement("2", "", "real", contract.StatusOK, ""),
-		"ecc_volatile_dram_uncorrectable":          contract.NewMeasurement("0", "", "real", contract.StatusOK, ""),
-		"ecc_aggregate_sram_correctable":           contract.NewMeasurement("0", "", "real", contract.StatusOK, ""),
-		"ecc_aggregate_sram_uncorrectable_parity":  contract.NewMeasurement("0", "", "real", contract.StatusOK, ""),
-		"ecc_aggregate_sram_uncorrectable_sec_ded": contract.NewMeasurement("0", "", "real", contract.StatusOK, ""),
-		"ecc_aggregate_dram_correctable":           contract.NewMeasurement("7", "", "real", contract.StatusOK, ""),
-		"ecc_aggregate_dram_uncorrectable":         contract.NewMeasurement("1", "", "real", contract.StatusOK, ""),
-		"ecc_aggregate_sram_threshold_exceeded":    contract.NewMeasurement("No", "", "real", contract.StatusOK, ""),
-		"ecc_channel_repair_pending":               contract.NewMeasurement("No", "", "real", contract.StatusOK, ""),
-		"ecc_tpc_repair_pending":                   contract.NewMeasurement("No", "", "real", contract.StatusOK, ""),
-		"ecc_unrepairable_memory":                  contract.NewMeasurement("No", "", "real", contract.StatusOK, ""),
+		"ecc_volatile_sram_uncorrectable_sec_ded":    contract.NewMeasurement("0", "", "real", contract.StatusOK, ""),
+		"ecc_volatile_dram_correctable":              contract.NewMeasurement("2", "", "real", contract.StatusOK, ""),
+		"ecc_volatile_dram_uncorrectable":            contract.NewMeasurement("0", "", "real", contract.StatusOK, ""),
+		"ecc_aggregate_sram_correctable":             contract.NewMeasurement("0", "", "real", contract.StatusOK, ""),
+		"ecc_aggregate_sram_uncorrectable_parity":    contract.NewMeasurement("0", "", "real", contract.StatusOK, ""),
+		"ecc_aggregate_sram_uncorrectable_sec_ded":   contract.NewMeasurement("0", "", "real", contract.StatusOK, ""),
+		"ecc_aggregate_dram_correctable":             contract.NewMeasurement("7", "", "real", contract.StatusOK, ""),
+		"ecc_aggregate_dram_uncorrectable":           contract.NewMeasurement("1", "", "real", contract.StatusOK, ""),
+		"ecc_aggregate_sram_threshold_exceeded":      contract.NewMeasurement("No", "", "real", contract.StatusOK, ""),
+		"ecc_aggregate_sram_sources_l2":              contract.NewMeasurement("1", "", "real", contract.StatusOK, ""),
+		"ecc_aggregate_sram_sources_sm":              contract.NewMeasurement("2", "", "real", contract.StatusOK, ""),
+		"ecc_aggregate_sram_sources_microcontroller": contract.NewMeasurement("0", "", "real", contract.StatusOK, ""),
+		"ecc_aggregate_sram_sources_pcie":            contract.NewMeasurement("0", "", "real", contract.StatusOK, ""),
+		"ecc_aggregate_sram_sources_other":           contract.NewMeasurement("3", "", "real", contract.StatusOK, ""),
+		"ecc_channel_repair_pending":                 contract.NewMeasurement("No", "", "real", contract.StatusOK, ""),
+		"ecc_tpc_repair_pending":                     contract.NewMeasurement("No", "", "real", contract.StatusOK, ""),
+		"ecc_unrepairable_memory":                    contract.NewMeasurement("No", "", "real", contract.StatusOK, ""),
 	}
 	g1 := contract.Record{
 		"index":                            contract.NewMeasurement(1, "", "real", contract.StatusOK, ""),
@@ -169,7 +174,24 @@ func TestRenderGPUTablesAndTopology(t *testing.T) {
 	}
 	hasInOrder(t, out, "IDX", "NAME", "PCI", "MEM", "PWR", "TEMP", "ECC")
 	hasInOrder(t, out, "IDX", "PCIE")
-	hasInOrder(t, out, "PCI", "ECC_MODE", "PENDING", "V_DRAM_CORR", "V_DRAM_UNC", "A_DRAM_CORR", "A_DRAM_UNC", "SRAM_THRESH", "CH_REPAIR", "TPC_REPAIR", "UNREPAIRABLE")
+	hasInOrder(t, out, "ECC PARAMETER", "GPU0 00000000:01:00.0", "GPU1 00000000:02:00.0")
+	hasInOrder(t, out,
+		"ECC Mode", "Current", "Pending",
+		"ECC Errors",
+		"Volatile",
+		"SRAM Correctable", "SRAM Uncorrectable Parity", "SRAM Uncorrectable SEC-DED",
+		"DRAM Correctable", "DRAM Uncorrectable",
+		"Aggregate",
+		"SRAM Correctable", "SRAM Uncorrectable Parity", "SRAM Uncorrectable SEC-DED",
+		"DRAM Correctable", "DRAM Uncorrectable", "SRAM Threshold Exceeded",
+		"Aggregate Uncorrectable SRAM Sources",
+		"SRAM L2", "SRAM SM", "SRAM Microcontroller", "SRAM PCIE", "SRAM Other",
+		"Channel Repair Pending", "TPC Repair Pending", "Unrepairable Memory")
+	for _, old := range []string{"V_DRAM_CORR", "A_DRAM_CORR", "SRAM_THRESH", "CH_REPAIR"} {
+		if strings.Contains(out, old) {
+			t.Errorf("ECC output should use the tree table, not old header %q:\n%s", old, out)
+		}
+	}
 	if strings.Contains(out, "CPU Affinity") {
 		t.Errorf("topology table should drop CPU Affinity column:\n%s", out)
 	}
@@ -207,7 +229,13 @@ func TestRenderGPUECCWithoutFieldsShowsDashes(t *testing.T) {
 	if !strings.Contains(out, "$ nvidia-smi -q -d ECC") {
 		t.Errorf("--gpu output should always show the ECC table command:\n%s", out)
 	}
-	hasInOrder(t, out, "$ nvidia-smi -q -d ECC", "PCI", "ECC_MODE")
+	hasInOrder(t, out,
+		"$ nvidia-smi -q -d ECC",
+		"ECC PARAMETER", "GPU0 00000000:01:00.0",
+		"ECC Mode", "Current", "Pending",
+		"ECC Errors", "Volatile",
+		"Aggregate Uncorrectable SRAM Sources", "SRAM L2", "SRAM SM",
+		"Channel Repair Pending", "TPC Repair Pending", "Unrepairable Memory")
 }
 
 func TestRenderMemoryTotalsInSameTable(t *testing.T) {

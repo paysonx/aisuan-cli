@@ -551,40 +551,77 @@ func renderGPU(w io.Writer, data map[string]any) {
 
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "$ nvidia-smi -q -d ECC")
-	eccRows := make([][]string, 0, len(gpus))
-	for _, g := range gpus {
-		eccRows = append(eccRows, []string{
-			recordCell(g, "pci_bus_id"),
-			recordCell(g, "ecc_mode_current"),
-			recordCell(g, "ecc_mode_pending"),
-			recordCell(g, "ecc_volatile_sram_correctable"),
-			recordCell(g, "ecc_volatile_sram_uncorrectable_parity"),
-			recordCell(g, "ecc_volatile_sram_uncorrectable_sec_ded"),
-			recordCell(g, "ecc_volatile_dram_correctable"),
-			recordCell(g, "ecc_volatile_dram_uncorrectable"),
-			recordCell(g, "ecc_aggregate_sram_correctable"),
-			recordCell(g, "ecc_aggregate_sram_uncorrectable_parity"),
-			recordCell(g, "ecc_aggregate_sram_uncorrectable_sec_ded"),
-			recordCell(g, "ecc_aggregate_dram_correctable"),
-			recordCell(g, "ecc_aggregate_dram_uncorrectable"),
-			recordCell(g, "ecc_aggregate_sram_threshold_exceeded"),
-			recordCell(g, "ecc_channel_repair_pending"),
-			recordCell(g, "ecc_tpc_repair_pending"),
-			recordCell(g, "ecc_unrepairable_memory"),
-		})
-	}
-	writeTable(w, []string{
-		"PCI", "ECC_MODE", "PENDING",
-		"V_SRAM_CORR", "V_SRAM_UNC_P", "V_SRAM_UNC_S",
-		"V_DRAM_CORR", "V_DRAM_UNC",
-		"A_SRAM_CORR", "A_SRAM_UNC_P", "A_SRAM_UNC_S",
-		"A_DRAM_CORR", "A_DRAM_UNC",
-		"SRAM_THRESH", "CH_REPAIR", "TPC_REPAIR", "UNREPAIRABLE",
-	}, eccRows)
+	renderECC(w, gpus)
 
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "$ nvidia-smi topo -m")
 	renderTopology(w, data)
+}
+
+// eccTreeRow 描述 `nvidia-smi -q -d ECC` 固定参数树中的一行。
+// key 为空表示分组标题行（不填值）。
+type eccTreeRow struct {
+	label  string
+	key    string
+	indent int
+}
+
+var eccTreeRows = []eccTreeRow{
+	{"ECC Mode", "", 0},
+	{"Current", "ecc_mode_current", 1},
+	{"Pending", "ecc_mode_pending", 1},
+	{"ECC Errors", "", 0},
+	{"Volatile", "", 1},
+	{"SRAM Correctable", "ecc_volatile_sram_correctable", 2},
+	{"SRAM Uncorrectable Parity", "ecc_volatile_sram_uncorrectable_parity", 2},
+	{"SRAM Uncorrectable SEC-DED", "ecc_volatile_sram_uncorrectable_sec_ded", 2},
+	{"DRAM Correctable", "ecc_volatile_dram_correctable", 2},
+	{"DRAM Uncorrectable", "ecc_volatile_dram_uncorrectable", 2},
+	{"Aggregate", "", 1},
+	{"SRAM Correctable", "ecc_aggregate_sram_correctable", 2},
+	{"SRAM Uncorrectable Parity", "ecc_aggregate_sram_uncorrectable_parity", 2},
+	{"SRAM Uncorrectable SEC-DED", "ecc_aggregate_sram_uncorrectable_sec_ded", 2},
+	{"DRAM Correctable", "ecc_aggregate_dram_correctable", 2},
+	{"DRAM Uncorrectable", "ecc_aggregate_dram_uncorrectable", 2},
+	{"SRAM Threshold Exceeded", "ecc_aggregate_sram_threshold_exceeded", 2},
+	{"Aggregate Uncorrectable SRAM Sources", "", 1},
+	{"SRAM L2", "ecc_aggregate_sram_sources_l2", 2},
+	{"SRAM SM", "ecc_aggregate_sram_sources_sm", 2},
+	{"SRAM Microcontroller", "ecc_aggregate_sram_sources_microcontroller", 2},
+	{"SRAM PCIE", "ecc_aggregate_sram_sources_pcie", 2},
+	{"SRAM Other", "ecc_aggregate_sram_sources_other", 2},
+	{"Channel Repair Pending", "ecc_channel_repair_pending", 1},
+	{"TPC Repair Pending", "ecc_tpc_repair_pending", 1},
+	{"Unrepairable Memory", "ecc_unrepairable_memory", 1},
+}
+
+// renderECC 输出嵌套 ECC 参数树表格：行是固定参数层级，列是每张 GPU。
+func renderECC(w io.Writer, gpus []contract.Record) {
+	headers := []string{"ECC PARAMETER"}
+	for i, g := range gpus {
+		idx := recordCell(g, "index")
+		if idx == "" || idx == "-" {
+			idx = fmt.Sprintf("%d", i)
+		}
+		header := "GPU" + idx
+		if bus := recordCell(g, "pci_bus_id"); bus != "" && bus != "-" {
+			header += " " + bus
+		}
+		headers = append(headers, header)
+	}
+
+	rows := make([][]string, 0, len(eccTreeRows))
+	for _, tr := range eccTreeRows {
+		row := make([]string, len(headers))
+		row[0] = strings.Repeat("  ", tr.indent) + tr.label
+		if tr.key != "" {
+			for i, g := range gpus {
+				row[i+1] = recordCell(g, tr.key)
+			}
+		}
+		rows = append(rows, row)
+	}
+	writeTable(w, headers, rows)
 }
 
 func renderTopology(w io.Writer, data map[string]any) {

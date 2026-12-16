@@ -10,22 +10,27 @@ func TestParseECCBlockSingle(t *testing.T) {
 	rec := parseECCBlock(readTestdata(t, "nvidia-smi-ecc.txt"))
 
 	want := map[string]string{
-		"ecc_mode_current":                         "N/A",
-		"ecc_mode_pending":                         "N/A",
-		"ecc_volatile_sram_correctable":            "N/A",
-		"ecc_volatile_sram_uncorrectable_parity":   "N/A",
-		"ecc_volatile_sram_uncorrectable_sec_ded":  "N/A",
-		"ecc_volatile_dram_correctable":            "N/A",
-		"ecc_volatile_dram_uncorrectable":          "N/A",
-		"ecc_aggregate_sram_correctable":           "N/A",
-		"ecc_aggregate_sram_uncorrectable_parity":  "N/A",
-		"ecc_aggregate_sram_uncorrectable_sec_ded": "N/A",
-		"ecc_aggregate_dram_correctable":           "N/A",
-		"ecc_aggregate_dram_uncorrectable":         "N/A",
-		"ecc_aggregate_sram_threshold_exceeded":    "N/A",
-		"ecc_channel_repair_pending":               "No",
-		"ecc_tpc_repair_pending":                   "No",
-		"ecc_unrepairable_memory":                  "N/A",
+		"ecc_mode_current":                           "N/A",
+		"ecc_mode_pending":                           "N/A",
+		"ecc_volatile_sram_correctable":              "N/A",
+		"ecc_volatile_sram_uncorrectable_parity":     "N/A",
+		"ecc_volatile_sram_uncorrectable_sec_ded":    "N/A",
+		"ecc_volatile_dram_correctable":              "N/A",
+		"ecc_volatile_dram_uncorrectable":            "N/A",
+		"ecc_aggregate_sram_correctable":             "N/A",
+		"ecc_aggregate_sram_uncorrectable_parity":    "N/A",
+		"ecc_aggregate_sram_uncorrectable_sec_ded":   "N/A",
+		"ecc_aggregate_dram_correctable":             "N/A",
+		"ecc_aggregate_dram_uncorrectable":           "N/A",
+		"ecc_aggregate_sram_threshold_exceeded":      "N/A",
+		"ecc_aggregate_sram_sources_l2":              "N/A",
+		"ecc_aggregate_sram_sources_sm":              "N/A",
+		"ecc_aggregate_sram_sources_microcontroller": "N/A",
+		"ecc_aggregate_sram_sources_pcie":            "N/A",
+		"ecc_aggregate_sram_sources_other":           "N/A",
+		"ecc_channel_repair_pending":                 "No",
+		"ecc_tpc_repair_pending":                     "No",
+		"ecc_unrepairable_memory":                    "N/A",
 	}
 	for k, w := range want {
 		m, ok := rec[k]
@@ -60,9 +65,23 @@ func TestParseECCBlockMulti(t *testing.T) {
 	if first["ecc_aggregate_dram_uncorrectable"].Value != "1" {
 		t.Errorf("block[0] aggregate dram uncorrectable = %v, want 1", first["ecc_aggregate_dram_uncorrectable"].Value)
 	}
+	for k, want := range map[string]string{
+		"ecc_aggregate_sram_sources_l2":              "1",
+		"ecc_aggregate_sram_sources_sm":              "2",
+		"ecc_aggregate_sram_sources_microcontroller": "0",
+		"ecc_aggregate_sram_sources_pcie":            "0",
+		"ecc_aggregate_sram_sources_other":           "3",
+	} {
+		if first[k].Value != want {
+			t.Errorf("block[0] %s = %v, want %s", k, first[k].Value, want)
+		}
+	}
 	second := parseECCBlock(blocks[1].Text)
 	if second["ecc_aggregate_dram_correctable"].Value != "0" {
 		t.Errorf("block[1] aggregate dram correctable = %v, want 0", second["ecc_aggregate_dram_correctable"].Value)
+	}
+	if second["ecc_aggregate_sram_sources_l2"].Status != contract.StatusUnknown || second["ecc_aggregate_sram_sources_l2"].Value != nil {
+		t.Errorf("block[1] without SRAM Sources section should be unknown: %+v", second["ecc_aggregate_sram_sources_l2"])
 	}
 }
 

@@ -18,13 +18,17 @@ func parseDmidecodeMemory(out string) *contract.Module {
 	lines := strings.Split(out, "\n")
 	var dimms []contract.Record
 	var cur map[string]string
+	installedCount := 0
 
 	flush := func() {
 		if cur == nil {
 			return
 		}
 		if installed(cur["Size"]) {
+			installedCount++
 			dimms = append(dimms, buildDimm(cur))
+		} else {
+			dimms = append(dimms, buildEmptyDimm(cur))
 		}
 		cur = nil
 	}
@@ -51,11 +55,14 @@ func parseDmidecodeMemory(out string) *contract.Module {
 	}
 	flush()
 
-	if len(dimms) == 0 {
+	if installedCount == 0 {
+		if dimms == nil {
+			dimms = []contract.Record{}
+		}
 		return &contract.Module{
 			Status: contract.ModuleMissing,
 			Data: map[string]any{
-				"dimms":          []contract.Record{},
+				"dimms":          dimms,
 				"total_modules":  contract.NewMeasurement(0, "", "real", contract.StatusOK, ""),
 				"total_capacity": contract.NewMeasurement(0.0, "GB", "real", contract.StatusOK, ""),
 			},
@@ -73,7 +80,7 @@ func parseDmidecodeMemory(out string) *contract.Module {
 		Status: contract.ModuleOK,
 		Data: map[string]any{
 			"dimms":          dimms,
-			"total_modules":  contract.NewMeasurement(len(dimms), "", "real", contract.StatusOK, ""),
+			"total_modules":  contract.NewMeasurement(installedCount, "", "real", contract.StatusOK, ""),
 			"total_capacity": contract.NewMeasurement(totalCap, "GB", "real", contract.StatusOK, ""),
 		},
 	}
@@ -96,6 +103,22 @@ func buildDimm(cur map[string]string) contract.Record {
 		"part_number": contract.NewMeasurement(cur["Part Number"], "", "real", contract.StatusOK, ""),
 		"serial":      contract.NewMeasurement(cur["Serial Number"], "", "real", contract.StatusOK, ""),
 		"vendor":      contract.NewMeasurement(cur["Manufacturer"], "", "real", contract.StatusOK, ""),
+	}
+}
+
+// buildEmptyDimm 为未安装内存的槽位生成占位记录（保留槽位名，其余字段为 unknown）。
+func buildEmptyDimm(cur map[string]string) contract.Record {
+	empty := func() contract.Measurement {
+		return contract.NewMeasurement(nil, "", "real", contract.StatusUnknown, "未安装")
+	}
+	return contract.Record{
+		"slot":        contract.NewMeasurement(cur["Locator"], "", "real", contract.StatusOK, ""),
+		"type":        empty(),
+		"capacity":    empty(),
+		"speed":       empty(),
+		"part_number": empty(),
+		"serial":      empty(),
+		"vendor":      empty(),
 	}
 }
 
@@ -134,6 +157,15 @@ func (Memory) Collect(ctx context.Context, mode contract.Mode) (*contract.Module
 						"part_number": contract.NewMeasurement("VAM5UH64C32DG-CVARWM", "", "mock", contract.StatusOK, ""),
 						"serial":      contract.NewMeasurement("00000112", "", "mock", contract.StatusOK, ""),
 						"vendor":      contract.NewMeasurement("Unknown", "", "mock", contract.StatusOK, ""),
+					},
+					{
+						"slot":        contract.NewMeasurement("DIMMB1", "", "mock", contract.StatusOK, ""),
+						"type":        contract.NewMeasurement(nil, "", "mock", contract.StatusUnknown, "未安装"),
+						"capacity":    contract.NewMeasurement(nil, "", "mock", contract.StatusUnknown, "未安装"),
+						"speed":       contract.NewMeasurement(nil, "", "mock", contract.StatusUnknown, "未安装"),
+						"part_number": contract.NewMeasurement(nil, "", "mock", contract.StatusUnknown, "未安装"),
+						"serial":      contract.NewMeasurement(nil, "", "mock", contract.StatusUnknown, "未安装"),
+						"vendor":      contract.NewMeasurement(nil, "", "mock", contract.StatusUnknown, "未安装"),
 					},
 				},
 				"total_modules":  contract.NewMeasurement(1, "", "mock", contract.StatusOK, ""),

@@ -15,17 +15,23 @@ func TestParseDmidecodeMemory(t *testing.T) {
 	}
 
 	dimms := mod.Data["dimms"].([]contract.Record)
-	if len(dimms) != 2 {
-		t.Fatalf("dimms len = %d, want 2", len(dimms))
+	if len(dimms) != 4 {
+		t.Fatalf("dimms len = %d, want 4 (all slots)", len(dimms))
 	}
-	if dimms[0]["slot"].Value != "DIMMA2" {
-		t.Errorf("dimms[0].slot = %v, want DIMMA2", dimms[0]["slot"].Value)
+	wantSlots := []string{"DIMMA1", "DIMMA2", "DIMMB1", "DIMMB2"}
+	for i, want := range wantSlots {
+		if got := dimms[i]["slot"].Value; got != want {
+			t.Errorf("dimms[%d].slot = %v, want %s", i, got, want)
+		}
 	}
-	if dimms[1]["slot"].Value != "DIMMB2" {
-		t.Errorf("dimms[1].slot = %v, want DIMMB2", dimms[1]["slot"].Value)
+	if dimms[1]["capacity"].Value != 48.0 {
+		t.Errorf("dimms[1].capacity = %v, want 48.0", dimms[1]["capacity"].Value)
 	}
-	if dimms[0]["capacity"].Value != 48.0 {
-		t.Errorf("dimms[0].capacity = %v, want 48.0", dimms[0]["capacity"].Value)
+	if dimms[0]["capacity"].Status != contract.StatusUnknown {
+		t.Errorf("empty slot capacity status = %q, want unknown", dimms[0]["capacity"].Status)
+	}
+	if dimms[0]["capacity"].Value != nil {
+		t.Errorf("empty slot capacity value = %v, want nil", dimms[0]["capacity"].Value)
 	}
 
 	totalModules := mod.Data["total_modules"].(contract.Measurement)
@@ -52,8 +58,14 @@ func TestParseDmidecodeMemoryEmpty(t *testing.T) {
 		t.Fatalf("module status = %q, want missing", mod.Status)
 	}
 	dimms := mod.Data["dimms"].([]contract.Record)
-	if len(dimms) != 0 {
-		t.Fatalf("dimms len = %d, want 0", len(dimms))
+	if len(dimms) != 1 {
+		t.Fatalf("dimms len = %d, want 1 (slot placeholder row)", len(dimms))
+	}
+	if dimms[0]["slot"].Value != "DIMMA1" {
+		t.Errorf("dimms[0].slot = %v, want DIMMA1", dimms[0]["slot"].Value)
+	}
+	if dimms[0]["capacity"].Status != contract.StatusUnknown {
+		t.Errorf("empty slot capacity status = %q, want unknown", dimms[0]["capacity"].Status)
 	}
 	totalModules := mod.Data["total_modules"].(contract.Measurement)
 	if totalModules.Value != 0 {

@@ -188,7 +188,7 @@ func TestRenderGPUTablesAndTopology(t *testing.T) {
 			t.Errorf("gpu output missing command %q:\n%s", want, out)
 		}
 	}
-	hasInOrder(t, out, "IDX", "NAME", "PCI", "MEM", "PWR", "MAX_PWR", "TEMP", "VBIOS", "IMAGE", "SERIAL", "ECC")
+	hasInOrder(t, out, "IDX", "NAME", "SERIAL", "PCI", "MEM", "PWR", "MAX_PWR", "TEMP", "VBIOS", "IMAGE", "ECC")
 	hasInOrder(t, out, "IDX", "PCIE_GEN_MAX", "PCIE_GEN_CUR", "LINK_WIDTH_MAX", "LINK_WIDTH_CUR")
 	hasInOrder(t, out, "ECC PARAMETER", "GPU0 01:00.0", "GPU1 02:00.0")
 	for _, want := range []string{"200.00 W", "250.00 W", "98.06.4E.40.88", "98.06.4E.40.89",

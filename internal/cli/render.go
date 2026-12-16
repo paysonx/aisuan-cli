@@ -546,6 +546,7 @@ func renderGPUInfo(w io.Writer, gpus []contract.Record) {
 		rows = append(rows, []string{
 			recordCell(g, "index"),
 			recordCell(g, "model"),
+			recordCell(g, "serial"),
 			shortPCIBusID(recordCell(g, "pci_bus_id")),
 			recordCell(g, "memory"),
 			recordCell(g, "power"),
@@ -553,11 +554,10 @@ func renderGPUInfo(w io.Writer, gpus []contract.Record) {
 			recordCell(g, "temperature"),
 			recordCell(g, "vbios_version"),
 			recordCell(g, "image_version"),
-			recordCell(g, "serial"),
 			recordCell(g, "ecc_status"),
 		})
 	}
-	writeTable(w, []string{"IDX", "NAME", "PCI", "MEM", "PWR", "MAX_PWR", "TEMP", "VBIOS", "IMAGE", "SERIAL", "ECC"}, rows)
+	writeTable(w, []string{"IDX", "NAME", "SERIAL", "PCI", "MEM", "PWR", "MAX_PWR", "TEMP", "VBIOS", "IMAGE", "ECC"}, rows)
 
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "$ nvidia-smi -q")

@@ -267,6 +267,12 @@ func filterGPUSectionData(data map[string]any, section string) map[string]any {
 		}
 		return out
 	}
+	return selectGPUSectionData(data, section)
+}
+
+// selectGPUSectionData selects section fields even when every measurement failed.
+func selectGPUSectionData(data map[string]any, section string) map[string]any {
+	out := map[string]any{}
 	switch section {
 	case "info":
 		out["gpus"] = filterGPURecords(data["gpus"], gpuInfoJSONKeys)
@@ -317,6 +323,37 @@ func copyGPUDataKeys(dst, src map[string]any, keys ...string) {
 	}
 }
 
+// gpuDiagnosticSources matches the command prefixes used by the GPU collector.
+// Raw command measurements store their results directly in the module data.
+var gpuDiagnosticSources = []struct {
+	section, command, key string
+}{
+	{"info", "nvidia-smi -q", ""},
+	{"ecc", "nvidia-smi -q -d ECC", ""},
+	{"topo", "nvidia-smi topo -m", "nvlink_topology"},
+	{"nvlink", "nvidia-smi nvlink --status", "nvlink_status"},
+	{"p2p", "nvidia-smi topo -p2p p", "p2p_pcie"},
+	{"p2p", "nvidia-smi topo -p2p n", "p2p_nvlink"},
+}
+
+func gpuSectionWarnings(warnings []string, section string) []string {
+	var selected []string
+	for _, warning := range warnings {
+		command, _, _ := strings.Cut(warning, " 失败: ")
+		include := true
+		for _, source := range gpuDiagnosticSources {
+			if source.command == command {
+				include = source.section == section
+				break
+			}
+		}
+		if include {
+			selected = append(selected, warning)
+		}
+	}
+	return selected
+}
+
 // renderGPUModuleSection 输出 GPU 模块头、指定分区内容与告警。
 func renderGPUModuleSection(w io.Writer, m *contract.Module, section string) {
 	if m == nil {
@@ -325,19 +362,9 @@ func renderGPUModuleSection(w io.Writer, m *contract.Module, section string) {
 	}
 	writeModuleTitle(w, "gpu", m.Status)
 	if m.Status == contract.ModuleOK || hasOKMeasurement(m.Data) {
-		data := m.Data
-		if data == nil {
-			data = map[string]any{}
-		}
-		renderGPUSection(w, section, data)
-	} else if details := errorDetails(m.Data); len(details) > 0 {
-		for _, d := range details {
-			fmt.Fprintln(w, d)
-		}
+		renderGPUSection(w, section, m.Data)
 	}
-	for _, warning := range m.Warnings {
-		fmt.Fprintf(w, "warning: %s\n", warning)
-	}
+	writeModuleDiagnostics(w, m.Status, selectGPUSectionData(m.Data, section), gpuSectionWarnings(m.Warnings, section))
 }
 
 // selectedModules 解析互斥的查询 flag，返回要采集的模块名（空切片表示全部）。

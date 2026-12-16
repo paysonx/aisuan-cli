@@ -65,33 +65,82 @@ func renderModule(w io.Writer, name string, m *contract.Module) {
 		default:
 			renderFallback(w, data)
 		}
-	} else if details := errorDetails(m.Data); len(details) > 0 {
-		for _, d := range details {
-			fmt.Fprintln(w, d)
+	}
+	writeModuleDiagnostics(w, m.Status, m.Data, m.Warnings)
+}
+
+// writeModuleDiagnostics combines collector warnings and measurement details.
+// In an OK module, optional fields keep their table placeholders, while failed
+// reads and GPU command results still carry their diagnostic reasons.
+func writeModuleDiagnostics(w io.Writer, status contract.ModuleStatus, data map[string]any, warnings []string) {
+	// Some collectors repeat a measurement's detail in a command warning.
+	// Keep the warning's full text and the measurement's status in that case.
+	warningByDetail := make(map[string]string, len(warnings))
+	for _, warning := range warnings {
+		command, detail, ok := strings.Cut(warning, " 失败: ")
+		if !ok || detail == "" {
+			continue
+		}
+		if _, exists := warningByDetail[detail]; !exists {
+			warningByDetail[detail] = warning
+		}
+		for _, source := range gpuDiagnosticSources {
+			if source.command == command {
+				// The collector also uses this placeholder for an unavailable command result.
+				warningByDetail["未采集 "+command] = warning
+				break
+			}
 		}
 	}
-
-	for _, warning := range m.Warnings {
-		fmt.Fprintf(w, "warning: %s\n", warning)
+	seen := make(map[string]bool)
+	writeMeasurement := func(m contract.Measurement, command string) {
+		if m.Status == contract.StatusOK || (m.Detail == "" && command == "") {
+			return
+		}
+		if m.Detail != "" && seen[m.Detail] {
+			return
+		}
+		detail := m.Detail
+		if warning, ok := warningByDetail[m.Detail]; ok {
+			detail = warning
+		} else if command != "" {
+			detail = command
+			if m.Detail != "" {
+				detail += ": " + m.Detail
+			}
+		}
+		if !seen[detail] {
+			writeDiagnostic(w, m.Status.Label(), diagnosticStyle(m.Status), detail)
+			seen[m.Detail], seen[detail] = true, true
+		}
+	}
+	for _, source := range gpuDiagnosticSources {
+		if source.key != "" {
+			if m, ok := data[source.key].(contract.Measurement); ok {
+				writeMeasurement(m, source.command)
+			}
+		}
+	}
+	visitMeasurements(data, func(m contract.Measurement) {
+		if status != contract.ModuleOK || m.Status == contract.StatusError {
+			writeMeasurement(m, "")
+		}
+	})
+	for _, warning := range warnings {
+		if !seen[warning] {
+			writeDiagnostic(w, "警告", statusWarnStyle, warning)
+			seen[warning] = true
+		}
 	}
 }
 
-// errorDetails 收集失败模块数据树中非 ok 叶子的 detail 文本（去重且按遍历顺序稳定）。
-func errorDetails(v any) []string {
-	seen := make(map[string]bool)
-	var out []string
-	add := func(m contract.Measurement) {
-		if m.Status == contract.StatusOK || m.Detail == "" || seen[m.Detail] {
-			return
-		}
-		seen[m.Detail] = true
-		out = append(out, m.Detail)
-	}
+// visitMeasurements visits measurement leaves in deterministic order.
+func visitMeasurements(v any, visit func(contract.Measurement)) {
 	var walk func(any)
 	walk = func(v any) {
 		switch t := v.(type) {
 		case contract.Measurement:
-			add(t)
+			visit(t)
 		case contract.Record:
 			keys := make([]string, 0, len(t))
 			for k := range t {
@@ -130,7 +179,6 @@ func errorDetails(v any) []string {
 		}
 	}
 	walk(v)
-	return out
 }
 
 // writeTable 输出 Unicode 细线边框表格（列宽按内容自动计算，表头加粗高亮）。
@@ -441,7 +489,7 @@ func renderMemory(w io.Writer, data map[string]any) {
 			recordCell(d, "speed"),
 			recordCell(d, "part_number"),
 			recordCell(d, "serial"),
-			recordCell(d, "vendor"),
+			displayStatus("dimm_vendor", recordCell(d, "vendor")),
 		})
 	}
 	writeTableWithFooters(w,
@@ -568,7 +616,7 @@ func renderGPUInfo(w io.Writer, gpus []contract.Record) {
 			recordCell(g, "temperature"),
 			recordCell(g, "vbios_version"),
 			recordCell(g, "image_version"),
-			recordCell(g, "ecc_status"),
+			displayStatus("ecc_status", recordCell(g, "ecc_status")),
 		})
 	}
 	writeTable(w, []string{"卡号", "型号", "序列号", "PCI 总线地址", "显存容量", "当前功耗", "功耗上限", "温度", "VBIOS 版本", "镜像版本", "ECC 状态"}, rows)
@@ -626,7 +674,7 @@ func renderGPUP2P(w io.Writer, data map[string]any) {
 	renderRawMeasurement(w, data, "p2p_nvlink")
 }
 
-// renderRawMeasurement 输出命令的原始文本；非 ok 状态显示状态标签与原因。
+// renderRawMeasurement 输出成功命令的原始文本；失败原因由模块统一输出。
 func renderRawMeasurement(w io.Writer, data map[string]any, key string) {
 	m, ok := data[key].(contract.Measurement)
 	if !ok {
@@ -640,15 +688,6 @@ func renderRawMeasurement(w io.Writer, data map[string]any, key string) {
 			return
 		}
 		fmt.Fprintln(w, text)
-		return
-	}
-	if m.Status != contract.StatusOK {
-		label := m.Status.Label()
-		if strings.TrimSpace(m.Detail) != "" {
-			fmt.Fprintf(w, "[%s] %s\n", label, m.Detail)
-		} else {
-			fmt.Fprintf(w, "[%s]\n", label)
-		}
 		return
 	}
 	fmt.Fprintln(w, "-")
@@ -726,7 +765,7 @@ func renderECC(w io.Writer, gpus []contract.Record) {
 		row[0] = strings.Repeat("  ", tr.indent) + tr.label
 		if tr.key != "" {
 			for i, g := range gpus {
-				row[i+1] = recordCell(g, tr.key)
+				row[i+1] = displayStatus(tr.key, recordCell(g, tr.key))
 			}
 		}
 		rows = append(rows, row)
@@ -851,7 +890,7 @@ func renderRAID(w io.Writer, data map[string]any) {
 			dataCell(data, "controller_model"),
 			dataCell(data, "firmware"),
 			dataCell(data, "raid_level"),
-			dataCell(data, "health"),
+			displayStatus("raid_health", dataCell(data, "health")),
 		}},
 	)
 
@@ -863,7 +902,7 @@ func renderRAID(w io.Writer, data map[string]any) {
 			rows = append(rows, []string{
 				recordCell(v, "vd_id"),
 				recordCell(v, "raid_level"),
-				recordCell(v, "state"),
+				displayStatus("raid_state", recordCell(v, "state")),
 				recordCell(v, "size"),
 				recordCell(v, "name"),
 			})
@@ -879,7 +918,7 @@ func renderRAID(w io.Writer, data map[string]any) {
 		for _, p := range pds {
 			rows = append(rows, []string{
 				recordCell(p, "slot"),
-				recordCell(p, "state"),
+				displayStatus("raid_state", recordCell(p, "state")),
 				recordCell(p, "size"),
 				recordCell(p, "model"),
 			})
@@ -912,9 +951,9 @@ func renderPSU(w io.Writer, data map[string]any) {
 			recordCell(p, "revision"),
 			recordCell(p, "type"),
 			recordCell(p, "max_power"),
-			recordCell(p, "status"),
-			recordCell(p, "plugged"),
-			recordCell(p, "hot_replaceable"),
+			displayStatus("psu_status", recordCell(p, "status")),
+			displayStatus("psu_plugged", recordCell(p, "plugged")),
+			displayStatus("psu_hot_replaceable", recordCell(p, "hot_replaceable")),
 		})
 	}
 	writeTable(w,
@@ -995,7 +1034,7 @@ func renderToolchain(w io.Writer, tools map[string]contract.ToolInfo) {
 		if info.Present {
 			present = "yes"
 		}
-		rows = append(rows, []string{name, present, info.Version})
+		rows = append(rows, []string{name, displayStatus("tool_present", present), info.Version})
 	}
 	writeSection(w, "工具探测")
 	writeTable(w, []string{"工具", "是否可用", "版本"}, rows)

@@ -80,12 +80,28 @@ func TestAllJSONMock(t *testing.T) {
 	if code != contract.ExitOK {
 		t.Fatalf("--all --json --mock exit = %d, want 0; output=%s", code, out)
 	}
-	var r contract.Report
+	var r struct {
+		Modules map[string]struct {
+			Data struct {
+				GPUs []contract.Record `json:"gpus"`
+			} `json:"data"`
+		} `json:"modules"`
+	}
 	if err := json.Unmarshal([]byte(out), &r); err != nil {
 		t.Fatalf("json.Unmarshal: %v", err)
 	}
 	if len(r.Modules) != 9 {
 		t.Errorf("len(Modules) = %d, want 9", len(r.Modules))
+	}
+	gpus := r.Modules["gpu"].Data.GPUs
+	if len(gpus) == 0 {
+		t.Fatal("JSON has no GPU records")
+	}
+	if got := gpus[0]["ecc_status"].Value; got != "Enabled" {
+		t.Errorf("JSON ECC status = %q, want Enabled", got)
+	}
+	if strings.Contains(out, "\x1b") || strings.Contains(out, `\u001b`) || strings.Contains(out, "已启用") {
+		t.Error("JSON contains terminal display formatting")
 	}
 }
 
@@ -144,6 +160,17 @@ func TestChineseMockTables(t *testing.T) {
 		"\x1b[1;93m══════ 电源信息（PSU）══════\x1b[0m",
 		"\x1b[1;93m══════ 阵列卡信息（RAID）══════\x1b[0m",
 	)
+	tablesPerModule := []int{1, 1, 2, 4, 1, 1, 3, 1, 3}
+	modules := strings.Split(stripANSI(out), "══════ ")
+	if len(modules)-1 != len(tablesPerModule) {
+		t.Fatalf("found %d modules, want %d", len(modules)-1, len(tablesPerModule))
+	}
+	for i, module := range modules[1:] {
+		if got := strings.Count(module, "\n┌"); got != tablesPerModule[i] {
+			title, _, _ := strings.Cut(module, "══════")
+			t.Errorf("%s contains %d tables, want %d", title, got, tablesPerModule[i])
+		}
+	}
 	width := 0
 	for i, line := range strings.Split(out, "\n") {
 		if strings.HasPrefix(line, "┌") {
@@ -325,5 +352,68 @@ func TestNoPagerFlagAccepted(t *testing.T) {
 	}
 	if !bytes.Contains([]byte(out), []byte("$ nvidia-smi --query-gpu=")) {
 		t.Errorf("--no-pager output missing GPU section:\n%s", out)
+	}
+}
+
+func TestGPUSectionDiagnostics(t *testing.T) {
+	data := gpuSectionTestData()
+	gpu := data["gpus"].([]contract.Record)[0]
+	gpu["ecc_mode_current"] = contract.NewMeasurement(nil, "", "real", contract.StatusError, "ECC detail")
+	gpu["ecc_mode_pending"] = contract.NewMeasurement(nil, "", "real", contract.StatusError, "ECC leaf only")
+	data["nvlink_topology"] = contract.NewMeasurement(nil, "", "real", contract.StatusUnknown, "未采集 nvidia-smi topo -m")
+	data["p2p_pcie"] = contract.NewMeasurement(nil, "", "real", contract.StatusError, "P2P detail")
+	data["nvlink_status"] = contract.NewMeasurement(nil, "", "real", contract.StatusUnknown, "NVLink detail")
+	mod := &contract.Module{
+		Status: contract.ModulePartial,
+		Data:   data,
+		Warnings: []string{
+			"nvidia-smi -q 失败: PCIe detail",
+			"nvidia-smi -q -d ECC 失败: ECC detail",
+			"nvidia-smi topo -m 失败: Topo detail",
+			"nvidia-smi nvlink --status 失败: NVLink detail",
+			"GPU collection warning",
+		},
+	}
+	for _, c := range []struct {
+		section string
+		allowed []string
+		forbid  []string
+	}{
+		{"info", []string{"PCIe detail"}, []string{"ECC detail", "ECC leaf only", "NVLink detail", "P2P detail", "Topo detail"}},
+		{"ecc", []string{"ECC detail", "ECC leaf only"}, []string{"PCIe detail", "NVLink detail", "P2P detail", "Topo detail"}},
+		{"nvlink", []string{"NVLink detail"}, []string{"ECC detail", "ECC leaf only", "PCIe detail", "P2P detail", "Topo detail"}},
+		{"topo", []string{"Topo detail"}, []string{"ECC detail", "ECC leaf only", "NVLink detail", "PCIe detail", "P2P detail", "未采集 nvidia-smi topo -m"}},
+		{"p2p", []string{"P2P detail"}, []string{"ECC detail", "ECC leaf only", "NVLink detail", "PCIe detail", "Topo detail"}},
+	} {
+		t.Run(c.section, func(t *testing.T) {
+			var buf bytes.Buffer
+			renderGPUModuleSection(&buf, mod, c.section)
+			out := buf.String()
+			for _, reason := range append(c.allowed, "GPU collection warning") {
+				if n := strings.Count(out, reason); n != 1 {
+					t.Errorf("reason %q appeared %d times:\n%s", reason, n, out)
+				}
+			}
+			for _, reason := range c.forbid {
+				if strings.Contains(out, reason) {
+					t.Errorf("unrelated reason %q appeared:\n%s", reason, out)
+				}
+			}
+		})
+	}
+	full := renderOne(t, "gpu", mod)
+	for _, reason := range []string{"ECC detail", "ECC leaf only", "NVLink detail", "PCIe detail", "Topo detail", "P2P detail", "GPU collection warning"} {
+		if n := strings.Count(full, reason); n != 1 {
+			t.Errorf("full GPU report shows %q %d times:\n%s", reason, n, full)
+		}
+	}
+
+	// Data from a different failed command can be the only data available.
+	mod.Status = contract.ModuleError
+	mod.Data = map[string]any{"nvlink_status": data["nvlink_status"]}
+	var buf bytes.Buffer
+	renderGPUModuleSection(&buf, mod, "info")
+	if strings.Contains(buf.String(), "NVLink detail") {
+		t.Errorf("failed module leaked unrelated diagnostics:\n%s", buf.String())
 	}
 }

@@ -347,7 +347,7 @@ func TestRenderGPUSectionUnsupportedShowsLabelAndDetail(t *testing.T) {
 	data["nvlink_status"] = contract.NewMeasurement(
 		nil, "", "real", contract.StatusUnsupported, "Device does not have or support Nvlink")
 	var buf bytes.Buffer
-	renderGPUSection(&buf, "nvlink", data)
+	renderGPUModuleSection(&buf, &contract.Module{Status: contract.ModuleOK, Data: data}, "nvlink")
 	out := buf.String()
 	for _, want := range []string{"$ nvidia-smi nvlink --status", "不支持", "Device does not have or support Nvlink"} {
 		if !strings.Contains(out, want) {
@@ -505,7 +505,7 @@ func TestRenderPSU(t *testing.T) {
 	for _, want := range []string{
 		"插槽", "名称", "制造商", "序列号", "修订版本", "类型",
 		"最大功率", "状态", "已插入", "支持热更换",
-		"PSU1", "CRPS2700D2", "Great Wall", "2700 W", "Present, OK",
+		"PSU1", "CRPS2700D2", "Great Wall", "2700 W", "在位，正常",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("psu output missing %q:\n%s", want, out)
@@ -541,8 +541,102 @@ func TestRenderBMCRawSections(t *testing.T) {
 func TestRenderToolsAndFallbackHeaders(t *testing.T) {
 	var tools bytes.Buffer
 	renderToolchain(&tools, map[string]contract.ToolInfo{"test-tool": {Present: true, Version: "v1.2"}})
-	hasInOrder(t, tools.String(), "工具探测", "工具", "是否可用", "版本", "test-tool", "yes", "v1.2")
+	hasInOrder(t, tools.String(), "工具探测", "工具", "是否可用", "版本", "test-tool", "可用", "v1.2")
 
 	m := &contract.Module{Status: contract.ModuleOK, Data: map[string]any{"vendor_key": "Vendor value"}}
 	hasInOrder(t, renderOne(t, "custom", m), "══════ custom══════", "字段", "值", "vendor_key", "Vendor value")
+}
+
+func TestDisplayStatus(t *testing.T) {
+	code, out := runCLI("--mock", "--all", "--no-pager")
+	if code != contract.ExitOK {
+		t.Fatalf("--all exit = %d: %s", code, out)
+	}
+	hasInOrder(t, stripANSI(out), "最优（Optl）", "在线（Onln）")
+	for _, want := range []string{"\x1b[32m已启用\x1b[0m", "\x1b[32m在位，正常\x1b[0m", "\x1b[32m最优（Optl）\x1b[0m", "\x1b[32m在线（Onln）\x1b[0m"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("mock output missing styled status %q", want)
+		}
+	}
+
+	var tools bytes.Buffer
+	renderToolchain(&tools, map[string]contract.ToolInfo{
+		"missing-tool": {},
+		"present-tool": {Present: true, Version: "Enabled"},
+	})
+	hasInOrder(t, tools.String(), "missing-tool", "\x1b[33m缺失\x1b[0m", "present-tool", "\x1b[32m可用\x1b[0m", "Enabled")
+}
+
+func TestStatusIsolation(t *testing.T) {
+	value := func(v any) contract.Measurement {
+		return contract.NewMeasurement(v, "", "mock", contract.StatusOK, "")
+	}
+	data := gpuSectionTestData()
+	gpu := data["gpus"].([]contract.Record)[0]
+	gpu["serial"] = value("Enabled")
+	gpu["ecc_status"] = value("Enabled")
+	gpu["ecc_mode_current"] = value("Enabled")
+	gpu["ecc_mode_pending"] = value("Disabled")
+	gpu["ecc_channel_repair_pending"] = value("No")
+	gpu["ecc_volatile_dram_correctable"] = value(0)
+	out := renderOne(t, "gpu", &contract.Module{Status: contract.ModuleOK, Data: data})
+	hasInOrder(t, out, "│ Enabled ", "\x1b[32m已启用\x1b[0m", "当前模式", "\x1b[32m已启用\x1b[0m", "已禁用")
+	for label, want := range map[string]string{"DRAM 可纠正错误": "│ 0 ", "待修复通道": "│ 否 "} {
+		line := ""
+		for _, candidate := range strings.Split(out, "\n") {
+			if strings.Contains(candidate, label) {
+				line = candidate
+				break
+			}
+		}
+		if !strings.Contains(line, want) {
+			t.Errorf("%s should contain unstyled cell %q: %s", label, want, line)
+		}
+	}
+
+	raid := map[string]any{
+		"logical_drives":  []contract.Record{{"state": value("X123"), "name": value("Optl")}},
+		"physical_drives": []contract.Record{{"state": value("Offln"), "model": value("Onln")}},
+	}
+	out = renderOne(t, "raid", &contract.Module{Status: contract.ModuleOK, Data: raid})
+	hasInOrder(t, out, "│ X123 ", "│ Optl ", "\x1b[31m离线（Offln）\x1b[0m", "│ Onln ")
+
+	memory := map[string]any{"dimms": []contract.Record{
+		{"slot": value("DIMM1"), "serial": value("Unknown"), "vendor": value("Unknown")},
+		{"slot": value("DIMM2"), "vendor": value("Unknown Electronics")},
+		{"slot": value("DIMM3"), "vendor": contract.NewMeasurement(nil, "", "mock", contract.StatusUnknown, "未安装")},
+	}}
+	out = renderOne(t, "memory", &contract.Module{Status: contract.ModuleOK, Data: memory})
+	hasInOrder(t, out, "DIMM1", "│ Unknown ", "\x1b[33m未知\x1b[0m", "DIMM2", "│ Unknown Electronics ", "DIMM3", "│ - ")
+}
+
+func TestModuleWarnings(t *testing.T) {
+	failed := contract.NewMeasurement(nil, "", "real", contract.StatusError, "original error: Optl")
+	mod := &contract.Module{
+		Status: contract.ModulePartial,
+		Data: map[string]any{
+			"controller": contract.NewMeasurement("Raw BMC", "", "real", contract.StatusOK, ""),
+			"firmware":   failed,
+			"fru":        failed,
+		},
+		Warnings: []string{"original warning: Enabled", "original warning: Enabled", "original error: Optl"},
+	}
+	out := renderOne(t, "bmc", mod)
+	hasInOrder(t, out, "\x1b[33m[部分]\x1b[0m", "Raw BMC", "\x1b[31m[读取失败]\x1b[0m original error: Optl", "\x1b[33m[警告]\x1b[0m original warning: Enabled")
+	for _, reason := range []string{"original error: Optl", "original warning: Enabled"} {
+		if count := strings.Count(out, reason); count != 1 {
+			t.Errorf("reason %q appeared %d times:\n%s", reason, count, out)
+		}
+	}
+
+	for _, c := range []struct {
+		status contract.ModuleStatus
+		label  string
+	}{
+		{contract.ModuleMissing, "\x1b[33m[缺失]\x1b[0m"},
+		{contract.ModuleError, "\x1b[31m[失败]\x1b[0m"},
+	} {
+		out = renderOne(t, "bmc", &contract.Module{Status: c.status, Warnings: []string{"original reason"}})
+		hasInOrder(t, out, c.label, "original reason")
+	}
 }

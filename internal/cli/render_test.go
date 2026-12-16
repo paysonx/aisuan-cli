@@ -189,6 +189,26 @@ func TestRenderGPUVerticalNoECCDetail(t *testing.T) {
 	}
 }
 
+func TestRenderMemoryTotalsInSameTable(t *testing.T) {
+	mod := &contract.Module{
+		Status: contract.ModuleOK,
+		Data: map[string]any{
+			"dimms": []contract.Record{{
+				"slot":     contract.NewMeasurement("DIMMA1", "", "real", contract.StatusOK, ""),
+				"type":     contract.NewMeasurement(nil, "", "real", contract.StatusUnknown, "未安装"),
+				"capacity": contract.NewMeasurement(nil, "", "real", contract.StatusUnknown, "未安装"),
+			}},
+			"total_modules":  contract.NewMeasurement(2, "", "real", contract.StatusOK, ""),
+			"total_capacity": contract.NewMeasurement(96.0, "GB", "real", contract.StatusOK, ""),
+		},
+	}
+	out := renderOne(t, "memory", mod)
+	if got := strings.Count(out, "┌"); got != 1 {
+		t.Errorf("memory should render a single table, got %d:\n%s", got, out)
+	}
+	hasInOrder(t, out, "DIMMA1", "TOTAL_MODULES", "2", "TOTAL_CAPACITY", "96 GB")
+}
+
 func TestWriteTableBoxStyle(t *testing.T) {
 	var buf bytes.Buffer
 	writeTable(&buf, []string{"SLOT", "TYPE"}, [][]string{

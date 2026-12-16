@@ -334,14 +334,13 @@ func renderMemory(w io.Writer, data map[string]any) {
 			recordCell(d, "vendor"),
 		})
 	}
+	rows = append(rows,
+		[]string{"TOTAL_MODULES", dataCell(data, "total_modules")},
+		[]string{"TOTAL_CAPACITY", dataUnitCell(data, "total_capacity")},
+	)
 	writeTable(w,
 		[]string{"SLOT", "TYPE", "CAPACITY", "SPEED", "PART_NUMBER", "SERIAL", "VENDOR"},
 		rows,
-	)
-	fmt.Fprintln(w)
-	writeTable(w,
-		[]string{"TOTAL_MODULES", "TOTAL_CAPACITY"},
-		[][]string{{dataCell(data, "total_modules"), dataUnitCell(data, "total_capacity")}},
 	)
 }
 

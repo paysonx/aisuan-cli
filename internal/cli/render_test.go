@@ -156,8 +156,8 @@ func TestRenderGPUTablesAndTopology(t *testing.T) {
 	if strings.Contains(out, "GPU NUMA ID") {
 		t.Errorf("topology table should drop GPU NUMA ID column:\n%s", out)
 	}
-	if strings.Contains(out, "\x1b") {
-		t.Errorf("topology output still has ANSI escapes:\n%s", out)
+	if strings.Contains(out, "\x1b[4m") {
+		t.Errorf("topology output still has raw ANSI underline escapes:\n%s", out)
 	}
 	if !strings.Contains(out, "GPU0") || !strings.Contains(out, "GPU1") || !strings.Contains(out, "NIC0") {
 		t.Errorf("topology table missing GPU/NIC labels:\n%s", out)
@@ -186,6 +186,31 @@ func TestRenderGPUVerticalNoECCDetail(t *testing.T) {
 	out := renderOne(t, "gpu", mod)
 	if strings.Contains(out, "CORR") || strings.Contains(out, "UNCORR") {
 		t.Errorf("without --ecc output should not show ECC detail columns:\n%s", out)
+	}
+}
+
+func TestWriteTableBoxStyle(t *testing.T) {
+	var buf bytes.Buffer
+	writeTable(&buf, []string{"SLOT", "TYPE"}, [][]string{
+		{"DIMMA1", "-"},
+		{"DIMMA2", "DDR5"},
+	})
+	out := buf.String()
+	for _, want := range []string{
+		"┌", "┬", "┐", "├", "┼", "┤", "└", "┴", "┘", "│",
+		headerStyle + "SLOT\x1b[0m", headerStyle + "TYPE\x1b[0m",
+		"DIMMA1", "DIMMA2", "DDR5",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("table output missing %q:\n%s", want, out)
+		}
+	}
+	lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
+	wantWidth := visibleWidth(lines[0])
+	for i, line := range lines {
+		if got := visibleWidth(line); got != wantWidth {
+			t.Errorf("line %d visible width = %d, want %d:\n%s", i, got, wantWidth, out)
+		}
 	}
 }
 

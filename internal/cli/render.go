@@ -6,7 +6,6 @@ import (
 	"regexp"
 	"sort"
 	"strings"
-	"text/tabwriter"
 
 	"aisuan/internal/contract"
 )
@@ -136,14 +135,89 @@ func errorDetails(v any) []string {
 	return out
 }
 
-// writeTable 用 text/tabwriter 输出一个无边框对齐表格（首行为列名）。
+const headerStyle = "\x1b[1;36m"
+
+// writeTable 输出 Unicode 细线边框表格（列宽按内容自动计算，表头加粗高亮）。
 func writeTable(w io.Writer, headers []string, rows [][]string) {
-	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(tw, strings.Join(headers, "\t"))
-	for _, row := range rows {
-		fmt.Fprintln(tw, strings.Join(row, "\t"))
+	widths := make([]int, len(headers))
+	for i, h := range headers {
+		widths[i] = visibleWidth(h)
 	}
-	tw.Flush()
+	normalized := make([][]string, len(rows))
+	for r, row := range rows {
+		cells := make([]string, len(headers))
+		for i := range headers {
+			if i < len(row) {
+				cells[i] = row[i]
+			}
+			if n := visibleWidth(cells[i]); n > widths[i] {
+				widths[i] = n
+			}
+		}
+		normalized[r] = cells
+	}
+
+	border := func(left, mid, right string) {
+		var b strings.Builder
+		b.WriteString(left)
+		for i, cw := range widths {
+			if i > 0 {
+				b.WriteString(mid)
+			}
+			b.WriteString(strings.Repeat("─", cw+2))
+		}
+		b.WriteString(right)
+		fmt.Fprintln(w, b.String())
+	}
+
+	border("┌", "┬", "┐")
+	fmt.Fprint(w, "│")
+	for i, h := range headers {
+		pad := widths[i] - visibleWidth(h)
+		fmt.Fprintf(w, " %s%s\x1b[0m%s │", headerStyle, h, strings.Repeat(" ", pad))
+	}
+	fmt.Fprintln(w)
+	border("├", "┼", "┤")
+	for _, cells := range normalized {
+		fmt.Fprint(w, "│")
+		for i, c := range cells {
+			pad := widths[i] - visibleWidth(c)
+			fmt.Fprintf(w, " %s%s │", c, strings.Repeat(" ", pad))
+		}
+		fmt.Fprintln(w)
+	}
+	border("└", "┴", "┘")
+}
+
+// visibleWidth 计算字符串在终端中的显示宽度（忽略 ANSI 转义序列，CJK 宽字符计 2）。
+func visibleWidth(s string) int {
+	s = ansiRE.ReplaceAllString(s, "")
+	w := 0
+	for _, r := range s {
+		w += runeWidth(r)
+	}
+	return w
+}
+
+// runeWidth 返回单个 rune 的终端显示宽度。
+func runeWidth(r rune) int {
+	switch {
+	case r < 0x20 || r == 0x7f:
+		return 0
+	case r >= 0x1100 && (r <= 0x115f ||
+		r == 0x2329 || r == 0x232a ||
+		(r >= 0x2e80 && r <= 0xa4cf && r != 0x303f) ||
+		(r >= 0xac00 && r <= 0xd7a3) ||
+		(r >= 0xf900 && r <= 0xfaff) ||
+		(r >= 0xfe10 && r <= 0xfe19) ||
+		(r >= 0xfe30 && r <= 0xfe6f) ||
+		(r >= 0xff00 && r <= 0xff60) ||
+		(r >= 0xffe0 && r <= 0xffe6) ||
+		(r >= 0x1f300 && r <= 0x1faff) ||
+		(r >= 0x20000 && r <= 0x3fffd)):
+		return 2
+	}
+	return 1
 }
 
 // cell 把 Measurement 渲染为单元格文本；非 ok 值显示 "-"。
@@ -629,22 +703,20 @@ func hasOKMeasurement(v any) bool {
 
 // renderToolchain 输出 check-tools 的工具探测表。
 func renderToolchain(w io.Writer, tools map[string]contract.ToolInfo) {
-	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(tw, "TOOL\tPRESENT\tVERSION")
-
 	names := make([]string, 0, len(tools))
 	for name := range tools {
 		names = append(names, name)
 	}
 	sort.Strings(names)
 
+	rows := make([][]string, 0, len(names))
 	for _, name := range names {
 		info := tools[name]
 		present := "no"
 		if info.Present {
 			present = "yes"
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\n", name, present, info.Version)
+		rows = append(rows, []string{name, present, info.Version})
 	}
-	tw.Flush()
+	writeTable(w, []string{"TOOL", "PRESENT", "VERSION"}, rows)
 }

@@ -486,7 +486,7 @@ func TestRenderMemoryColumnsAndReadings(t *testing.T) {
 		},
 	}
 	out := renderOne(t, "memory", mod)
-	hasInOrder(t, out, "槽位", "序列号", "物料号", "类型", "容量", "当前频率", "最大频率", "厂商", "内存条读数")
+	hasInOrder(t, out, "槽位", "序列号", "物料号", "类型", "容量", "当前频率", "最大频率", "厂商", "计数")
 	hasInOrder(t, out, "DIMMA1", "SN1", "PN1", "DDR5", "48 GB", "4800 MT/s", "5600 MT/s", "Unknown", "1", "DIMMB1", "SN2", "PN2", "2")
 	for _, old := range []string{"插槽", "部件编号", "速率"} {
 		if strings.Contains(out, old) {

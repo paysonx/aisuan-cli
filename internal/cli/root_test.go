@@ -228,7 +228,10 @@ func TestGPUSubcommandSections(t *testing.T) {
 				t.Errorf("gpu %s differs from the matching section of --gpu:\n%s", c.section, out)
 			}
 			for i := 0; i < len(c.want); i += 2 {
-				hasInOrder(t, out, "\x1b[1;97m"+c.want[i]+"\x1b[0m\n\x1b[90m原始命令 $ "+strings.TrimPrefix(c.want[i+1], "$ "))
+				hasInOrder(t, out, "\x1b[1;96m"+c.want[i]+"\x1b[0m\n\x1b[90m$ "+strings.TrimPrefix(c.want[i+1], "$ "))
+				if strings.Contains(out, "原始命令") {
+					t.Errorf("gpu %s output should not contain 原始命令:\n%s", c.section, out)
+				}
 			}
 		})
 	}

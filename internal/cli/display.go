@@ -9,7 +9,7 @@ import (
 
 const (
 	moduleTitleStyle = "\x1b[1;93m"
-	sectionStyle     = "\x1b[1;97m"
+	sectionStyle     = "\x1b[1;96m"
 	headerStyle      = "\x1b[1;36m"
 	commandStyle     = "\x1b[90m"
 	statusOKStyle    = "\x1b[32m"
@@ -55,7 +55,7 @@ func writeSection(w io.Writer, title string) {
 
 func writeGPUSection(w io.Writer, title, command string) {
 	writeSection(w, title)
-	fmt.Fprintf(w, "%s原始命令 $ %s%s\n", commandStyle, command, resetStyle)
+	fmt.Fprintf(w, "%s$ %s%s\n", commandStyle, command, resetStyle)
 }
 
 type statusDisplay struct {

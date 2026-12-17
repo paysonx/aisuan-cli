@@ -209,7 +209,7 @@ func TestGPUSubcommandSections(t *testing.T) {
 		forbid string
 	}{
 		{"info", []string{"── GPU 基本信息 ──", "$ nvidia-smi --query-gpu=", "$ nvidia-smi -q"},
-			[][]string{{"── GPU 基本信息 ──", "$ nvidia-smi --query-gpu=index,name,pci.bus_id,serial,memory.total,power.draw,power.max_limit,temperature.gpu,vbios_version,ecc.mode.current --format=csv,noheader", "$ nvidia-smi -q"}}, "$ nvidia-smi -q -d ECC"},
+			[][]string{{"── GPU 基本信息 ──", "$ nvidia-smi --query-gpu=index,name,pci.bus_id,serial,memory.total,power.draw,power.limit,temperature.gpu,vbios_version,ecc.mode.current --format=csv,noheader", "$ nvidia-smi -q"}}, "$ nvidia-smi -q -d ECC"},
 		{"ecc", []string{"── ECC 错误统计 ──", "$ nvidia-smi -q -d ECC"},
 			[][]string{{"── ECC 错误统计 ──", "$ nvidia-smi -q -d ECC"}}, "$ nvidia-smi topo -m"},
 		{"nvlink", []string{"── NVLink 链路状态 ──", "$ nvidia-smi nvlink --status"},

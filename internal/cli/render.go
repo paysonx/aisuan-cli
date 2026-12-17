@@ -611,7 +611,7 @@ func renderGPUSection(w io.Writer, section string, data map[string]any) {
 // 每张 GPU 一行，两条采集命令都列在表格上方。
 func renderGPUInfo(w io.Writer, gpus []contract.Record) {
 	writeGPUSection(w, "GPU 基本信息",
-		"nvidia-smi --query-gpu=index,name,pci.bus_id,serial,memory.total,power.draw,power.max_limit,temperature.gpu,vbios_version,ecc.mode.current --format=csv,noheader",
+		"nvidia-smi --query-gpu=index,name,pci.bus_id,serial,memory.total,power.draw,power.limit,temperature.gpu,vbios_version,ecc.mode.current --format=csv,noheader",
 		"nvidia-smi -q")
 	rows := make([][]string, 0, len(gpus))
 	for _, g := range gpus {

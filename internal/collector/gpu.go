@@ -17,13 +17,13 @@ func (GPU) Name() string            { return "gpu" }
 func (GPU) RequiredTools() []string { return []string{"nvidia-smi"} }
 
 // gpuQuery 是 `nvidia-smi --query-gpu` 的查询串，输出 10 列：
-// index, name, pci.bus_id, serial, memory.total, power.draw, power.max_limit,
+// index, name, pci.bus_id, serial, memory.total, power.draw, power.limit,
 // temperature.gpu, vbios_version, ecc.mode.current。
-const gpuQuery = "--query-gpu=index,name,pci.bus_id,serial,memory.total,power.draw,power.max_limit,temperature.gpu,vbios_version,ecc.mode.current"
+const gpuQuery = "--query-gpu=index,name,pci.bus_id,serial,memory.total,power.draw,power.limit,temperature.gpu,vbios_version,ecc.mode.current"
 
 // parseGPU 解析 `nvidia-smi --query-gpu=... --format=csv,noheader` 输出。
 // 主格式（10 列）：index, name, pci.bus_id, serial, memory.total, power.draw,
-// power.max_limit, temperature.gpu, vbios_version, ecc.mode.current。
+// power.limit, temperature.gpu, vbios_version, ecc.mode.current。
 // 兼容旧格式（7 列）：index, name, pci.bus_id, memory.total, power.draw,
 // temperature.gpu, ecc.mode.current；以及旧 5 列：
 // name, memory.total, power.draw, temperature.gpu, ecc.mode.current，
@@ -86,7 +86,7 @@ func gpuRowRecord(row []string, rowNum int) contract.Record {
 		"serial":                  gpuTextMeasurement(serial, "nvidia-smi 未返回 serial"),
 		"memory":                  contract.NewMeasurement(strings.TrimSpace(memory), "", "real", contract.StatusOK, ""),
 		"power":                   contract.NewMeasurement(strings.TrimSpace(power), "", "real", contract.StatusOK, ""),
-		"max_power":               gpuTextMeasurement(maxPower, "nvidia-smi 未返回 power.max_limit"),
+		"max_power":               gpuTextMeasurement(maxPower, "nvidia-smi 未返回 power.limit"),
 		"temperature":             contract.NewMeasurement(strings.TrimSpace(temperature), "", "real", contract.StatusOK, ""),
 		"vbios_version":           gpuTextMeasurement(vbios, "nvidia-smi 未返回 vbios_version"),
 		"ecc_status":              contract.NewMeasurement(normalizeECC(ecc), "", "real", contract.StatusOK, ""),
@@ -265,7 +265,7 @@ func applyGPUQBlocks(gpus []contract.Record, blocks []gpuQBlock) {
 		fillMissingFromQ(d, "architecture", "Product Architecture", text)
 		fillMissingFromQ(d, "serial", "Serial Number", text)
 		fillMissingFromQ(d, "vbios_version", "VBIOS Version", text)
-		fillMissingFromQ(d, "max_power", "Max Power Limit", text)
+		fillMissingFromQ(d, "max_power", "Current Power Limit", text)
 	}
 }
 

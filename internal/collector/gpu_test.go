@@ -27,7 +27,7 @@ func TestParseGPU(t *testing.T) {
 		"serial":        "0",
 		"memory":        "16311 MiB",
 		"power":         "21.81 W",
-		"max_power":     "200.00 W",
+		"max_power":     "180.00 W",
 		"temperature":   "30.78",
 		"vbios_version": "98.06.4E.40.88",
 		"ecc_status":    "N/A",

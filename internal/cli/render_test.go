@@ -138,7 +138,7 @@ func TestRenderGPUTablesAndTopology(t *testing.T) {
 		"power":                                  contract.NewMeasurement("21.81 W", "", "real", contract.StatusOK, ""),
 		"temperature":                            contract.NewMeasurement("30.78", "", "real", contract.StatusOK, ""),
 		"serial":                                 contract.NewMeasurement("0", "", "real", contract.StatusOK, ""),
-		"max_power":                              contract.NewMeasurement("200.00 W", "", "real", contract.StatusOK, ""),
+		"max_power":                              contract.NewMeasurement("180.00 W", "", "real", contract.StatusOK, ""),
 		"vbios_version":                          contract.NewMeasurement("98.06.4E.40.88", "", "real", contract.StatusOK, ""),
 		"image_version":                          contract.NewMeasurement("G005.0000.98.01", "", "real", contract.StatusOK, ""),
 		"ecc_status":                             contract.NewMeasurement("N/A", "", "real", contract.StatusOK, ""),
@@ -206,7 +206,7 @@ func TestRenderGPUTablesAndTopology(t *testing.T) {
 	}
 	out := renderOne(t, "gpu", mod)
 	for _, want := range []string{
-		"$ nvidia-smi --query-gpu=index,name,pci.bus_id,serial,memory.total,power.draw,power.max_limit,temperature.gpu,vbios_version,ecc.mode.current --format=csv,noheader",
+		"$ nvidia-smi --query-gpu=index,name,pci.bus_id,serial,memory.total,power.draw,power.limit,temperature.gpu,vbios_version,ecc.mode.current --format=csv,noheader",
 		"$ nvidia-smi -q",
 		"$ nvidia-smi -q -d ECC",
 		"$ nvidia-smi topo -m",
@@ -224,7 +224,7 @@ func TestRenderGPUTablesAndTopology(t *testing.T) {
 		}
 	}
 	hasInOrder(t, out, "ECC 参数", "GPU0 01:00.0", "GPU1 02:00.0")
-	for _, want := range []string{"200.00 W", "250.00 W", "98.06.4E.40.88", "98.06.4E.40.89",
+	for _, want := range []string{"180.00 W", "250.00 W", "98.06.4E.40.88", "98.06.4E.40.89",
 		"G005.0000.98.01", "G005.0000.98.02"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("gpu info output missing %q:\n%s", want, out)
@@ -276,7 +276,7 @@ func gpuSectionTestData() map[string]any {
 		"power":                   contract.NewMeasurement("21.81 W", "", "real", contract.StatusOK, ""),
 		"temperature":             contract.NewMeasurement("30.78", "", "real", contract.StatusOK, ""),
 		"serial":                  contract.NewMeasurement("0", "", "real", contract.StatusOK, ""),
-		"max_power":               contract.NewMeasurement("200.00 W", "", "real", contract.StatusOK, ""),
+		"max_power":               contract.NewMeasurement("180.00 W", "", "real", contract.StatusOK, ""),
 		"vbios_version":           contract.NewMeasurement("98.06.4E.40.88", "", "real", contract.StatusOK, ""),
 		"image_version":           contract.NewMeasurement("G005.0000.98.01", "", "real", contract.StatusOK, ""),
 		"ecc_status":              contract.NewMeasurement("N/A", "", "real", contract.StatusOK, ""),

@@ -507,7 +507,7 @@ func renderMemory(w io.Writer, data map[string]any) {
 		})
 	}
 	writeTableWithFooters(w,
-		[]string{"槽位", "序列号", "物料号", "类型", "容量", "当前频率", "最大频率", "厂商", "内存条读数"},
+		[]string{"槽位", "序列号", "物料号", "类型", "容量", "当前频率", "最大频率", "厂商", "计数"},
 		rows,
 		[][]string{
 			{"已安装条数", dataCell(data, "total_modules")},

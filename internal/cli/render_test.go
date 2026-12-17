@@ -635,11 +635,11 @@ func TestRenderRAIDBasicInfoColumns(t *testing.T) {
 		"firmware":               contract.NewMeasurement("1.2.3", "", "real", contract.StatusOK, ""),
 		"firmware_package_build": contract.NewMeasurement("4.5.6", "", "real", contract.StatusOK, ""),
 		"raid_level":             contract.NewMeasurement("RAID1", "", "real", contract.StatusOK, ""),
-		"health":                 contract.NewMeasurement("healthy", "", "real", contract.StatusOK, ""),
+		"health":                 contract.NewMeasurement("Optimal", "", "real", contract.StatusOK, ""),
 	}
 	out := stripANSI(renderOne(t, "raid", &contract.Module{Status: contract.ModuleOK, Data: data}))
 	hasInOrder(t, out, "控制器型号", "序列号", "固件版本", "固件打包构建", "RAID 级别")
-	if strings.Contains(out, "健康状态") || strings.Contains(out, "healthy") {
+	if strings.Contains(out, "健康状态") || strings.Contains(out, "Optimal") {
 		t.Errorf("basic info should not show controller health column:\n%s", out)
 	}
 }

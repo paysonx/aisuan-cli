@@ -813,13 +813,25 @@ func TestRenderOEMTable(t *testing.T) {
 	}
 	out := renderOne(t, "oem", mod)
 	hasInOrder(t, out,
-		"服务器名称", "唯一序列号", "服务器版本", "服务器厂商",
-		"BIOS 版本", "BIOS 厂商", "发布日期",
-		"主板型号", "主板版本", "主板序列号",
-		"PowerEdge R750", "ABC123", "1.0", "Dell Inc.",
-		"2.5.0", "2026-01-01", "0ABC", "A01", "BOARD123",
+		"字段", "值",
+		"服务器名称", "PowerEdge R750",
+		"唯一序列号", "ABC123",
+		"服务器版本", "1.0",
+		"服务器厂商", "Dell Inc.",
+		"BIOS 版本", "2.5.0",
+		"BIOS 厂商", "Dell Inc.",
+		"发布日期", "2026-01-01",
+		"主板型号", "0ABC",
+		"主板版本", "A01",
+		"主板序列号", "BOARD123",
 	)
 	if strings.Contains(out, "UUID") {
 		t.Errorf("OEM output should not contain UUID:\n%s", out)
+	}
+	// 纵向两列表格：每行只包含一个字段名及其值。
+	for _, line := range strings.Split(stripANSI(out), "\n") {
+		if strings.Contains(line, "服务器名称") && strings.Contains(line, "唯一序列号") {
+			t.Errorf("OEM fields should be on separate rows: %s", line)
+		}
 	}
 }

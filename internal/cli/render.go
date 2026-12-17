@@ -930,26 +930,25 @@ func renderRAID(w io.Writer, data map[string]any) {
 	}
 }
 
+// renderOEM 以纵向“字段/值”两列表格输出 OEM 信息，避免多列长值在窄终端折行。
 func renderOEM(w io.Writer, data map[string]any) {
-	writeTable(w,
-		[]string{
-			"服务器名称", "唯一序列号", "服务器版本", "服务器厂商",
-			"BIOS 版本", "BIOS 厂商", "发布日期",
-			"主板型号", "主板版本", "主板序列号",
-		},
-		[][]string{{
-			dataCell(data, "server_name"),
-			dataCell(data, "serial"),
-			dataCell(data, "server_version"),
-			dataCell(data, "server_vendor"),
-			dataCell(data, "bios_version"),
-			dataCell(data, "bios_vendor"),
-			dataCell(data, "bios_release_date"),
-			dataCell(data, "board_model"),
-			dataCell(data, "board_version"),
-			dataCell(data, "board_serial"),
-		}},
-	)
+	fields := []struct{ label, key string }{
+		{"服务器名称", "server_name"},
+		{"唯一序列号", "serial"},
+		{"服务器版本", "server_version"},
+		{"服务器厂商", "server_vendor"},
+		{"BIOS 版本", "bios_version"},
+		{"BIOS 厂商", "bios_vendor"},
+		{"发布日期", "bios_release_date"},
+		{"主板型号", "board_model"},
+		{"主板版本", "board_version"},
+		{"主板序列号", "board_serial"},
+	}
+	rows := make([][]string, 0, len(fields))
+	for _, f := range fields {
+		rows = append(rows, []string{f.label, dataCell(data, f.key)})
+	}
+	writeTable(w, []string{"字段", "值"}, rows)
 }
 
 func renderPSU(w io.Writer, data map[string]any) {

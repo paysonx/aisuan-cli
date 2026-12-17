@@ -4,6 +4,7 @@ Description = None
 
 Product Name = AVAGO MegaRAID SAS 9361-8i
 Serial Number = SK01234567
+Controller Status = Optimal
 Firmware Package Build = 24.12.0-0017
 Firmware Version = 4.680.00-8446
 

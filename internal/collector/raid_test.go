@@ -2,6 +2,7 @@ package collector
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"aisuan/internal/contract"
@@ -60,8 +61,27 @@ func TestParseRAID(t *testing.T) {
 	if got := m.Data["raid_level"].(contract.Measurement).Value.(string); got != "RAID1" {
 		t.Errorf("raid_level = %q, want RAID1", got)
 	}
+	if got := m.Data["health"].(contract.Measurement).Value.(string); got != "Optimal" {
+		t.Errorf("health = %q, want Optimal", got)
+	}
+}
+
+func TestParseRAIDHealthUsesControllerStatus(t *testing.T) {
+	m := parseRAID(readTestdata(t, "storcli-show.txt"))
+	if got := m.Data["health"].(contract.Measurement).Value.(string); got != "Optimal" {
+		t.Fatalf("health = %q, want Optimal", got)
+	}
+
+	raw := "Product Name = RAID Controller\nController Status = Needs attention\n\nVirtual Drives :\n==============\n------------------------------------------------------------------------------\nDG/VD TYPE  State Access Consist Cache Cac sCC      Size Name\n------------------------------------------------------------------------------\n0/0   RAID1 Optl  RW     Yes     RWBD  -   ON  558.912 GB VD0\n\nPhysical Drives :\n==============\n-------------------------------------------------------------------------------\nEID:Slt DID State DG      Size Intf Med SED PI SeSz Model Sp\n-------------------------------------------------------------------------------\n8:0      14 Onln   0 558.912 GB SATA HDD N   N  512B WD6003FFBX-68K9LN0 U\n"
+	m = parseRAID(raw)
+	if got := m.Data["health"].(contract.Measurement).Value.(string); got != "Needs attention" {
+		t.Errorf("health = %q, want raw Controller Status value Needs attention", got)
+	}
+
+	raw = strings.Replace(readTestdata(t, "storcli-show.txt"), "Controller Status = Optimal\n", "", 1)
+	m = parseRAID(raw)
 	if got := m.Data["health"].(contract.Measurement).Value.(string); got != "healthy" {
-		t.Errorf("health = %q, want healthy", got)
+		t.Errorf("health fallback = %q, want healthy", got)
 	}
 }
 

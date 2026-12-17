@@ -56,8 +56,13 @@ func parseRAID(out string) *contract.Module {
 	serial := equalsField(out, "Serial Number")
 	firmware := equalsField(out, "Firmware Version")
 	firmwarePackageBuild := equalsField(out, "Firmware Package Build")
+	controllerStatus := equalsField(out, "Controller Status")
 	vds := parseVirtualDrives(out)
 	pds := parsePhysicalDrives(out)
+	health := controllerStatus
+	if health == "" {
+		health = raidHealth(vds)
+	}
 
 	if controller == "" && len(vds) == 0 && len(pds) == 0 {
 		return &contract.Module{Status: contract.ModuleMissing, Data: map[string]any{}}
@@ -73,7 +78,7 @@ func parseRAID(out string) *contract.Module {
 			"logical_drives":         vds,
 			"physical_drives":        pds,
 			"raid_level":             contract.NewMeasurement(raidLevel(vds), "", "real", contract.StatusOK, ""),
-			"health":                 contract.NewMeasurement(raidHealth(vds), "", "real", contract.StatusOK, ""),
+			"health":                 contract.NewMeasurement(health, "", "real", contract.StatusOK, ""),
 		},
 	}
 }
@@ -210,7 +215,7 @@ func raidMockModule() *contract.Module {
 				"model": contract.NewMeasurement("WD6003FFBX-68K9LN0", "", "mock", contract.StatusOK, ""),
 			}},
 			"raid_level": contract.NewMeasurement("RAID1", "", "mock", contract.StatusOK, ""),
-			"health":     contract.NewMeasurement("healthy", "", "mock", contract.StatusOK, ""),
+			"health":     contract.NewMeasurement("Optimal", "", "mock", contract.StatusOK, ""),
 		},
 	}
 }

@@ -24,7 +24,7 @@ func All() []Collector {
 		&GPU{},
 		&BMC{},
 		&RAID{},
-		&Motherboard{},
+		&OEM{},
 		&PSU{},
 	}
 }

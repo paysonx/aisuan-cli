@@ -155,12 +155,12 @@ func TestChineseMockTables(t *testing.T) {
 		"\x1b[1;93m══════ 磁盘信息（Disk）══════\x1b[0m",
 		"\x1b[1;93m══════ 显卡信息（GPU）══════\x1b[0m",
 		"\x1b[1;93m══════ 内存信息（Memory）══════\x1b[0m",
-		"\x1b[1;93m══════ 主板信息（Motherboard）══════\x1b[0m",
 		"\x1b[1;93m══════ 网卡信息（Network）══════\x1b[0m",
+		"\x1b[1;93m══════ 服务器 OEM 信息（OEM）══════\x1b[0m",
 		"\x1b[1;93m══════ 电源信息（PSU）══════\x1b[0m",
 		"\x1b[1;93m══════ 阵列卡信息（RAID）══════\x1b[0m",
 	)
-	tablesPerModule := []int{1, 1, 1, 3, 1, 1, 3, 1, 3}
+	tablesPerModule := []int{1, 1, 1, 3, 1, 3, 1, 1, 3}
 	modules := strings.Split(stripANSI(out), "══════ ")
 	if len(modules)-1 != len(tablesPerModule) {
 		t.Fatalf("found %d modules, want %d", len(modules)-1, len(tablesPerModule))
@@ -432,5 +432,50 @@ func TestGPUSectionDiagnostics(t *testing.T) {
 	renderGPUModuleSection(&buf, mod, "info")
 	if strings.Contains(buf.String(), "NVLink detail") {
 		t.Errorf("failed module leaked unrelated diagnostics:\n%s", buf.String())
+	}
+}
+
+func TestOEMMockOutput(t *testing.T) {
+	code, out := runCLI("--oem", "--mock", "--no-pager")
+	if code != contract.ExitOK {
+		t.Fatalf("--oem --mock --no-pager exit = %d, want 0; output=%s", code, out)
+	}
+	for _, want := range []string{
+		"══════ 服务器 OEM 信息（OEM）══════",
+		"服务器名称", "唯一序列号", "服务器版本", "服务器厂商",
+		"BIOS 版本", "BIOS 厂商", "发布日期",
+		"主板型号", "主板版本", "主板序列号",
+		"MOCK-SERVER", "MOCK-BOARD",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("--oem output missing %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "UUID") {
+		t.Errorf("--oem output should not contain UUID:\n%s", out)
+	}
+
+	code, jsonOut := runCLI("--oem", "--mock", "--json")
+	if code != contract.ExitOK {
+		t.Fatalf("--oem --mock --json exit = %d, want 0; output=%s", code, jsonOut)
+	}
+	var r contract.Report
+	if err := json.Unmarshal([]byte(jsonOut), &r); err != nil {
+		t.Fatalf("json.Unmarshal: %v", err)
+	}
+	mod, ok := r.Modules["oem"]
+	if !ok {
+		t.Fatalf("Modules missing oem")
+	}
+	if _, ok := r.Modules["motherboard"]; ok {
+		t.Errorf("Modules should not include motherboard")
+	}
+	if _, ok := mod.Data["uuid"]; ok {
+		t.Errorf("oem data should not include uuid: %v", mod.Data)
+	}
+
+	code, oldOut := runCLI("--motherboard", "--mock")
+	if code != contract.ExitError {
+		t.Errorf("--motherboard exit = %d, want %d; output=%s", code, contract.ExitError, oldOut)
 	}
 }

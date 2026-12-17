@@ -10,7 +10,7 @@ func TestAllOrderAndCount(t *testing.T) {
 	if len(all) != 9 {
 		t.Fatalf("All() returned %d collectors, want 9", len(all))
 	}
-	want := []string{"cpu", "memory", "disk", "network", "gpu", "bmc", "raid", "motherboard", "psu"}
+	want := []string{"cpu", "memory", "disk", "network", "gpu", "bmc", "raid", "oem", "psu"}
 	for i, name := range want {
 		if all[i].Name() != name {
 			t.Errorf("All()[%d].Name() = %q, want %q", i, all[i].Name(), name)

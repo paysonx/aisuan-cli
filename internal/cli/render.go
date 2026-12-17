@@ -59,8 +59,8 @@ func renderModule(w io.Writer, name string, m *contract.Module) {
 			renderBMC(w, data)
 		case "raid":
 			renderRAID(w, data)
-		case "motherboard":
-			renderMotherboard(w, data)
+		case "oem":
+			renderOEM(w, data)
 		case "psu":
 			renderPSU(w, data)
 		default:
@@ -930,13 +930,24 @@ func renderRAID(w io.Writer, data map[string]any) {
 	}
 }
 
-func renderMotherboard(w io.Writer, data map[string]any) {
+func renderOEM(w io.Writer, data map[string]any) {
 	writeTable(w,
-		[]string{"序列号", "厂商", "BIOS 版本"},
+		[]string{
+			"服务器名称", "唯一序列号", "服务器版本", "服务器厂商",
+			"BIOS 版本", "BIOS 厂商", "发布日期",
+			"主板型号", "主板版本", "主板序列号",
+		},
 		[][]string{{
+			dataCell(data, "server_name"),
 			dataCell(data, "serial"),
-			dataCell(data, "vendor"),
+			dataCell(data, "server_version"),
+			dataCell(data, "server_vendor"),
 			dataCell(data, "bios_version"),
+			dataCell(data, "bios_vendor"),
+			dataCell(data, "bios_release_date"),
+			dataCell(data, "board_model"),
+			dataCell(data, "board_version"),
+			dataCell(data, "board_serial"),
 		}},
 	)
 }

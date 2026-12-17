@@ -794,3 +794,32 @@ func TestGPUCommandDiagnosticsWithSharedDetail(t *testing.T) {
 		})
 	}
 }
+
+func TestRenderOEMTable(t *testing.T) {
+	mod := &contract.Module{
+		Status: contract.ModuleOK,
+		Data: map[string]any{
+			"server_name":       contract.NewMeasurement("PowerEdge R750", "", "real", contract.StatusOK, ""),
+			"serial":            contract.NewMeasurement("ABC123", "", "real", contract.StatusOK, ""),
+			"server_version":    contract.NewMeasurement("1.0", "", "real", contract.StatusOK, ""),
+			"server_vendor":     contract.NewMeasurement("Dell Inc.", "", "real", contract.StatusOK, ""),
+			"bios_version":      contract.NewMeasurement("2.5.0", "", "real", contract.StatusOK, ""),
+			"bios_vendor":       contract.NewMeasurement("Dell Inc.", "", "real", contract.StatusOK, ""),
+			"bios_release_date": contract.NewMeasurement("2026-01-01", "", "real", contract.StatusOK, ""),
+			"board_model":       contract.NewMeasurement("0ABC", "", "real", contract.StatusOK, ""),
+			"board_version":     contract.NewMeasurement("A01", "", "real", contract.StatusOK, ""),
+			"board_serial":      contract.NewMeasurement("BOARD123", "", "real", contract.StatusOK, ""),
+		},
+	}
+	out := renderOne(t, "oem", mod)
+	hasInOrder(t, out,
+		"服务器名称", "唯一序列号", "服务器版本", "服务器厂商",
+		"BIOS 版本", "BIOS 厂商", "发布日期",
+		"主板型号", "主板版本", "主板序列号",
+		"PowerEdge R750", "ABC123", "1.0", "Dell Inc.",
+		"2.5.0", "2026-01-01", "0ABC", "A01", "BOARD123",
+	)
+	if strings.Contains(out, "UUID") {
+		t.Errorf("OEM output should not contain UUID:\n%s", out)
+	}
+}

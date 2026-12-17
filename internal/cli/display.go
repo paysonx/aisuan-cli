@@ -44,7 +44,11 @@ func writeModuleTitle(w io.Writer, name string, status contract.ModuleStatus) {
 		case contract.ModuleError:
 			style = statusErrorStyle
 		}
-		fmt.Fprint(w, " ", styledStatus("["+status.Label()+"]", style))
+		label := status.Label()
+		if name == "raid" && status == contract.ModuleMissing {
+			label = "未检测到 RAID 卡"
+		}
+		fmt.Fprint(w, " ", styledStatus("["+label+"]", style))
 	}
 	fmt.Fprintln(w)
 }

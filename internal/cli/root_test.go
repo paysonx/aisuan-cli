@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 
@@ -55,6 +56,39 @@ func TestAllConflictsWithSingle(t *testing.T) {
 	code, _ := runCLI("--all", "--cpu")
 	if code != contract.ExitError {
 		t.Errorf("--all --cpu exit = %d, want %d", code, contract.ExitError)
+	}
+}
+
+func TestRAIDControllerDetection(t *testing.T) {
+	for _, tc := range []struct {
+		name, script, label string
+		status              contract.ModuleStatus
+	}{
+		{"not found", "echo 'Status = Failure'\necho 'Description = Controller 0 not found'\nexit 1", "[未检测到 RAID 卡]", contract.ModuleMissing},
+		{"empty output", "exit 0", "[未检测到 RAID 卡]", contract.ModuleMissing},
+		{"tool missing", "", "storcli64 未安装", contract.ModuleError},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Setenv("PATH", dir)
+			if tc.script != "" {
+				if err := os.WriteFile(dir+"/storcli64", []byte("#!/bin/sh\n"+tc.script+"\n"), 0755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			_, text := runCLI("--raid")
+			if !strings.Contains(text, tc.label) || (tc.status == contract.ModuleMissing && strings.Contains(text, "[失败]")) {
+				t.Errorf("--raid want %s, got %s", tc.label, text)
+			}
+			_, out := runCLI("--raid", "--json")
+			var r contract.Report
+			if err := json.Unmarshal([]byte(out), &r); err != nil {
+				t.Fatal(err)
+			}
+			if m := r.Modules["raid"]; m == nil || m.Status != tc.status {
+				t.Errorf("want RAID status %s, got %+v", tc.status, m)
+			}
+		})
 	}
 }
 

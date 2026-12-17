@@ -2,18 +2,19 @@ package collector
 
 import (
 	"context"
+	"os/exec"
 	"regexp"
 	"strings"
 
 	"aisuan/internal/contract"
 )
 
-// RAID 采集器：解析 storcli /c0 show all 输出。
-// storcli 使用 "Key = Value" 格式（等号分隔），与 fieldValue 的冒号分隔不同。
+// RAID 采集器：解析 storcli64 /c0 show all 输出。
+// storcli64 使用 "Key = Value" 格式（等号分隔），与 fieldValue 的冒号分隔不同。
 type RAID struct{}
 
 func (RAID) Name() string            { return "raid" }
-func (RAID) RequiredTools() []string { return []string{"storcli"} }
+func (RAID) RequiredTools() []string { return []string{"storcli64"} }
 
 // equalsField 提取 "Key = Value" 行的值（大小写不敏感、行首空白容忍）。
 func equalsField(out, key string) string {
@@ -50,7 +51,7 @@ func startsDigit(s string) bool {
 	return len(s) > 0 && s[0] >= '0' && s[0] <= '9'
 }
 
-// parseRAID 解析 storcli 输出，生成 raid 模块。
+// parseRAID 解析 storcli64 输出，生成 raid 模块。
 func parseRAID(out string) *contract.Module {
 	controller := equalsField(out, "Product Name")
 	serial := equalsField(out, "Serial Number")
@@ -60,9 +61,6 @@ func parseRAID(out string) *contract.Module {
 	vds := parseVirtualDrives(out)
 	pds := parsePhysicalDrives(out)
 	health := controllerStatus
-	if health == "" {
-		health = raidHealth(vds)
-	}
 
 	if controller == "" && len(vds) == 0 && len(pds) == 0 {
 		return &contract.Module{Status: contract.ModuleMissing, Data: map[string]any{}}
@@ -140,24 +138,9 @@ func raidLevel(vds []contract.Record) string {
 	return strings.Join(levels, ", ")
 }
 
-// raidHealth 所有逻辑盘均健康（Optl/Onln）时为 healthy，否则 degraded。
-func raidHealth(vds []contract.Record) string {
-	if len(vds) == 0 {
-		return "N/A"
-	}
-	for _, vd := range vds {
-		switch vd["state"].Value.(string) {
-		case "Optl", "Onln":
-		default:
-			return "degraded"
-		}
-	}
-	return "healthy"
-}
-
-// raidMissingTool 返回 storcli 未安装时的错误模块。
+// raidMissingTool 返回 storcli64 未安装时的错误模块。
 func raidMissingTool() *contract.Module {
-	errLeaf := contract.NewMeasurement(nil, "", "real", contract.StatusError, "storcli 未安装")
+	errLeaf := contract.NewMeasurement(nil, "", "real", contract.StatusError, "storcli64 未安装")
 	return &contract.Module{
 		Status: contract.ModuleError,
 		Data: map[string]any{
@@ -178,12 +161,15 @@ func (RAID) Collect(ctx context.Context, mode contract.Mode) (*contract.Module, 
 	if mode == contract.ModeMock {
 		return raidMockModule(), nil
 	}
-	out, err := run(ctx, "storcli", "/c0", "show", "all")
+	out, _, err := runCapture(ctx, "storcli64", "/c0", "show", "all")
+	if isCommandNotFound(err) {
+		return raidMissingTool(), nil
+	}
 	if err != nil {
-		if isCommandNotFound(err) {
-			return raidMissingTool(), nil
+		// 找不到控制器时 storcli64 也会非零退出。保留启动失败或被信号终止的错误。
+		if exit, ok := err.(*exec.ExitError); !ok || exit.ExitCode() < 0 {
+			return nil, err
 		}
-		return nil, err
 	}
 	return parseRAID(out), nil
 }

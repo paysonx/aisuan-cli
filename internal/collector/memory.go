@@ -96,13 +96,14 @@ func installed(size string) bool {
 func buildDimm(cur map[string]string) contract.Record {
 	gb, _ := parseSizeGB(cur["Size"])
 	return contract.Record{
-		"slot":        contract.NewMeasurement(cur["Locator"], "", "real", contract.StatusOK, ""),
-		"type":        contract.NewMeasurement(cur["Type"], "", "real", contract.StatusOK, ""),
-		"capacity":    contract.NewMeasurement(gb, "GB", "real", contract.StatusOK, ""),
-		"speed":       contract.NewMeasurement(cur["Speed"], "", "real", contract.StatusOK, ""),
-		"part_number": contract.NewMeasurement(cur["Part Number"], "", "real", contract.StatusOK, ""),
-		"serial":      contract.NewMeasurement(cur["Serial Number"], "", "real", contract.StatusOK, ""),
-		"vendor":      contract.NewMeasurement(cur["Manufacturer"], "", "real", contract.StatusOK, ""),
+		"slot":             contract.NewMeasurement(cur["Locator"], "", "real", contract.StatusOK, ""),
+		"type":             contract.NewMeasurement(cur["Type"], "", "real", contract.StatusOK, ""),
+		"capacity":         contract.NewMeasurement(gb, "GB", "real", contract.StatusOK, ""),
+		"configured_speed": contract.NewMeasurement(cur["Configured Memory Speed"], "", "real", contract.StatusOK, ""),
+		"speed":            contract.NewMeasurement(cur["Speed"], "", "real", contract.StatusOK, ""),
+		"part_number":      contract.NewMeasurement(cur["Part Number"], "", "real", contract.StatusOK, ""),
+		"serial":           contract.NewMeasurement(cur["Serial Number"], "", "real", contract.StatusOK, ""),
+		"vendor":           contract.NewMeasurement(cur["Manufacturer"], "", "real", contract.StatusOK, ""),
 	}
 }
 
@@ -112,13 +113,14 @@ func buildEmptyDimm(cur map[string]string) contract.Record {
 		return contract.NewMeasurement(nil, "", "real", contract.StatusUnknown, "未安装")
 	}
 	return contract.Record{
-		"slot":        contract.NewMeasurement(cur["Locator"], "", "real", contract.StatusOK, ""),
-		"type":        empty(),
-		"capacity":    empty(),
-		"speed":       empty(),
-		"part_number": empty(),
-		"serial":      empty(),
-		"vendor":      empty(),
+		"slot":             contract.NewMeasurement(cur["Locator"], "", "real", contract.StatusOK, ""),
+		"type":             empty(),
+		"capacity":         empty(),
+		"configured_speed": empty(),
+		"speed":            empty(),
+		"part_number":      empty(),
+		"serial":           empty(),
+		"vendor":           empty(),
 	}
 }
 
@@ -150,22 +152,24 @@ func (Memory) Collect(ctx context.Context, mode contract.Mode) (*contract.Module
 			Data: map[string]any{
 				"dimms": []contract.Record{
 					{
-						"slot":        contract.NewMeasurement("DIMMA2", "", "mock", contract.StatusOK, ""),
-						"type":        contract.NewMeasurement("DDR5", "", "mock", contract.StatusOK, ""),
-						"capacity":    contract.NewMeasurement(48.0, "GB", "mock", contract.StatusOK, ""),
-						"speed":       contract.NewMeasurement("5600 MT/s", "", "mock", contract.StatusOK, ""),
-						"part_number": contract.NewMeasurement("VAM5UH64C32DG-CVARWM", "", "mock", contract.StatusOK, ""),
-						"serial":      contract.NewMeasurement("00000112", "", "mock", contract.StatusOK, ""),
-						"vendor":      contract.NewMeasurement("Unknown", "", "mock", contract.StatusOK, ""),
+						"slot":             contract.NewMeasurement("DIMMA2", "", "mock", contract.StatusOK, ""),
+						"type":             contract.NewMeasurement("DDR5", "", "mock", contract.StatusOK, ""),
+						"capacity":         contract.NewMeasurement(48.0, "GB", "mock", contract.StatusOK, ""),
+						"configured_speed": contract.NewMeasurement("5600 MT/s", "", "mock", contract.StatusOK, ""),
+						"speed":            contract.NewMeasurement("5600 MT/s", "", "mock", contract.StatusOK, ""),
+						"part_number":      contract.NewMeasurement("VAM5UH64C32DG-CVARWM", "", "mock", contract.StatusOK, ""),
+						"serial":           contract.NewMeasurement("00000112", "", "mock", contract.StatusOK, ""),
+						"vendor":           contract.NewMeasurement("Unknown", "", "mock", contract.StatusOK, ""),
 					},
 					{
-						"slot":        contract.NewMeasurement("DIMMB1", "", "mock", contract.StatusOK, ""),
-						"type":        contract.NewMeasurement(nil, "", "mock", contract.StatusUnknown, "未安装"),
-						"capacity":    contract.NewMeasurement(nil, "", "mock", contract.StatusUnknown, "未安装"),
-						"speed":       contract.NewMeasurement(nil, "", "mock", contract.StatusUnknown, "未安装"),
-						"part_number": contract.NewMeasurement(nil, "", "mock", contract.StatusUnknown, "未安装"),
-						"serial":      contract.NewMeasurement(nil, "", "mock", contract.StatusUnknown, "未安装"),
-						"vendor":      contract.NewMeasurement(nil, "", "mock", contract.StatusUnknown, "未安装"),
+						"slot":             contract.NewMeasurement("DIMMB1", "", "mock", contract.StatusOK, ""),
+						"type":             contract.NewMeasurement(nil, "", "mock", contract.StatusUnknown, "未安装"),
+						"capacity":         contract.NewMeasurement(nil, "", "mock", contract.StatusUnknown, "未安装"),
+						"configured_speed": contract.NewMeasurement(nil, "", "mock", contract.StatusUnknown, "未安装"),
+						"speed":            contract.NewMeasurement(nil, "", "mock", contract.StatusUnknown, "未安装"),
+						"part_number":      contract.NewMeasurement(nil, "", "mock", contract.StatusUnknown, "未安装"),
+						"serial":           contract.NewMeasurement(nil, "", "mock", contract.StatusUnknown, "未安装"),
+						"vendor":           contract.NewMeasurement(nil, "", "mock", contract.StatusUnknown, "未安装"),
 					},
 				},
 				"total_modules":  contract.NewMeasurement(1, "", "mock", contract.StatusOK, ""),

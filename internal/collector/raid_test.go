@@ -20,9 +20,19 @@ func TestParseRAID(t *testing.T) {
 		t.Errorf("controller_model = %q, want AVAGO MegaRAID SAS 9361-8i", got)
 	}
 
+	serial := m.Data["serial"].(contract.Measurement)
+	if got := serial.Value.(string); got != "SK01234567" {
+		t.Errorf("serial = %q, want SK01234567", got)
+	}
+
 	firmware := m.Data["firmware"].(contract.Measurement)
-	if got := firmware.Value.(string); got != "24.12.0-0017" {
-		t.Errorf("firmware = %q, want 24.12.0-0017", got)
+	if got := firmware.Value.(string); got != "4.680.00-8446" {
+		t.Errorf("firmware = %q, want 4.680.00-8446", got)
+	}
+
+	packageBuild := m.Data["firmware_package_build"].(contract.Measurement)
+	if got := packageBuild.Value.(string); got != "24.12.0-0017" {
+		t.Errorf("firmware_package_build = %q, want 24.12.0-0017", got)
 	}
 
 	vds := m.Data["logical_drives"].([]contract.Record)
@@ -77,6 +87,36 @@ func TestRAIDMock(t *testing.T) {
 	}
 	if got := m.Data["controller_model"].(contract.Measurement).Source; got != "mock" {
 		t.Errorf("controller_model.Source = %q, want mock", got)
+	}
+	if got := m.Data["serial"].(contract.Measurement).Value; got != "SK01234567" {
+		t.Errorf("serial = %v, want SK01234567", got)
+	}
+	if got := m.Data["firmware"].(contract.Measurement).Value; got != "4.680.00-8446" {
+		t.Errorf("firmware = %v, want 4.680.00-8446", got)
+	}
+	if got := m.Data["firmware_package_build"].(contract.Measurement).Value; got != "24.12.0-0017" {
+		t.Errorf("firmware_package_build = %v, want 24.12.0-0017", got)
+	}
+	pds := m.Data["physical_drives"].([]contract.Record)
+	if len(pds) != 2 {
+		t.Fatalf("mock physical_drives len = %d, want 2", len(pds))
+	}
+	for i, pd := range pds {
+		if got := pd["model"].Value; got != "WD6003FFBX-68K9LN0" {
+			t.Errorf("physical_drives[%d].model = %v, want WD6003FFBX-68K9LN0", i, got)
+		}
+		if got := pd["size"].Value; got != "558.912 GB" {
+			t.Errorf("physical_drives[%d].size = %v, want 558.912 GB", i, got)
+		}
+		if got := pd["state"].Value; got != "Onln" {
+			t.Errorf("physical_drives[%d].state = %v, want Onln", i, got)
+		}
+	}
+	if got := pds[0]["slot"].Value; got != "8:0" {
+		t.Errorf("physical_drives[0].slot = %v, want 8:0", got)
+	}
+	if got := pds[1]["slot"].Value; got != "8:1" {
+		t.Errorf("physical_drives[1].slot = %v, want 8:1", got)
 	}
 }
 

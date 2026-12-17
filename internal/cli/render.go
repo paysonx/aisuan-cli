@@ -887,10 +887,12 @@ func renderBMC(w io.Writer, data map[string]any) {
 func renderRAID(w io.Writer, data map[string]any) {
 	writeSection(w, "基本信息")
 	writeTable(w,
-		[]string{"控制器型号", "固件版本", "RAID 级别", "健康状态"},
+		[]string{"控制器型号", "序列号", "固件版本", "固件打包构建", "RAID 级别", "健康状态"},
 		[][]string{{
 			dataCell(data, "controller_model"),
+			dataCell(data, "serial"),
 			dataCell(data, "firmware"),
+			dataCell(data, "firmware_package_build"),
 			dataCell(data, "raid_level"),
 			displayStatus("raid_health", dataCell(data, "health")),
 		}},
@@ -904,7 +906,7 @@ func renderRAID(w io.Writer, data map[string]any) {
 			rows = append(rows, []string{
 				recordCell(v, "vd_id"),
 				recordCell(v, "raid_level"),
-				displayStatus("raid_state", recordCell(v, "state")),
+				recordCell(v, "state"),
 				recordCell(v, "size"),
 				recordCell(v, "name"),
 			})
@@ -920,7 +922,7 @@ func renderRAID(w io.Writer, data map[string]any) {
 		for _, p := range pds {
 			rows = append(rows, []string{
 				recordCell(p, "slot"),
-				displayStatus("raid_state", recordCell(p, "state")),
+				recordCell(p, "state"),
 				recordCell(p, "size"),
 				recordCell(p, "model"),
 			})

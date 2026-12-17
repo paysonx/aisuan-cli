@@ -613,8 +613,8 @@ func TestDisplayStatus(t *testing.T) {
 	if code != contract.ExitOK {
 		t.Fatalf("--all exit = %d: %s", code, out)
 	}
-	hasInOrder(t, stripANSI(out), "最优（Optl）", "在线（Onln）")
-	for _, want := range []string{"\x1b[32m已启用\x1b[0m", "\x1b[32m在位，正常\x1b[0m", "\x1b[32m最优（Optl）\x1b[0m", "\x1b[32m在线（Onln）\x1b[0m"} {
+	hasInOrder(t, stripANSI(out), "│ Optl ", "│ Onln ", "│ Onln ")
+	for _, want := range []string{"\x1b[32m已启用\x1b[0m", "\x1b[32m在位，正常\x1b[0m"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("mock output missing styled status %q", want)
 		}
@@ -660,7 +660,7 @@ func TestStatusIsolation(t *testing.T) {
 		"physical_drives": []contract.Record{{"state": value("Offln"), "model": value("Onln")}},
 	}
 	out = renderOne(t, "raid", &contract.Module{Status: contract.ModuleOK, Data: raid})
-	hasInOrder(t, out, "│ X123 ", "│ Optl ", "\x1b[31m离线（Offln）\x1b[0m", "│ Onln ")
+	hasInOrder(t, out, "│ X123 ", "│ Optl ", "│ Offln ", "│ Onln ")
 
 	memory := map[string]any{"dimms": []contract.Record{
 		{"slot": value("DIMM1"), "serial": value("Unknown"), "vendor": value("Unknown")},
@@ -712,12 +712,6 @@ func TestDisplayStatusMappings(t *testing.T) {
 		{"psu_status", "Not Present", "\x1b[33m不在位\x1b[0m"},
 		{"psu_status", "Present, Critical", "\x1b[31m在位，严重故障\x1b[0m"},
 		{"psu_status", "Present, Non-critical", "\x1b[33m在位，非严重告警\x1b[0m"},
-		{"raid_state", "Dgrd", "\x1b[33m降级（Dgrd）\x1b[0m"},
-		{"raid_state", "Pdgd", "\x1b[33m部分降级（Pdgd）\x1b[0m"},
-		{"raid_state", "Rbld", "\x1b[33m重建中（Rbld）\x1b[0m"},
-		{"raid_state", "Offln", "\x1b[31m离线（Offln）\x1b[0m"},
-		{"raid_state", "Msng", "\x1b[33m缺失（Msng）\x1b[0m"},
-		{"raid_state", "Fld", "\x1b[31m故障（Fld）\x1b[0m"},
 		{"raid_health", "degraded", "\x1b[33m降级（degraded）\x1b[0m"},
 		{"ecc_status", "Disabled", "已禁用"},
 		{"ecc_mode_current", "N/A", "\x1b[33m不适用\x1b[0m"},

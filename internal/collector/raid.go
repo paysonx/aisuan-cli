@@ -53,7 +53,9 @@ func startsDigit(s string) bool {
 // parseRAID 解析 storcli 输出，生成 raid 模块。
 func parseRAID(out string) *contract.Module {
 	controller := equalsField(out, "Product Name")
-	firmware := equalsField(out, "Firmware Package Build")
+	serial := equalsField(out, "Serial Number")
+	firmware := equalsField(out, "Firmware Version")
+	firmwarePackageBuild := equalsField(out, "Firmware Package Build")
 	vds := parseVirtualDrives(out)
 	pds := parsePhysicalDrives(out)
 
@@ -64,12 +66,14 @@ func parseRAID(out string) *contract.Module {
 	return &contract.Module{
 		Status: contract.ModuleOK,
 		Data: map[string]any{
-			"controller_model": contract.NewMeasurement(controller, "", "real", contract.StatusOK, ""),
-			"firmware":         contract.NewMeasurement(firmware, "", "real", contract.StatusOK, ""),
-			"logical_drives":   vds,
-			"physical_drives":  pds,
-			"raid_level":       contract.NewMeasurement(raidLevel(vds), "", "real", contract.StatusOK, ""),
-			"health":           contract.NewMeasurement(raidHealth(vds), "", "real", contract.StatusOK, ""),
+			"controller_model":       contract.NewMeasurement(controller, "", "real", contract.StatusOK, ""),
+			"serial":                 contract.NewMeasurement(serial, "", "real", contract.StatusOK, ""),
+			"firmware":               contract.NewMeasurement(firmware, "", "real", contract.StatusOK, ""),
+			"firmware_package_build": contract.NewMeasurement(firmwarePackageBuild, "", "real", contract.StatusOK, ""),
+			"logical_drives":         vds,
+			"physical_drives":        pds,
+			"raid_level":             contract.NewMeasurement(raidLevel(vds), "", "real", contract.StatusOK, ""),
+			"health":                 contract.NewMeasurement(raidHealth(vds), "", "real", contract.StatusOK, ""),
 		},
 	}
 }
@@ -152,12 +156,14 @@ func raidMissingTool() *contract.Module {
 	return &contract.Module{
 		Status: contract.ModuleError,
 		Data: map[string]any{
-			"controller_model": errLeaf,
-			"firmware":         errLeaf,
-			"logical_drives":   []contract.Record{},
-			"physical_drives":  []contract.Record{},
-			"raid_level":       errLeaf,
-			"health":           errLeaf,
+			"controller_model":       errLeaf,
+			"serial":                 errLeaf,
+			"firmware":               errLeaf,
+			"firmware_package_build": errLeaf,
+			"logical_drives":         []contract.Record{},
+			"physical_drives":        []contract.Record{},
+			"raid_level":             errLeaf,
+			"health":                 errLeaf,
 		},
 	}
 }
@@ -181,8 +187,10 @@ func raidMockModule() *contract.Module {
 	return &contract.Module{
 		Status: contract.ModuleOK,
 		Data: map[string]any{
-			"controller_model": contract.NewMeasurement("Mock MegaRAID SAS 9361-8i", "", "mock", contract.StatusOK, ""),
-			"firmware":         contract.NewMeasurement("24.12.0-0017", "", "mock", contract.StatusOK, ""),
+			"controller_model":       contract.NewMeasurement("Mock MegaRAID SAS 9361-8i", "", "mock", contract.StatusOK, ""),
+			"serial":                 contract.NewMeasurement("SK01234567", "", "mock", contract.StatusOK, ""),
+			"firmware":               contract.NewMeasurement("4.680.00-8446", "", "mock", contract.StatusOK, ""),
+			"firmware_package_build": contract.NewMeasurement("24.12.0-0017", "", "mock", contract.StatusOK, ""),
 			"logical_drives": []contract.Record{{
 				"vd_id":      contract.NewMeasurement("0/0", "", "mock", contract.StatusOK, ""),
 				"raid_level": contract.NewMeasurement("RAID1", "", "mock", contract.StatusOK, ""),
@@ -192,6 +200,11 @@ func raidMockModule() *contract.Module {
 			}},
 			"physical_drives": []contract.Record{{
 				"slot":  contract.NewMeasurement("8:0", "", "mock", contract.StatusOK, ""),
+				"state": contract.NewMeasurement("Onln", "", "mock", contract.StatusOK, ""),
+				"size":  contract.NewMeasurement("558.912 GB", "", "mock", contract.StatusOK, ""),
+				"model": contract.NewMeasurement("WD6003FFBX-68K9LN0", "", "mock", contract.StatusOK, ""),
+			}, {
+				"slot":  contract.NewMeasurement("8:1", "", "mock", contract.StatusOK, ""),
 				"state": contract.NewMeasurement("Onln", "", "mock", contract.StatusOK, ""),
 				"size":  contract.NewMeasurement("558.912 GB", "", "mock", contract.StatusOK, ""),
 				"model": contract.NewMeasurement("WD6003FFBX-68K9LN0", "", "mock", contract.StatusOK, ""),

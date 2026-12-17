@@ -56,6 +56,7 @@ ID# ATTRIBUTE_NAME          FLAG     VALUE WORST THRESH TYPE      UPDATED  WHEN_
   5 Reallocated_Sector_Ct   0x0032   100   100   050    Old_age   Always       -       0
   9 Power_On_Hours          0x0032   100   100   050    Old_age   Always       -       1198
  12 Power_Cycle_Count       0x0032   100   100   050    Old_age   Always       -       255
+174 Unsafe_Shutdown_Count   0x0032   100   100   050    Old_age   Always       -       3
 160 Unknown_Attribute       0x0032   100   100   050    Old_age   Always       -       0
 161 Unknown_Attribute       0x0032   100   100   050    Old_age   Always       -       100
 163 Unknown_Attribute       0x0032   100   100   050    Old_age   Always       -       128

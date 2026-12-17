@@ -47,53 +47,98 @@ func parseDisks(lsblkJSON string) *contract.Module {
 
 	disks := make([]contract.Record, 0, len(doc.Blockdevices))
 	for _, b := range doc.Blockdevices {
+		if strings.EqualFold(strings.TrimSpace(b.Tran), "usb") {
+			continue
+		}
 		disks = append(disks, contract.Record{
-			"name":           contract.NewMeasurement(b.Name, "", "real", contract.StatusOK, ""),
-			"model":          contract.NewMeasurement(b.Model, "", "real", contract.StatusOK, ""),
-			"capacity":       contract.NewMeasurement(b.Size, "B", "real", contract.StatusOK, ""),
-			"serial":         contract.NewMeasurement(b.Serial, "", "real", contract.StatusOK, ""),
-			"interface":      contract.NewMeasurement(b.Tran, "", "real", contract.StatusOK, ""),
-			"firmware":       contract.NewMeasurement(b.Rev, "", "real", contract.StatusOK, ""),
-			"power_on_hours": contract.NewMeasurement(nil, "h", "real", contract.StatusUnknown, "未采集 SMART"),
-			"temperature":    contract.NewMeasurement(nil, "C", "real", contract.StatusUnknown, "未采集 SMART"),
-			"smart_errors":   contract.NewMeasurement(nil, "", "real", contract.StatusUnknown, "未采集 SMART"),
+			"name":              contract.NewMeasurement(b.Name, "", "real", contract.StatusOK, ""),
+			"model":             contract.NewMeasurement(b.Model, "", "real", contract.StatusOK, ""),
+			"capacity":          contract.NewMeasurement(b.Size, "B", "real", contract.StatusOK, ""),
+			"serial":            contract.NewMeasurement(b.Serial, "", "real", contract.StatusOK, ""),
+			"interface":         contract.NewMeasurement(b.Tran, "", "real", contract.StatusOK, ""),
+			"firmware":          contract.NewMeasurement(b.Rev, "", "real", contract.StatusOK, ""),
+			"power_on_hours":    contract.NewMeasurement(nil, "h", "real", contract.StatusUnknown, "未采集 SMART"),
+			"power_cycles":      contract.NewMeasurement(nil, "", "real", contract.StatusUnknown, "未采集 SMART"),
+			"unsafe_shutdowns":  contract.NewMeasurement(nil, "", "real", contract.StatusUnknown, "未采集 SMART"),
+			"temperature":       contract.NewMeasurement(nil, "C", "real", contract.StatusUnknown, "未采集 SMART"),
+			"smart_errors":      contract.NewMeasurement(nil, "", "real", contract.StatusUnknown, "未采集 SMART"),
+			"smart_test_result": contract.NewMeasurement(nil, "", "real", contract.StatusUnknown, "未采集 SMART"),
 		})
+	}
+	if len(disks) == 0 {
+		return &contract.Module{Status: contract.ModuleMissing, Data: map[string]any{"disks": []contract.Record{}}}
 	}
 	return &contract.Module{Status: contract.ModuleOK, Data: map[string]any{"disks": disks}}
 }
 
-// parseSMART 从 smartctl -a 输出解析 SMART 三个字段，返回序列号用于匹配磁盘。
-func parseSMART(out string) (serial string, powerOnHours, temperature, smartErrors contract.Measurement) {
-	serial = fieldValue(out, "Serial Number")
-	if isNVMe(out) {
-		powerOnHours = intOrUnknown(fieldValue(out, "Power On Hours"), "h")
-		temperature = intOrUnknown(stripCelsius(fieldValue(out, "Temperature")), "C")
-		smartErrors = intOrUnknown(fieldValue(out, "Media and Data Integrity Errors"), "")
-	} else {
-		powerOnHours = intOrUnknown(attrRaw(out, "Power_On_Hours"), "h")
-		temperature = intOrUnknown(attrRaw(out, "Temperature_Celsius"), "C")
-		smartErrors = sumATASMARTErrors(out)
+type smartInfo struct {
+	serial          string
+	powerOnHours    contract.Measurement
+	powerCycles     contract.Measurement
+	unsafeShutdowns contract.Measurement
+	temperature     contract.Measurement
+	smartErrors     contract.Measurement
+	smartTestResult contract.Measurement
+}
+
+// parseSMART 从 smartctl -a 输出解析 SMART 字段，返回序列号用于匹配磁盘。
+func parseSMART(out string) smartInfo {
+	info := smartInfo{
+		serial:          fieldValue(out, "Serial Number"),
+		smartTestResult: parseSMARTTestResult(out),
 	}
-	return serial, powerOnHours, temperature, smartErrors
+	if isNVMe(out) {
+		info.powerOnHours = intOrUnknown(fieldValue(out, "Power On Hours"), "h")
+		info.powerCycles = intOrUnknown(fieldValue(out, "Power Cycles"), "")
+		info.unsafeShutdowns = intOrUnknown(fieldValue(out, "Unsafe Shutdowns"), "")
+		info.temperature = intOrUnknown(stripCelsius(fieldValue(out, "Temperature")), "C")
+		info.smartErrors = intOrUnknown(fieldValue(out, "Media and Data Integrity Errors"), "")
+	} else {
+		info.powerOnHours = intOrUnknown(attrRaw(out, "Power_On_Hours"), "h")
+		info.powerCycles = intOrUnknown(attrRaw(out, "Power_Cycle_Count"), "")
+		info.unsafeShutdowns = intOrUnknown(attrRaw(out, "Unsafe_Shutdown_Count"), "")
+		info.temperature = intOrUnknown(attrRaw(out, "Temperature_Celsius"), "C")
+		info.smartErrors = sumATASMARTErrors(out)
+	}
+	return info
+}
+
+// parseSMARTTestResult 解析 SMART 总体健康自检结果。
+func parseSMARTTestResult(out string) contract.Measurement {
+	v := strings.TrimSpace(fieldValue(out, "SMART overall-health self-assessment test result"))
+	if v == "" {
+		v = strings.TrimSpace(fieldValue(out, "SMART Health Status"))
+	}
+	if v == "" {
+		return contract.NewMeasurement(nil, "", "real", contract.StatusError, "SMART 健康状态缺失")
+	}
+	normalized := strings.ToUpper(strings.TrimSpace(strings.TrimSuffix(v, "!")))
+	if normalized == "PASSED" || normalized == "OK" {
+		return contract.NewMeasurement("PASSED", "", "real", contract.StatusOK, "")
+	}
+	return contract.NewMeasurement("不合格", "", "real", contract.StatusOK, "")
 }
 
 // attachSMART 把 smartctl 输出按序列号合入对应磁盘记录。
 func attachSMART(m *contract.Module, out string) *contract.Module {
-	serial, poH, temp, errs := parseSMART(out)
-	if serial == "" {
+	info := parseSMART(out)
+	if info.serial == "" {
 		m.Warnings = append(m.Warnings, "smartctl 输出缺少序列号，无法匹配磁盘")
 		return m
 	}
 	disks, _ := m.Data["disks"].([]contract.Record)
 	for _, d := range disks {
-		if s, ok := d["serial"].Value.(string); ok && s == serial {
-			d["power_on_hours"] = poH
-			d["temperature"] = temp
-			d["smart_errors"] = errs
+		if s, ok := d["serial"].Value.(string); ok && s == info.serial {
+			d["power_on_hours"] = info.powerOnHours
+			d["power_cycles"] = info.powerCycles
+			d["unsafe_shutdowns"] = info.unsafeShutdowns
+			d["temperature"] = info.temperature
+			d["smart_errors"] = info.smartErrors
+			d["smart_test_result"] = info.smartTestResult
 			return m
 		}
 	}
-	m.Warnings = append(m.Warnings, "smartctl 序列号 "+serial+" 未在 lsblk 中找到对应磁盘")
+	m.Warnings = append(m.Warnings, "smartctl 序列号 "+info.serial+" 未在 lsblk 中找到对应磁盘")
 	return m
 }
 
@@ -129,11 +174,18 @@ func (Disk) Collect(ctx context.Context, mode contract.Mode) (*contract.Module, 
 	disks, _ := m.Data["disks"].([]contract.Record)
 	for _, d := range disks {
 		name, _ := d["name"].Value.(string)
-		smartOut, err := run(ctx, "smartctl", "-a", "/dev/"+name)
-		if err != nil {
-			d["power_on_hours"] = contract.NewMeasurement(nil, "h", "real", contract.StatusError, err.Error())
-			d["temperature"] = contract.NewMeasurement(nil, "C", "real", contract.StatusError, err.Error())
-			d["smart_errors"] = contract.NewMeasurement(nil, "", "real", contract.StatusError, err.Error())
+		smartOut, smartErr, err := runCapture(ctx, "smartctl", "-a", "/dev/"+name)
+		if err != nil && !strings.Contains(smartOut, "Serial Number") {
+			msg := smartErr
+			if msg == "" {
+				msg = err.Error()
+			}
+			d["power_on_hours"] = contract.NewMeasurement(nil, "h", "real", contract.StatusError, msg)
+			d["power_cycles"] = contract.NewMeasurement(nil, "", "real", contract.StatusError, msg)
+			d["unsafe_shutdowns"] = contract.NewMeasurement(nil, "", "real", contract.StatusError, msg)
+			d["temperature"] = contract.NewMeasurement(nil, "C", "real", contract.StatusError, msg)
+			d["smart_errors"] = contract.NewMeasurement(nil, "", "real", contract.StatusError, msg)
+			d["smart_test_result"] = contract.NewMeasurement(nil, "", "real", contract.StatusError, msg)
 			continue
 		}
 		attachSMART(m, smartOut)
@@ -172,7 +224,7 @@ func attrRaw(out, name string) string {
 func intOrUnknown(s, unit string) contract.Measurement {
 	s = strings.ReplaceAll(strings.TrimSpace(s), ",", "")
 	if s == "" {
-		return contract.NewMeasurement(nil, unit, "real", contract.StatusError, "SMART 字段缺失")
+		return contract.NewMeasurement(nil, unit, "real", contract.StatusUnknown, "SMART 字段缺失")
 	}
 	n, err := strconv.Atoi(s)
 	if err != nil {

@@ -13,8 +13,13 @@ func TestParseDisks(t *testing.T) {
 		t.Fatalf("module status = %q, want ok", mod.Status)
 	}
 	disks := mod.Data["disks"].([]contract.Record)
-	if len(disks) != 5 {
-		t.Fatalf("disks len = %d, want 5", len(disks))
+	if len(disks) != 4 {
+		t.Fatalf("disks len = %d, want 4 (usb excluded)", len(disks))
+	}
+	for _, d := range disks {
+		if d["name"].Value == "sdc" {
+			t.Errorf("usb disk sdc should be excluded")
+		}
 	}
 
 	d0 := disks[0]
@@ -37,12 +42,17 @@ func TestParseDisks(t *testing.T) {
 		t.Errorf("disks[0].firmware = %v, want 01A2", d0["firmware"].Value)
 	}
 
-	nvme := disks[3]
-	if nvme["name"].Value != "nvme0n1" {
-		t.Errorf("disks[3].name = %v, want nvme0n1", nvme["name"].Value)
+	var nvme contract.Record
+	for _, d := range disks {
+		if d["name"].Value == "nvme0n1" {
+			nvme = d
+		}
+	}
+	if nvme == nil {
+		t.Fatalf("missing nvme0n1")
 	}
 	if nvme["interface"].Value != "nvme" {
-		t.Errorf("disks[3].interface = %v, want nvme", nvme["interface"].Value)
+		t.Errorf("nvme0n1.interface = %v, want nvme", nvme["interface"].Value)
 	}
 }
 
@@ -64,28 +74,67 @@ func TestAttachSMART(t *testing.T) {
 	if d0["power_on_hours"].Status != contract.StatusOK {
 		t.Errorf("sda power_on_hours status = %q, want ok", d0["power_on_hours"].Status)
 	}
+	if d0["power_cycles"].Value != 255 {
+		t.Errorf("sda power_cycles = %v, want 255", d0["power_cycles"].Value)
+	}
+	if d0["unsafe_shutdowns"].Value != 3 {
+		t.Errorf("sda unsafe_shutdowns = %v, want 3", d0["unsafe_shutdowns"].Value)
+	}
+	if d0["smart_test_result"].Value != "PASSED" {
+		t.Errorf("sda smart_test_result = %v, want PASSED", d0["smart_test_result"].Value)
+	}
 }
 
 func TestParseSMARTNVMe(t *testing.T) {
-	serial, poH, temp, errs := parseSMART(readTestdata(t, "smartctl-nvme0n1.txt"))
+	info := parseSMART(readTestdata(t, "smartctl-nvme0n1.txt"))
 
-	if serial != "ZTC84T0AB2551200FP" {
-		t.Errorf("serial = %q, want ZTC84T0AB2551200FP", serial)
+	if info.serial != "ZTC84T0AB2551200FP" {
+		t.Errorf("serial = %q, want ZTC84T0AB2551200FP", info.serial)
 	}
-	if poH.Value != 4460 {
-		t.Errorf("power_on_hours = %v, want 4460", poH.Value)
+	if info.powerOnHours.Value != 4460 {
+		t.Errorf("power_on_hours = %v, want 4460", info.powerOnHours.Value)
 	}
-	if temp.Value != 27 {
-		t.Errorf("temperature = %v, want 27", temp.Value)
+	if info.powerCycles.Value != 263 {
+		t.Errorf("power_cycles = %v, want 263", info.powerCycles.Value)
 	}
-	if errs.Value != 0 {
-		t.Errorf("smart_errors = %v, want 0", errs.Value)
+	if info.unsafeShutdowns.Value != 85 {
+		t.Errorf("unsafe_shutdowns = %v, want 85", info.unsafeShutdowns.Value)
+	}
+	if info.temperature.Value != 27 {
+		t.Errorf("temperature = %v, want 27", info.temperature.Value)
+	}
+	if info.smartErrors.Value != 0 {
+		t.Errorf("smart_errors = %v, want 0", info.smartErrors.Value)
+	}
+	if info.smartTestResult.Value != "PASSED" {
+		t.Errorf("smart_test_result = %v, want PASSED", info.smartTestResult.Value)
+	}
+}
+
+func TestParseSMARTFailed(t *testing.T) {
+	info := parseSMART("Serial Number: X\nSMART overall-health self-assessment test result: FAILED!\n")
+	if info.smartTestResult.Value != "不合格" {
+		t.Errorf("smart_test_result = %v, want 不合格", info.smartTestResult.Value)
+	}
+	if info.smartTestResult.Status != contract.StatusOK {
+		t.Errorf("smart_test_result status = %q, want ok", info.smartTestResult.Status)
 	}
 }
 
 func TestParseDisksEmpty(t *testing.T) {
 	mod := parseDisks(`{"blockdevices":[]}`)
 
+	if mod.Status != contract.ModuleMissing {
+		t.Fatalf("module status = %q, want missing", mod.Status)
+	}
+	disks := mod.Data["disks"].([]contract.Record)
+	if len(disks) != 0 {
+		t.Fatalf("disks len = %d, want 0", len(disks))
+	}
+}
+
+func TestParseDisksAllUSB(t *testing.T) {
+	mod := parseDisks(`{"blockdevices":[{"name":"sdc","tran":"usb"}]}`)
 	if mod.Status != contract.ModuleMissing {
 		t.Fatalf("module status = %q, want missing", mod.Status)
 	}

@@ -83,22 +83,29 @@ func TestRenderDiskHumanSize(t *testing.T) {
 		Status: contract.ModuleOK,
 		Data: map[string]any{
 			"disks": []contract.Record{{
-				"name":      contract.NewMeasurement("sda", "", "real", contract.StatusOK, ""),
-				"model":     contract.NewMeasurement("SSD", "", "real", contract.StatusOK, ""),
-				"serial":    contract.NewMeasurement("S7HUNJOX10201103737#", "", "real", contract.StatusOK, ""),
-				"capacity":  contract.NewMeasurement(int64(256060514304), "B", "real", contract.StatusOK, ""),
-				"interface": contract.NewMeasurement("sata", "", "real", contract.StatusOK, ""),
-				"firmware":  contract.NewMeasurement("01A2", "", "real", contract.StatusOK, ""),
+				"name":              contract.NewMeasurement("sda", "", "real", contract.StatusOK, ""),
+				"model":             contract.NewMeasurement("SSD", "", "real", contract.StatusOK, ""),
+				"serial":            contract.NewMeasurement("S7HUNJOX10201103737#", "", "real", contract.StatusOK, ""),
+				"capacity":          contract.NewMeasurement(int64(256060514304), "B", "real", contract.StatusOK, ""),
+				"interface":         contract.NewMeasurement("sata", "", "real", contract.StatusOK, ""),
+				"firmware":          contract.NewMeasurement("01A2", "", "real", contract.StatusOK, ""),
+				"power_on_hours":    contract.NewMeasurement(1198, "h", "real", contract.StatusOK, ""),
+				"power_cycles":      contract.NewMeasurement(255, "", "real", contract.StatusOK, ""),
+				"unsafe_shutdowns":  contract.NewMeasurement(3, "", "real", contract.StatusOK, ""),
+				"temperature":       contract.NewMeasurement(32, "C", "real", contract.StatusOK, ""),
+				"smart_errors":      contract.NewMeasurement(0, "", "real", contract.StatusOK, ""),
+				"smart_test_result": contract.NewMeasurement("PASSED", "", "real", contract.StatusOK, ""),
 			}},
 		},
 	}
 	out := renderOne(t, "disk", mod)
-	hasInOrder(t, out, "设备名", "型号", "序列号", "容量", "传输接口", "固件版本")
+	hasInOrder(t, out, "设备名", "型号", "序列号", "容量", "传输接口", "固件版本", "通电时间", "通电次数", "不正常关机次数", "温度", "SMART 错误数", "SMART 测试结果")
+	if strings.Contains(out, "SMART 统计") {
+		t.Errorf("disk should render one merged table:\n%s", out)
+	}
+	hasInOrder(t, out, "sda", "SSD", "238.5G", "sata", "01A2", "1198 h", "255", "3", "32 C", "0", "PASSED")
 	if !strings.Contains(out, "238.5G") {
 		t.Errorf("output missing human size 238.5G:\n%s", out)
-	}
-	if !strings.Contains(out, "sata") || !strings.Contains(out, "01A2") {
-		t.Errorf("disk row missing fields:\n%s", out)
 	}
 }
 

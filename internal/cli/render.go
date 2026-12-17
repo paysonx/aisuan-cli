@@ -516,8 +516,6 @@ func renderMemory(w io.Writer, data map[string]any) {
 func renderDisk(w io.Writer, data map[string]any) {
 	disks := dataRecordSlice(data, "disks")
 	rows := make([][]string, 0, len(disks))
-	smartRows := make([][]string, 0, len(disks))
-	haveSMART := false
 	for _, d := range disks {
 		var capacity contract.Measurement
 		if m, ok := d["capacity"]; ok {
@@ -530,29 +528,18 @@ func renderDisk(w io.Writer, data map[string]any) {
 			humanBytes(capacity),
 			recordCell(d, "interface"),
 			recordCell(d, "firmware"),
-		})
-		for _, k := range []string{"power_on_hours", "temperature", "smart_errors"} {
-			if m, ok := d[k]; ok && m.Status == contract.StatusOK {
-				haveSMART = true
-			}
-		}
-		smartRows = append(smartRows, []string{
-			recordCell(d, "name"),
 			recordUnitCell(d, "power_on_hours"),
+			recordCell(d, "power_cycles"),
+			recordCell(d, "unsafe_shutdowns"),
 			recordUnitCell(d, "temperature"),
 			recordCell(d, "smart_errors"),
+			recordCell(d, "smart_test_result"),
 		})
 	}
-	writeSection(w, "基本信息")
-	writeTable(w, []string{"设备名", "型号", "序列号", "容量", "传输接口", "固件版本"}, rows)
-	if haveSMART {
-		fmt.Fprintln(w)
-		writeSection(w, "SMART 统计")
-		writeTable(w,
-			[]string{"设备名", "通电时间", "温度", "SMART 错误数"},
-			smartRows,
-		)
-	}
+	writeTable(w,
+		[]string{"设备名", "型号", "序列号", "容量", "传输接口", "固件版本", "通电时间", "通电次数", "不正常关机次数", "温度", "SMART 错误数", "SMART 测试结果"},
+		rows,
+	)
 }
 
 func renderNetwork(w io.Writer, data map[string]any) {

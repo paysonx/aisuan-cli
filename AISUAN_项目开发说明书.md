@@ -22,7 +22,7 @@
 | :--- | :--- |
 | 目标机器 | x86_64 OEM 服务器；首个支持系统为 **Ubuntu Server 24.04 LTS**；先做有盘场景，后续扩展无盘（PXE）启动。 |
 | 运行环境与权限 | 车间、客户现场或隔离内网，**核心功能完全离线可用**。工具默认以 **root 权限**运行（保证能直接读取各类硬件底层信息）。 |
-| 覆盖硬件 | CPU、内存、磁盘、网卡（优先支持 ConnectX）、GPU（优先支持 NVIDIA 数据中心卡）、BMC、RAID 卡、主板、电源（PSU）。 |
+| 覆盖硬件 | CPU、内存、磁盘、网卡（优先支持 ConnectX）、GPU（优先支持 NVIDIA 数据中心卡）、BMC、RAID 卡、服务器 OEM 信息、电源（PSU）。 |
 | 业务范围 | 硬件信息采集、配置单生成、基础参数核对、GPU 压力测试、人工复核录入、交付报告生成、批量节点管理。 |
 | **明确不做的事** | **1. 不自动判定整机合格**：软件只出数据和异常提示，最终合格与否必须由交付工程师人工确认。<br>**2. 不改动硬件状态**："只读检测"的意思是只查信息，**严禁自动刷固件、改 BIOS/RAID 配置、擦除数据或自动修复**。<br>**3. 不做大而全的运维平台**：不写非 GPU 压测（如磁盘写入压测、网络打流），也不做复杂的工作流引擎或多余的后台兜底服务。 |
 
@@ -61,7 +61,7 @@ aisuan/
 │   └── aisuan-server/    # 中央服务入口（M4 启用）
 ├── internal/
 │   ├── contract/         # 单一事实来源：JSON schema、状态机、退出码、字段状态枚举
-│   ├── collector/        # 硬件采集：cpu / memory / disk / network / gpu / bmc / raid / motherboard / psu
+│   ├── collector/        # 硬件采集：cpu / memory / disk / network / gpu / bmc / raid / oem / psu
 │   ├── gpu/              # gpu-burn 压测、预检、基线快照对比
 │   ├── task/             # 任务管理、本地锁、状态文件、systemd 托管
 │   ├── report/           # 配置单与报告生成（JSON + Markdown）
@@ -144,7 +144,7 @@ aisuan/
     "collected_at": "2026-01-01T00:00:00Z"
   },
   "toolchain": { "lscpu": {"present": true, "version": "..."}, "smartctl": {"present": false, "version": ""} },
-  "modules": { "cpu": {}, "memory": {}, "disk": {}, "network": {}, "gpu": {}, "bmc": {}, "raid": {}, "motherboard": {}, "psu": {} }
+  "modules": { "cpu": {}, "memory": {}, "disk": {}, "network": {}, "gpu": {}, "bmc": {}, "raid": {}, "oem": {}, "psu": {} }
 }
 ```
 
@@ -159,7 +159,7 @@ aisuan/
 | GPU | gpus(index / model / pci_bus_id / serial / memory / power / max_power / temperature / vbios_version / image_version / ecc_status / pcie_info / pcie_gen_max / pcie_gen_current / pcie_link_width_max / pcie_link_width_current / ECC 详情字段，含 Aggregate Uncorrectable SRAM Sources 的 SRAM L2/SM/Microcontroller/PCIE/Other) / nvlink_topology / nvlink_status / p2p_pcie / p2p_nvlink | `--gpu` 始终采集 ECC 详情；ECC 单独成一张树形表：行是固定嵌套参数层级（ECC Mode、ECC Errors→Volatile/Aggregate/Aggregate Uncorrectable SRAM Sources 等），列是各 GPU（表头含 busid）。info 表展示序列号（位于 NAME 后一列）、支持最大功耗 MAX_PWR、VBIOS、Image Version；PCIe 代数与链路宽度的 Max/Current 分列展示；展示层对 PCI 地址去掉全 0 domain 前缀（如 `00000000:01:00.0` → `01:00.0`），JSON 保留原始值。nvlink_status（`nvidia-smi nvlink --status`）、p2p_pcie（`topo -p2p p`）、p2p_nvlink（`topo -p2p n`）保留原始输出文本与 status/source；不支持或失败记 unsupported/unknown，不中断模块采集 |
 | BMC | controller / firmware / sensors（`ipmitool sdr` 原始输出） / sel_log（`ipmitool sel elist` 原始输出） / fru（`ipmitool fru print` 原始输出） | 用 ipmitool 采集；传感器不分类，保留原始输出；SEL 与 FRU 保留原文；不假设厂商固定值 |
 | RAID | controller_model / firmware / logical_drives / physical_drives / raid_level / health | 阵列健康状态 |
-| 主板 | serial / vendor / bios_version | 主板序列号 |
+| OEM | server_name / serial / server_version / server_vendor / bios_version / bios_vendor / bios_release_date / board_model / board_version / board_serial | 服务器名称、唯一序列号、服务器与版本信息；按顺序采集 `dmidecode -t system`、`dmidecode -t bios`、`dmidecode -t baseboard`，表格列按命令顺序分组；不采集服务器 UUID |
 | 电源（PSU） | psus(slot / name / manufacturer / serial / revision / type / max_power / status / plugged / hot_replaceable) | 通过 `dmidecode -t 39` 采集；无 System Power Supply 条目时记为缺失 |
 
 > 多设备模块（CPU、内存、磁盘、网卡、GPU、电源）在 `data` 里用列表字段承载：CPU `cpus`、内存 `dimms`、磁盘 `disks`、网卡 `interfaces`、GPU `gpus`、电源 `psus`，每个列表元素是一条 `record`（`map[string]measurement`），另配总量字段（如 `total_modules` / `total_capacity`）。见 1.2。
@@ -280,7 +280,7 @@ aisuan [全局 flag] <查询 | 子命令>
 全局 flag:  --json --output <path> --config <path> --mock --verbose --no-pager
 
 【查询：每次只能选一个模块，或 --all】
-  --cpu --memory --disk --network --gpu --bmc --raid --motherboard --psu --all
+  --cpu --memory --disk --network --gpu --bmc --raid --oem --psu --all
   模块匹配 flag:  --gpu              # GPU 查询（全量，含 ECC 详情）
 
 【子命令】
@@ -365,7 +365,7 @@ TUI 是 CLI 的另一张脸，不是另一套逻辑：TUI 的每一个动作最�
 - **交付退场**：确认客户签收且报告归档后，吊销临时节点凭证、停掉现场服务、按要求清理或销毁临时数据。
 
 ### 4. 数据真实性、任务安全与外部工具合规
-- **设备身份不绑 IP**：每台服务器用主板 UUID、物理网卡/BMC MAC 等硬件特征做唯一标识（尤其是无盘启动时，绝不能依赖易变的 IP 或系统镜像里重复的 `machine-id`）。每次交付单独建档，关联批次和责任人。
+- **设备身份不绑 IP**：每台服务器用物理网卡/BMC MAC 等硬件特征做唯一标识（尤其是无盘启动时，绝不能依赖易变的 IP 或系统镜像里重复的 `machine-id`）。每次交付单独建档，关联批次和责任人。
 - **实事求是**：硬件字段必须记下数值、单位、来源命令、采集时间和状态；"未知/无设备/不支持/读取失败"分开标（见第三节状态枚举）。
 - **保留原始证据与改版留痕**：每条测试记下任务 ID、参数、工具版本、起止时间、退出码和原始日志；人工修改结论或复测时追加新记录，不覆盖历史记录。
 - **本地防冲突**：CLI、TUI 和 Agent 共用一套本地任务锁和状态文件。

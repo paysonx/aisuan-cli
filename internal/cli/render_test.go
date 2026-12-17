@@ -34,9 +34,15 @@ func TestRenderCPUHorizontal(t *testing.T) {
 			return contract.Record{
 				"socket":          contract.NewMeasurement(socket, "", "real", contract.StatusOK, ""),
 				"model":           contract.NewMeasurement(nil, "", "real", contract.StatusUnknown, "未安装"),
+				"manufacturer":    contract.NewMeasurement(nil, "", "real", contract.StatusUnknown, "未安装"),
+				"family":          contract.NewMeasurement(nil, "", "real", contract.StatusUnknown, "未安装"),
 				"cores":           contract.NewMeasurement(nil, "", "real", contract.StatusUnknown, "未安装"),
 				"threads":         contract.NewMeasurement(nil, "", "real", contract.StatusUnknown, "未安装"),
 				"logical_threads": contract.NewMeasurement(nil, "", "real", contract.StatusUnknown, "未安装"),
+				"core_count":      contract.NewMeasurement(nil, "", "real", contract.StatusUnknown, "未安装"),
+				"core_enabled":    contract.NewMeasurement(nil, "", "real", contract.StatusUnknown, "未安装"),
+				"thread_count":    contract.NewMeasurement(nil, "", "real", contract.StatusUnknown, "未安装"),
+				"thread_enabled":  contract.NewMeasurement(nil, "", "real", contract.StatusUnknown, "未安装"),
 				"max_clock_mhz":   contract.NewMeasurement(nil, "", "real", contract.StatusUnknown, "未安装"),
 				"min_clock_mhz":   contract.NewMeasurement(nil, "", "real", contract.StatusUnknown, "未安装"),
 			}
@@ -44,9 +50,15 @@ func TestRenderCPUHorizontal(t *testing.T) {
 		return contract.Record{
 			"socket":          contract.NewMeasurement(socket, "", "real", contract.StatusOK, ""),
 			"model":           model,
+			"manufacturer":    contract.NewMeasurement("Advanced Micro Devices, Inc.", "", "real", contract.StatusOK, ""),
+			"family":          contract.NewMeasurement("Zen", "", "real", contract.StatusOK, ""),
 			"cores":           contract.NewMeasurement(16, "", "real", contract.StatusOK, ""),
 			"threads":         contract.NewMeasurement(2, "", "real", contract.StatusOK, ""),
 			"logical_threads": contract.NewMeasurement(32, "", "real", contract.StatusOK, ""),
+			"core_count":      contract.NewMeasurement(96, "", "real", contract.StatusOK, ""),
+			"core_enabled":    contract.NewMeasurement(96, "", "real", contract.StatusOK, ""),
+			"thread_count":    contract.NewMeasurement(192, "", "real", contract.StatusOK, ""),
+			"thread_enabled":  contract.NewMeasurement(192, "", "real", contract.StatusOK, ""),
 			"max_clock_mhz":   contract.NewMeasurement(5752.0, "", "real", contract.StatusOK, ""),
 			"min_clock_mhz":   contract.NewMeasurement(600.0, "", "real", contract.StatusOK, ""),
 		}
@@ -69,9 +81,9 @@ func TestRenderCPUHorizontal(t *testing.T) {
 		},
 	}
 	out := renderOne(t, "cpu", mod)
-	hasInOrder(t, out, "插槽", "处理器型号", "每路核心数", "每路线程数", "最高频率 (MHz)", "最低频率 (MHz)")
-	hasInOrder(t, out, "CPU0", "AMD Ryzen 9 9950X3D 16-Core Processor", "16", "32", "5752", "600")
-	hasInOrder(t, out, "CPU1", "-", "-", "-", "-", "-")
+	hasInOrder(t, out, "插槽", "处理器型号", "制造商", "家族", "每路核心数", "每路线程数", "核心总数", "启用核心数", "线程总数", "启用线程数", "最高频率 (MHz)", "最低频率 (MHz)")
+	hasInOrder(t, out, "CPU0", "AMD Ryzen 9 9950X3D 16-Core Processor", "Advanced Micro Devices, Inc.", "Zen", "16", "2", "96", "96", "192", "192", "5752", "600")
+	hasInOrder(t, out, "CPU1", "-", "-", "-", "-", "-", "-", "-", "-", "-", "-")
 	hasInOrder(t, out, "总核心数", "16", "总线程数", "32")
 	if strings.Contains(out, "base_clock_mhz") {
 		t.Errorf("unexpected base_clock_mhz in output:\n%s", out)
@@ -152,7 +164,7 @@ func TestRenderGPUTablesAndTopology(t *testing.T) {
 		"power":                                  contract.NewMeasurement("21.81 W", "", "real", contract.StatusOK, ""),
 		"temperature":                            contract.NewMeasurement("30.78", "", "real", contract.StatusOK, ""),
 		"serial":                                 contract.NewMeasurement("0", "", "real", contract.StatusOK, ""),
-		"max_power":                              contract.NewMeasurement("180.00 W", "", "real", contract.StatusOK, ""),
+		"current_power_limit":                    contract.NewMeasurement("180.00 W", "", "real", contract.StatusOK, ""),
 		"vbios_version":                          contract.NewMeasurement("98.06.4E.40.88", "", "real", contract.StatusOK, ""),
 		"image_version":                          contract.NewMeasurement("G005.0000.98.01", "", "real", contract.StatusOK, ""),
 		"ecc_status":                             contract.NewMeasurement("N/A", "", "real", contract.StatusOK, ""),
@@ -191,7 +203,7 @@ func TestRenderGPUTablesAndTopology(t *testing.T) {
 		"power":                            contract.NewMeasurement("20.00 W", "", "real", contract.StatusOK, ""),
 		"temperature":                      contract.NewMeasurement("31.00", "", "real", contract.StatusOK, ""),
 		"serial":                           contract.NewMeasurement("1", "", "real", contract.StatusOK, ""),
-		"max_power":                        contract.NewMeasurement("250.00 W", "", "real", contract.StatusOK, ""),
+		"current_power_limit":              contract.NewMeasurement("250.00 W", "", "real", contract.StatusOK, ""),
 		"vbios_version":                    contract.NewMeasurement("98.06.4E.40.89", "", "real", contract.StatusOK, ""),
 		"image_version":                    contract.NewMeasurement("G005.0000.98.02", "", "real", contract.StatusOK, ""),
 		"ecc_status":                       contract.NewMeasurement("N/A", "", "real", contract.StatusOK, ""),
@@ -230,7 +242,7 @@ func TestRenderGPUTablesAndTopology(t *testing.T) {
 		}
 	}
 	hasInOrder(t, out, "── GPU 基本信息 ──", "$ nvidia-smi --query-gpu=", "$ nvidia-smi -q")
-	hasInOrder(t, out, "GPU ID", "Bus ID", "型号", "架构", "序列号", "显存", "当前功耗", "功耗上限", "温度 (°C)", "PCIe 最大", "PCIe 当前", "ECC", "VBIOS 版本", "镜像版本")
+	hasInOrder(t, out, "GPU ID", "Bus ID", "型号", "架构", "序列号", "显存", "当前功耗", "当前最大功耗", "温度 (°C)", "PCIe 最大", "PCIe 当前", "ECC", "VBIOS 版本", "镜像版本")
 	hasInOrder(t, out, "Gen 5 x8", "Gen 5 x16", "Gen 4 x16")
 	for _, old := range []string{"── PCIe 链路信息 ──", "PCIe 最高代际", "链路最大宽度"} {
 		if strings.Contains(out, old) {
@@ -290,7 +302,7 @@ func gpuSectionTestData() map[string]any {
 		"power":                   contract.NewMeasurement("21.81 W", "", "real", contract.StatusOK, ""),
 		"temperature":             contract.NewMeasurement("30.78", "", "real", contract.StatusOK, ""),
 		"serial":                  contract.NewMeasurement("0", "", "real", contract.StatusOK, ""),
-		"max_power":               contract.NewMeasurement("180.00 W", "", "real", contract.StatusOK, ""),
+		"current_power_limit":     contract.NewMeasurement("180.00 W", "", "real", contract.StatusOK, ""),
 		"vbios_version":           contract.NewMeasurement("98.06.4E.40.88", "", "real", contract.StatusOK, ""),
 		"image_version":           contract.NewMeasurement("G005.0000.98.01", "", "real", contract.StatusOK, ""),
 		"ecc_status":              contract.NewMeasurement("N/A", "", "real", contract.StatusOK, ""),
@@ -423,9 +435,9 @@ func TestRenderMemoryTotalsInSameTable(t *testing.T) {
 		Status: contract.ModuleOK,
 		Data: map[string]any{
 			"dimms": []contract.Record{{
-				"slot":     contract.NewMeasurement("DIMMA1", "", "real", contract.StatusOK, ""),
-				"type":     contract.NewMeasurement(nil, "", "real", contract.StatusUnknown, "未安装"),
-				"capacity": contract.NewMeasurement(nil, "", "real", contract.StatusUnknown, "未安装"),
+				"locator": contract.NewMeasurement("DIMMA1", "", "real", contract.StatusOK, ""),
+				"type":    contract.NewMeasurement(nil, "", "real", contract.StatusUnknown, "未安装"),
+				"size":    contract.NewMeasurement(nil, "", "real", contract.StatusUnknown, "未安装"),
 			}},
 			"total_modules":  contract.NewMeasurement(2, "", "real", contract.StatusOK, ""),
 			"total_capacity": contract.NewMeasurement(96.0, "GB", "real", contract.StatusOK, ""),
@@ -463,24 +475,24 @@ func TestRenderMemoryColumnsAndReadings(t *testing.T) {
 		Data: map[string]any{
 			"dimms": []contract.Record{
 				{
-					"slot":             contract.NewMeasurement("DIMMA1", "", "real", contract.StatusOK, ""),
+					"locator":          contract.NewMeasurement("DIMMA1", "", "real", contract.StatusOK, ""),
 					"serial":           contract.NewMeasurement("SN1", "", "real", contract.StatusOK, ""),
 					"part_number":      contract.NewMeasurement("PN1", "", "real", contract.StatusOK, ""),
 					"type":             contract.NewMeasurement("DDR5", "", "real", contract.StatusOK, ""),
-					"capacity":         contract.NewMeasurement(48.0, "GB", "real", contract.StatusOK, ""),
+					"size":             contract.NewMeasurement("48", "GB", "real", contract.StatusOK, ""),
 					"configured_speed": contract.NewMeasurement("4800 MT/s", "", "real", contract.StatusOK, ""),
 					"speed":            contract.NewMeasurement("5600 MT/s", "", "real", contract.StatusOK, ""),
-					"vendor":           contract.NewMeasurement("Unknown", "", "real", contract.StatusOK, ""),
+					"manufacturer":     contract.NewMeasurement("Unknown", "", "real", contract.StatusOK, ""),
 				},
 				{
-					"slot":             contract.NewMeasurement("DIMMB1", "", "real", contract.StatusOK, ""),
+					"locator":          contract.NewMeasurement("DIMMB1", "", "real", contract.StatusOK, ""),
 					"serial":           contract.NewMeasurement("SN2", "", "real", contract.StatusOK, ""),
 					"part_number":      contract.NewMeasurement("PN2", "", "real", contract.StatusOK, ""),
 					"type":             contract.NewMeasurement("DDR5", "", "real", contract.StatusOK, ""),
-					"capacity":         contract.NewMeasurement(48.0, "GB", "real", contract.StatusOK, ""),
+					"size":             contract.NewMeasurement("48", "GB", "real", contract.StatusOK, ""),
 					"configured_speed": contract.NewMeasurement("4800 MT/s", "", "real", contract.StatusOK, ""),
 					"speed":            contract.NewMeasurement("5600 MT/s", "", "real", contract.StatusOK, ""),
-					"vendor":           contract.NewMeasurement("Unknown", "", "real", contract.StatusOK, ""),
+					"manufacturer":     contract.NewMeasurement("Unknown", "", "real", contract.StatusOK, ""),
 				},
 			},
 		},
@@ -614,7 +626,7 @@ func TestDisplayStatus(t *testing.T) {
 		t.Fatalf("--all exit = %d: %s", code, out)
 	}
 	hasInOrder(t, stripANSI(out), "│ Optl ", "│ Onln ", "│ Onln ")
-	for _, want := range []string{"\x1b[32m已启用\x1b[0m", "\x1b[32m在位，正常\x1b[0m"} {
+	for _, want := range []string{"│ Enabled ", "\x1b[32m在位，正常\x1b[0m"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("mock output missing styled status %q", want)
 		}
@@ -657,8 +669,13 @@ func TestStatusIsolation(t *testing.T) {
 	gpu["ecc_channel_repair_pending"] = value("No")
 	gpu["ecc_volatile_dram_correctable"] = value(0)
 	out := renderOne(t, "gpu", &contract.Module{Status: contract.ModuleOK, Data: data})
-	hasInOrder(t, out, "│ Enabled ", "\x1b[32m已启用\x1b[0m", "当前模式", "\x1b[32m已启用\x1b[0m", "已禁用")
-	for label, want := range map[string]string{"DRAM 可纠正错误": "│ 0 ", "待修复通道": "│ 否 "} {
+	hasInOrder(t, out, "│ Enabled ", "│ Enabled ", "当前模式", "│ Enabled ", "待生效模式", "│ Disabled ")
+	for _, forbidden := range []string{"已启用", "已禁用"} {
+		if strings.Contains(out, forbidden) {
+			t.Errorf("ECC values should not be translated to %q:\n%s", forbidden, out)
+		}
+	}
+	for label, want := range map[string]string{"DRAM 可纠正错误": "│ 0 ", "待修复通道": "│ No "} {
 		line := ""
 		for _, candidate := range strings.Split(out, "\n") {
 			if strings.Contains(candidate, label) {
@@ -679,9 +696,9 @@ func TestStatusIsolation(t *testing.T) {
 	hasInOrder(t, out, "│ X123 ", "│ Optl ", "│ Offln ", "│ Onln ")
 
 	memory := map[string]any{"dimms": []contract.Record{
-		{"slot": value("DIMM1"), "serial": value("Unknown"), "vendor": value("Unknown")},
-		{"slot": value("DIMM2"), "vendor": value("Unknown Electronics")},
-		{"slot": value("DIMM3"), "vendor": contract.NewMeasurement(nil, "", "mock", contract.StatusUnknown, "未安装")},
+		{"locator": value("DIMM1"), "serial": value("Unknown"), "manufacturer": value("Unknown")},
+		{"locator": value("DIMM2"), "manufacturer": value("Unknown Electronics")},
+		{"locator": value("DIMM3"), "manufacturer": contract.NewMeasurement(nil, "", "mock", contract.StatusUnknown, "未安装")},
 	}}
 	out = renderOne(t, "memory", &contract.Module{Status: contract.ModuleOK, Data: memory})
 	hasInOrder(t, out, "DIMM1", "│ Unknown ", "│ Unknown ", "DIMM2", "│ Unknown Electronics ", "DIMM3", "│ - ")
@@ -728,8 +745,6 @@ func TestDisplayStatusMappings(t *testing.T) {
 		{"psu_status", "Not Present", "\x1b[33m不在位\x1b[0m"},
 		{"psu_status", "Present, Critical", "\x1b[31m在位，严重故障\x1b[0m"},
 		{"psu_status", "Present, Non-critical", "\x1b[33m在位，非严重告警\x1b[0m"},
-		{"ecc_status", "Disabled", "已禁用"},
-		{"ecc_mode_current", "N/A", "\x1b[33m不适用\x1b[0m"},
 	} {
 		if got := displayStatus(tc.field, tc.value); got != tc.want {
 			t.Errorf("displayStatus(%q, %q) = %q, want %q", tc.field, tc.value, got, tc.want)

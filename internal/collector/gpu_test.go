@@ -21,16 +21,16 @@ func TestParseGPU(t *testing.T) {
 	}
 	g := gpus[0]
 	want := map[string]any{
-		"index":         0,
-		"model":         "NVIDIA GeForce RTX 5060 Ti",
-		"pci_bus_id":    "00000000:01:00.0",
-		"serial":        "0",
-		"memory":        "16311 MiB",
-		"power":         "21.81 W",
-		"max_power":     "180.00 W",
-		"temperature":   "30.78",
-		"vbios_version": "98.06.4E.40.88",
-		"ecc_status":    "N/A",
+		"index":               0,
+		"model":               "NVIDIA GeForce RTX 5060 Ti",
+		"pci_bus_id":          "00000000:01:00.0",
+		"serial":              "0",
+		"memory":              "16311 MiB",
+		"power":               "21.81 W",
+		"current_power_limit": "180.00 W",
+		"temperature":         "30.78",
+		"vbios_version":       "98.06.4E.40.88",
+		"ecc_status":          "N/A",
 	}
 	for k, w := range want {
 		m, ok := g[k]
@@ -84,49 +84,14 @@ func TestParseGPUMulti(t *testing.T) {
 	}
 }
 
-func TestParseGPULegacySevenColumns(t *testing.T) {
-	legacy := "0, NVIDIA GeForce RTX 5060 Ti, 00000000:01:00.0, 16311 MiB, 21.81 W, 30.78, [N/A]\n"
+func TestParseGPURejectsWrongColumnCount(t *testing.T) {
+	legacy := "NVIDIA GeForce RTX 5060 Ti, 16311 MiB, 21.81 W, 30.78, [N/A]\n"
 	mod := parseGPU(legacy)
-	if mod.Status != contract.ModuleOK {
-		t.Fatalf("module status = %q, want ok", mod.Status)
+	if mod.Status != contract.ModuleError {
+		t.Fatalf("module status = %q, want error for 5-column csv", mod.Status)
 	}
-	gpus, _ := mod.Data["gpus"].([]contract.Record)
-	if len(gpus) != 1 {
-		t.Fatalf("gpus len = %d, want 1", len(gpus))
-	}
-	g := gpus[0]
-	for _, k := range []string{"serial", "max_power", "vbios_version"} {
-		if m := g[k]; m.Status != contract.StatusUnknown || m.Value != nil {
-			t.Errorf("legacy7 g[%q] = %+v, want unknown with nil value", k, m)
-		}
-	}
-	if g["pci_bus_id"].Value != "00000000:01:00.0" || g["memory"].Value != "16311 MiB" {
-		t.Errorf("legacy7 g = %+v", g)
-	}
-}
-
-func TestParseGPULegacyFiveColumns(t *testing.T) {
-	legacy := "NVIDIA GeForce RTX 5060 Ti, 16311 MiB, 21.81 W, 30.78, [N/A]\n" +
-		"NVIDIA GeForce RTX 5060 Ti, 16311 MiB, 20.00 W, 31.00, [N/A]\n"
-	mod := parseGPU(legacy)
-
-	if mod.Status != contract.ModuleOK {
-		t.Fatalf("module status = %q, want ok", mod.Status)
-	}
-	gpus, _ := mod.Data["gpus"].([]contract.Record)
-	if len(gpus) != 2 {
-		t.Fatalf("gpus len = %d, want 2", len(gpus))
-	}
-	for i, g := range gpus {
-		if g["index"].Value != i {
-			t.Errorf("gpus[%d].index = %v, want row number %d", i, g["index"].Value, i)
-		}
-		if g["pci_bus_id"].Status != contract.StatusUnknown {
-			t.Errorf("gpus[%d].pci_bus_id status = %q, want unknown", i, g["pci_bus_id"].Status)
-		}
-		if g["model"].Value != "NVIDIA GeForce RTX 5060 Ti" {
-			t.Errorf("gpus[%d].model = %v", i, g["model"].Value)
-		}
+	if len(mod.Warnings) == 0 || !strings.Contains(mod.Warnings[0], "csv") {
+		t.Errorf("warnings = %v, want csv column warning", mod.Warnings)
 	}
 }
 
@@ -238,18 +203,15 @@ func TestApplyGPUQBlocksMatchesByBusID(t *testing.T) {
 
 func TestApplyGPUQBlocksPositionalFallback(t *testing.T) {
 	blocks := parseGPUQBlocks(readTestdata(t, "nvidia-smi-q-multi.txt"))
-
-	// 旧格式 csv 没有 bus id：按位置各自认领一块，仍然不是同一块套给所有卡。
-	gpus, _ := parseGPU("A, 1 MiB, 1 W, 1, [N/A]\nB, 2 MiB, 2 W, 2, [N/A]\n").Data["gpus"].([]contract.Record)
+	gpus, _ := parseGPU(readTestdata(t, "nvidia-smi-multi.csv")).Data["gpus"].([]contract.Record)
+	gpus[0]["pci_bus_id"] = contract.NewMeasurement("00000000:09:00.0", "", "real", contract.StatusOK, "")
+	gpus[1]["pci_bus_id"] = contract.NewMeasurement("00000000:0A:00.0", "", "real", contract.StatusOK, "")
 	applyGPUQBlocks(gpus, blocks)
 	if got := gpus[0]["pcie_info"].Value; got != "Gen 5, Width 8x" {
 		t.Errorf("gpus[0].pcie_info = %v, want Gen 5, Width 8x", got)
 	}
 	if got := gpus[1]["pcie_info"].Value; got != "Gen 4, Width 16x" {
 		t.Errorf("gpus[1].pcie_info = %v, want Gen 4, Width 16x", got)
-	}
-	if _, ok := gpus[0]["ecc_mode_current"]; ok {
-		t.Errorf("applyGPUQBlocks must not add ECC fields")
 	}
 
 	// 块比卡少：没有可认领的块的卡保持 unknown，而不是复制别的卡的数据。
@@ -321,7 +283,7 @@ func TestGPUMock(t *testing.T) {
 		t.Errorf("mock per-GPU nvlink_topology should be removed (module level only)")
 	}
 	for _, k := range []string{
-		"serial", "max_power", "vbios_version", "image_version",
+		"serial", "current_power_limit", "vbios_version", "image_version",
 		"pcie_gen_max", "pcie_gen_current", "pcie_link_width_max", "pcie_link_width_current",
 	} {
 		m, ok := g[k]

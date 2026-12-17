@@ -70,27 +70,14 @@ type statusDisplay struct {
 }
 
 var (
-	eccModes = map[string]statusDisplay{
-		"Enabled":  {"已启用", statusOKStyle},
-		"Disabled": {"已禁用", ""},
-		"N/A":      {"不适用", statusWarnStyle},
-		"Unknown":  {contract.StatusUnknown.Label(), statusWarnStyle},
-	}
 	yesNo = map[string]statusDisplay{
 		"Yes": {"是", ""},
 		"No":  {"否", ""},
 		"N/A": {"不适用", statusWarnStyle},
 	}
 	displayStatuses = map[string]map[string]statusDisplay{
-		"ecc_status":                            eccModes,
-		"ecc_mode_current":                      eccModes,
-		"ecc_mode_pending":                      eccModes,
-		"ecc_aggregate_sram_threshold_exceeded": yesNo,
-		"ecc_channel_repair_pending":            yesNo,
-		"ecc_tpc_repair_pending":                yesNo,
-		"ecc_unrepairable_memory":               yesNo,
-		"psu_plugged":                           yesNo,
-		"psu_hot_replaceable":                   yesNo,
+		"psu_plugged":         yesNo,
+		"psu_hot_replaceable": yesNo,
 		"psu_status": {
 			"Present, OK":           {"在位，正常", statusOKStyle},
 			"Present, Non-critical": {"在位，非严重告警", statusWarnStyle},

@@ -3,7 +3,6 @@ package collector
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"strconv"
 	"strings"
 
@@ -25,17 +24,23 @@ type lscpuDoc struct {
 }
 
 type processorSocket struct {
-	designation string
-	populated   bool
+	designation   string
+	populated     bool
+	manufacturer  string
+	family        string
+	coreCount     string
+	coreEnabled   string
+	threadCount   string
+	threadEnabled string
 }
 
-// parseLscpu 将 `lscpu -J` 的输出解析为 CPU 模块（无 DMI 插槽信息时按 lscpu 插槽数展开）。
+// parseLscpu 将 `lscpu -J` 的输出解析为 CPU 汇总信息（无 dmidecode 插槽明细时 cpus 为空）。
 func parseLscpu(out string) *contract.Module {
 	return parseCPUs(out, "")
 }
 
-// parseCPUs 合并 lscpu 的 CPU 规格与 dmidecode -t 4 的插槽列表，每个插槽一行。
-// 双路服务器即使只安装一颗 CPU，也会输出两行（空插槽为占位行）。
+// parseCPUs 合并 lscpu 的 CPU 规格与 dmidecode -t 4 的插槽列表，每个 dmidecode 插槽一行。
+// 不伪造缺失的插槽：没有 dmidecode 插槽数据时 cpus 为空并标记 partial。
 func parseCPUs(lscpuOut, processorOut string) *contract.Module {
 	var doc lscpuDoc
 	if err := json.Unmarshal([]byte(lscpuOut), &doc); err != nil {
@@ -59,38 +64,29 @@ func parseCPUs(lscpuOut, processorOut string) *contract.Module {
 		"min_clock_mhz": floatMeasurement(entries["CPU min MHz:"]),
 	}
 	baseLogicalThreads := cpuLogicalThreads(base["cores"], base["threads"])
-	socketsM := intMeasurement(entries["Socket(s):"])
-	installed := 0
-	if socketsM.Status == contract.StatusOK {
-		installed, _ = socketsM.Value.(int)
-	}
+	lscpuSockets := intMeasurement(entries["Socket(s):"])
 
 	sockets := parseProcessorSockets(processorOut)
-	// dmidecode 可能未报告未插 CPU 的插槽，此时至少按 lscpu 的已安装插槽数补齐。
-	for i := len(sockets); i < installed; i++ {
-		sockets = append(sockets, processorSocket{designation: fmt.Sprintf("CPU%d", i), populated: true})
-	}
-	if len(sockets) == 0 {
-		sockets = append(sockets, processorSocket{designation: "CPU0", populated: base["model"].Status == contract.StatusOK})
-	}
-
 	cpus := make([]contract.Record, 0, len(sockets))
 	populatedCount := 0
-	for i, s := range sockets {
-		name := strings.TrimSpace(s.designation)
-		if name == "" {
-			name = fmt.Sprintf("CPU%d", i)
-		}
+	for _, s := range sockets {
+		socketM := strMeasurement(strings.TrimSpace(s.designation))
 		if s.populated {
 			populatedCount++
 			cpus = append(cpus, contract.Record{
-				"socket":          contract.NewMeasurement(name, "", "real", contract.StatusOK, ""),
+				"socket":          socketM,
 				"model":           base["model"],
 				"cores":           base["cores"],
 				"threads":         base["threads"],
 				"logical_threads": baseLogicalThreads,
 				"max_clock_mhz":   base["max_clock_mhz"],
 				"min_clock_mhz":   base["min_clock_mhz"],
+				"manufacturer":    strMeasurement(strings.TrimSpace(s.manufacturer)),
+				"family":          strMeasurement(strings.TrimSpace(s.family)),
+				"core_count":      intMeasurement(strings.TrimSpace(s.coreCount)),
+				"core_enabled":    intMeasurement(strings.TrimSpace(s.coreEnabled)),
+				"thread_count":    intMeasurement(strings.TrimSpace(s.threadCount)),
+				"thread_enabled":  intMeasurement(strings.TrimSpace(s.threadEnabled)),
 			})
 			continue
 		}
@@ -98,22 +94,38 @@ func parseCPUs(lscpuOut, processorOut string) *contract.Module {
 			return contract.NewMeasurement(nil, "", "real", contract.StatusUnknown, "未安装")
 		}
 		cpus = append(cpus, contract.Record{
-			"socket":          contract.NewMeasurement(name, "", "real", contract.StatusOK, ""),
+			"socket":          socketM,
 			"model":           empty(),
 			"cores":           empty(),
 			"threads":         empty(),
 			"logical_threads": empty(),
 			"max_clock_mhz":   empty(),
 			"min_clock_mhz":   empty(),
+			"manufacturer":    empty(),
+			"family":          empty(),
+			"core_count":      empty(),
+			"core_enabled":    empty(),
+			"thread_count":    empty(),
+			"thread_enabled":  empty(),
 		})
 	}
 
-	totalCores, totalThreads := cpuTotalMeasurements(populatedCount, base["cores"], base["threads"], "real")
-	totalSockets := contract.NewMeasurement(len(cpus), "", "real", contract.StatusOK, "")
 	status := contract.ModuleOK
-	if populatedCount == 0 {
-		status = contract.ModuleMissing
+	var warnings []string
+	if len(cpus) == 0 {
+		status = contract.ModulePartial
+		warnings = append(warnings, "dmidecode -t 4 未返回 Processor Information")
+	} else if populatedCount == 0 {
+		status = contract.ModulePartial
+		warnings = append(warnings, "dmidecode -t 4 未报告在位处理器")
 	}
+
+	// 插槽数优先反映 dmidecode 报告的实际物理插槽；没有插槽明细时显示 lscpu 的已安装插槽数。
+	totalSockets := lscpuSockets
+	if len(cpus) > 0 {
+		totalSockets = contract.NewMeasurement(len(cpus), "", "real", contract.StatusOK, "")
+	}
+	totalCores, totalThreads := cpuTotalMeasurements(lscpuSockets, base["cores"], base["threads"], "real")
 	return &contract.Module{
 		Status: status,
 		Data: map[string]any{
@@ -127,6 +139,7 @@ func parseCPUs(lscpuOut, processorOut string) *contract.Module {
 			"max_clock_mhz": base["max_clock_mhz"],
 			"min_clock_mhz": base["min_clock_mhz"],
 		},
+		Warnings: warnings,
 	}
 }
 
@@ -142,8 +155,14 @@ func parseProcessorSockets(out string) []processorSocket {
 		}
 		status := strings.TrimSpace(cur["Status"])
 		sockets = append(sockets, processorSocket{
-			designation: strings.TrimSpace(cur["Socket Designation"]),
-			populated:   strings.HasPrefix(strings.ToLower(status), "populated"),
+			designation:   strings.TrimSpace(cur["Socket Designation"]),
+			populated:     strings.HasPrefix(strings.ToLower(status), "populated"),
+			manufacturer:  cur["Manufacturer"],
+			family:        cur["Family"],
+			coreCount:     cur["Core Count"],
+			coreEnabled:   cur["Core Enabled"],
+			threadCount:   cur["Thread Count"],
+			threadEnabled: cur["Thread Enabled"],
 		})
 		cur = nil
 	}
@@ -191,23 +210,20 @@ func cpuLogicalThreads(cores, threads contract.Measurement) contract.Measurement
 	return contract.NewMeasurement(c*t, "", cores.Source, contract.StatusOK, "")
 }
 
-// cpuTotalMeasurements 按已安装 CPU 数量计算总核心数和总线程数。
-func cpuTotalMeasurements(populated int, cores, threads contract.Measurement, source string) (contract.Measurement, contract.Measurement) {
+// cpuTotalMeasurements 按 lscpu 的已安装插槽数计算总核心数和总线程数。
+func cpuTotalMeasurements(sockets, cores, threads contract.Measurement, source string) (contract.Measurement, contract.Measurement) {
+	s, ok0 := measurementIntValue(sockets)
 	c, ok1 := measurementIntValue(cores)
 	t, ok2 := measurementIntValue(threads)
-	if populated == 0 {
-		unknown := contract.NewMeasurement(nil, "", source, contract.StatusUnknown, "未安装")
+	if !ok0 || !ok1 || !ok2 {
+		unknown := contract.NewMeasurement(nil, "", source, contract.StatusUnknown, "插槽数、核心数或线程数缺失")
 		return unknown, unknown
 	}
-	if !ok1 || !ok2 {
-		unknown := contract.NewMeasurement(nil, "", source, contract.StatusUnknown, "核心数或线程数缺失")
-		return unknown, unknown
-	}
-	return contract.NewMeasurement(c*populated, "", source, contract.StatusOK, ""),
-		contract.NewMeasurement(c*t*populated, "", source, contract.StatusOK, "")
+	return contract.NewMeasurement(s*c, "", source, contract.StatusOK, ""),
+		contract.NewMeasurement(s*c*t, "", source, contract.StatusOK, "")
 }
 
-// strMeasurement 把 lscpu 的字符串字段封装为 Measurement。
+// strMeasurement 把字符串字段封装为 Measurement。
 func strMeasurement(v string) contract.Measurement {
 	if v == "" {
 		return contract.NewMeasurement(nil, "", "real", contract.StatusUnknown, "字段缺失")
@@ -215,7 +231,7 @@ func strMeasurement(v string) contract.Measurement {
 	return contract.NewMeasurement(v, "", "real", contract.StatusOK, "")
 }
 
-// intMeasurement 把 lscpu 的整数字段封装为 Measurement。
+// intMeasurement 把整数字段封装为 Measurement。
 func intMeasurement(v string) contract.Measurement {
 	if v == "" {
 		return contract.NewMeasurement(nil, "", "real", contract.StatusUnknown, "字段缺失")
@@ -227,7 +243,7 @@ func intMeasurement(v string) contract.Measurement {
 	return contract.NewMeasurement(n, "", "real", contract.StatusOK, "")
 }
 
-// floatMeasurement 把 lscpu 的浮点字段封装为 Measurement。
+// floatMeasurement 把浮点字段封装为 Measurement。
 func floatMeasurement(v string) contract.Measurement {
 	if v == "" {
 		return contract.NewMeasurement(nil, "", "real", contract.StatusUnknown, "字段缺失")
@@ -250,6 +266,12 @@ func cpuMockModule() *contract.Module {
 			"logical_threads": contract.NewMeasurement(16, "", "mock", contract.StatusOK, ""),
 			"max_clock_mhz":   contract.NewMeasurement(4200.0, "", "mock", contract.StatusOK, ""),
 			"min_clock_mhz":   contract.NewMeasurement(800.0, "", "mock", contract.StatusOK, ""),
+			"manufacturer":    contract.NewMeasurement("Mock CPU Manufacturer", "", "mock", contract.StatusOK, ""),
+			"family":          contract.NewMeasurement("Mock CPU Family", "", "mock", contract.StatusOK, ""),
+			"core_count":      contract.NewMeasurement(8, "", "mock", contract.StatusOK, ""),
+			"core_enabled":    contract.NewMeasurement(8, "", "mock", contract.StatusOK, ""),
+			"thread_count":    contract.NewMeasurement(16, "", "mock", contract.StatusOK, ""),
+			"thread_enabled":  contract.NewMeasurement(16, "", "mock", contract.StatusOK, ""),
 		}
 	}
 	return &contract.Module{
@@ -269,6 +291,7 @@ func cpuMockModule() *contract.Module {
 }
 
 // Collect 采集 CPU 信息（mock 模式返回固定双路样例）。
+// lscpu 失败时整个模块失败；dmidecode -t 4 失败时保留 lscpu 汇总信息并标记 partial + warning。
 func (CPU) Collect(ctx context.Context, mode contract.Mode) (*contract.Module, error) {
 	if mode == contract.ModeMock {
 		return cpuMockModule(), nil
@@ -278,9 +301,13 @@ func (CPU) Collect(ctx context.Context, mode contract.Mode) (*contract.Module, e
 	if err != nil {
 		return nil, err
 	}
-	processorOut, err := run(ctx, "dmidecode", "-t", "4")
-	if err != nil {
-		return nil, err
+	processorOut, procErr := run(ctx, "dmidecode", "-t", "4")
+	mod := parseCPUs(lscpuOut, processorOut)
+	if procErr != nil {
+		mod.Warnings = append(mod.Warnings, "dmidecode -t 4 失败: "+procErr.Error())
+		if mod.Status == contract.ModuleOK {
+			mod.Status = contract.ModulePartial
+		}
 	}
-	return parseCPUs(lscpuOut, processorOut), nil
+	return mod, nil
 }

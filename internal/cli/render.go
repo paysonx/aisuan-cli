@@ -463,8 +463,14 @@ func renderCPU(w io.Writer, data map[string]any) {
 		rows = append(rows, []string{
 			recordCell(c, "socket"),
 			recordCell(c, "model"),
+			recordCell(c, "manufacturer"),
+			recordCell(c, "family"),
 			recordCell(c, "cores"),
-			recordCell(c, "logical_threads"),
+			recordCell(c, "threads"),
+			recordCell(c, "core_count"),
+			recordCell(c, "core_enabled"),
+			recordCell(c, "thread_count"),
+			recordCell(c, "thread_enabled"),
 			recordCell(c, "max_clock_mhz"),
 			recordCell(c, "min_clock_mhz"),
 		})
@@ -473,14 +479,20 @@ func renderCPU(w io.Writer, data map[string]any) {
 		rows = append(rows, []string{
 			"-",
 			dataCell(data, "model"),
+			"-",
+			"-",
 			dataCell(data, "cores"),
-			dataCell(data, "total_threads"),
+			dataCell(data, "threads"),
+			"-",
+			"-",
+			"-",
+			"-",
 			dataCell(data, "max_clock_mhz"),
 			dataCell(data, "min_clock_mhz"),
 		})
 	}
 	writeTableWithFooters(w,
-		[]string{"插槽", "处理器型号", "每路核心数", "每路线程数", "最高频率 (MHz)", "最低频率 (MHz)"},
+		[]string{"插槽", "处理器型号", "制造商", "家族", "每路核心数", "每路线程数", "核心总数", "启用核心数", "线程总数", "启用线程数", "最高频率 (MHz)", "最低频率 (MHz)"},
 		rows,
 		[][]string{
 			{"插槽数", dataCell(data, "sockets")},
@@ -495,14 +507,14 @@ func renderMemory(w io.Writer, data map[string]any) {
 	rows := make([][]string, 0, len(dimms))
 	for i, d := range dimms {
 		rows = append(rows, []string{
-			recordCell(d, "slot"),
+			recordCell(d, "locator"),
 			recordCell(d, "serial"),
 			recordCell(d, "part_number"),
 			recordCell(d, "type"),
-			recordUnitCell(d, "capacity"),
+			recordUnitCell(d, "size"),
 			recordCell(d, "configured_speed"),
 			recordCell(d, "speed"),
-			recordCell(d, "vendor"),
+			recordCell(d, "manufacturer"),
 			strconv.Itoa(i + 1),
 		})
 	}
@@ -617,16 +629,16 @@ func renderGPUInfo(w io.Writer, gpus []contract.Record) {
 			recordCell(g, "serial"),
 			recordCell(g, "memory"),
 			recordCell(g, "power"),
-			recordCell(g, "max_power"),
+			recordCell(g, "current_power_limit"),
 			recordCell(g, "temperature"),
 			pcieLinkCell(g, "pcie_gen_max", "pcie_link_width_max"),
 			pcieLinkCell(g, "pcie_gen_current", "pcie_link_width_current"),
-			displayStatus("ecc_status", recordCell(g, "ecc_status")),
+			recordCell(g, "ecc_status"),
 			recordCell(g, "vbios_version"),
 			recordCell(g, "image_version"),
 		})
 	}
-	writeTable(w, []string{"GPU ID", "Bus ID", "型号", "架构", "序列号", "显存", "当前功耗", "功耗上限", "温度 (°C)", "PCIe 最大", "PCIe 当前", "ECC", "VBIOS 版本", "镜像版本"}, rows)
+	writeTable(w, []string{"GPU ID", "Bus ID", "型号", "架构", "序列号", "显存", "当前功耗", "当前最大功耗", "温度 (°C)", "PCIe 最大", "PCIe 当前", "ECC", "VBIOS 版本", "镜像版本"}, rows)
 }
 
 // pcieLinkCell 把 PCIe 代际与链路宽度合并成一格（如 "Gen 5 x8"）；任一字段缺失时显示 "-"。
@@ -767,7 +779,7 @@ func renderECC(w io.Writer, gpus []contract.Record) {
 		row[0] = strings.Repeat("  ", tr.indent) + tr.label
 		if tr.key != "" {
 			for i, g := range gpus {
-				row[i+1] = displayStatus(tr.key, recordCell(g, tr.key))
+				row[i+1] = recordCell(g, tr.key)
 			}
 		}
 		rows = append(rows, row)

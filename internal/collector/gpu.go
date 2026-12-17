@@ -90,6 +90,7 @@ func gpuRowRecord(row []string, rowNum int) contract.Record {
 		"temperature":             contract.NewMeasurement(strings.TrimSpace(temperature), "", "real", contract.StatusOK, ""),
 		"vbios_version":           gpuTextMeasurement(vbios, "nvidia-smi 未返回 vbios_version"),
 		"ecc_status":              contract.NewMeasurement(normalizeECC(ecc), "", "real", contract.StatusOK, ""),
+		"architecture":            contract.NewMeasurement(nil, "", "real", contract.StatusUnknown, "未采集 nvidia-smi -q"),
 		"image_version":           contract.NewMeasurement(nil, "", "real", contract.StatusUnknown, "未采集 nvidia-smi -q"),
 		"pcie_info":               contract.NewMeasurement(nil, "", "real", contract.StatusUnknown, "未采集 nvidia-smi -q"),
 		"pcie_gen_max":            contract.NewMeasurement(nil, "", "real", contract.StatusUnknown, "未采集 nvidia-smi -q"),
@@ -261,6 +262,7 @@ func applyGPUQBlocks(gpus []contract.Record, blocks []gpuQBlock) {
 			d[k] = v
 		}
 		d["image_version"] = qNestedMeasurement(text, "Inforom Version", "Image Version")
+		fillMissingFromQ(d, "architecture", "Product Architecture", text)
 		fillMissingFromQ(d, "serial", "Serial Number", text)
 		fillMissingFromQ(d, "vbios_version", "VBIOS Version", text)
 		fillMissingFromQ(d, "max_power", "Max Power Limit", text)
@@ -657,6 +659,7 @@ func (g GPU) mockModule() *contract.Module {
 	rec := contract.Record{
 		"index":                   contract.NewMeasurement(0, "", "mock", contract.StatusOK, ""),
 		"model":                   contract.NewMeasurement("Mock GPU Model", "", "mock", contract.StatusOK, ""),
+		"architecture":            contract.NewMeasurement("Blackwell", "", "mock", contract.StatusOK, ""),
 		"pci_bus_id":              contract.NewMeasurement("00000000:01:00.0", "", "mock", contract.StatusOK, ""),
 		"serial":                  contract.NewMeasurement("MOCK-SERIAL-0", "", "mock", contract.StatusOK, ""),
 		"memory":                  contract.NewMeasurement("16311 MiB", "", "mock", contract.StatusOK, ""),

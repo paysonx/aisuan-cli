@@ -216,6 +216,7 @@ func TestApplyGPUQBlocksMatchesByBusID(t *testing.T) {
 		{"pcie_gen_current", "5", "4"},
 		{"pcie_link_width_max", "8x", "16x"},
 		{"pcie_link_width_current", "8x", "16x"},
+		{"architecture", "Blackwell", "Blackwell"},
 		{"image_version", "G005.0000.98.01", "G005.0000.98.02"},
 	}
 	for _, w := range wantSplit {

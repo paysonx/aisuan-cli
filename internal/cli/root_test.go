@@ -160,7 +160,7 @@ func TestChineseMockTables(t *testing.T) {
 		"\x1b[1;93m══════ 电源信息（PSU）══════\x1b[0m",
 		"\x1b[1;93m══════ 阵列卡信息（RAID）══════\x1b[0m",
 	)
-	tablesPerModule := []int{1, 1, 2, 4, 1, 1, 3, 1, 3}
+	tablesPerModule := []int{1, 1, 2, 3, 1, 1, 3, 1, 3}
 	modules := strings.Split(stripANSI(out), "══════ ")
 	if len(modules)-1 != len(tablesPerModule) {
 		t.Fatalf("found %d modules, want %d", len(modules)-1, len(tablesPerModule))
@@ -204,13 +204,23 @@ func TestGPUSubcommandSections(t *testing.T) {
 	cases := []struct {
 		section string
 		want    []string
-		forbid  string
+		// styled 为每个分区：标题后紧跟的若干命令行。
+		styled [][]string
+		forbid string
 	}{
-		{"info", []string{"── 基本信息 ──", "$ nvidia-smi --query-gpu=", "── PCIe 链路信息 ──", "$ nvidia-smi -q"}, "$ nvidia-smi -q -d ECC"},
-		{"ecc", []string{"── ECC 错误统计 ──", "$ nvidia-smi -q -d ECC"}, "$ nvidia-smi topo -m"},
-		{"nvlink", []string{"── NVLink 链路状态 ──", "$ nvidia-smi nvlink --status"}, "$ nvidia-smi topo -p2p p"},
-		{"topo", []string{"── GPU 互联拓扑 ──", "$ nvidia-smi topo -m"}, "$ nvidia-smi nvlink --status"},
-		{"p2p", []string{"── PCIe P2P 通信矩阵 ──", "$ nvidia-smi topo -p2p p", "── NVLink P2P 通信矩阵 ──", "$ nvidia-smi topo -p2p n"}, "$ nvidia-smi -q -d ECC"},
+		{"info", []string{"── GPU 基本信息 ──", "$ nvidia-smi --query-gpu=", "$ nvidia-smi -q"},
+			[][]string{{"── GPU 基本信息 ──", "$ nvidia-smi --query-gpu=index,name,pci.bus_id,serial,memory.total,power.draw,power.max_limit,temperature.gpu,vbios_version,ecc.mode.current --format=csv,noheader", "$ nvidia-smi -q"}}, "$ nvidia-smi -q -d ECC"},
+		{"ecc", []string{"── ECC 错误统计 ──", "$ nvidia-smi -q -d ECC"},
+			[][]string{{"── ECC 错误统计 ──", "$ nvidia-smi -q -d ECC"}}, "$ nvidia-smi topo -m"},
+		{"nvlink", []string{"── NVLink 链路状态 ──", "$ nvidia-smi nvlink --status"},
+			[][]string{{"── NVLink 链路状态 ──", "$ nvidia-smi nvlink --status"}}, "$ nvidia-smi topo -p2p p"},
+		{"topo", []string{"── GPU 互联拓扑 ──", "$ nvidia-smi topo -m"},
+			[][]string{{"── GPU 互联拓扑 ──", "$ nvidia-smi topo -m"}}, "$ nvidia-smi nvlink --status"},
+		{"p2p", []string{"── PCIe P2P 通信矩阵 ──", "$ nvidia-smi topo -p2p p", "── NVLink P2P 通信矩阵 ──", "$ nvidia-smi topo -p2p n"},
+			[][]string{
+				{"── PCIe P2P 通信矩阵 ──", "$ nvidia-smi topo -p2p p"},
+				{"── NVLink P2P 通信矩阵 ──", "$ nvidia-smi topo -p2p n"},
+			}, "$ nvidia-smi -q -d ECC"},
 	}
 	for _, c := range cases {
 		t.Run(c.section, func(t *testing.T) {
@@ -227,11 +237,15 @@ func TestGPUSubcommandSections(t *testing.T) {
 			if moduleLine != fullModuleLine || !strings.Contains(full, body) {
 				t.Errorf("gpu %s differs from the matching section of --gpu:\n%s", c.section, out)
 			}
-			for i := 0; i < len(c.want); i += 2 {
-				hasInOrder(t, out, "\x1b[1;96m"+c.want[i]+"\x1b[0m\n\x1b[90m$ "+strings.TrimPrefix(c.want[i+1], "$ "))
-				if strings.Contains(out, "原始命令") {
-					t.Errorf("gpu %s output should not contain 原始命令:\n%s", c.section, out)
+			for _, group := range c.styled {
+				want := "\x1b[1;96m" + group[0] + "\x1b[0m\n"
+				for _, command := range group[1:] {
+					want += "\x1b[90m" + command + "\x1b[0m\n"
 				}
+				hasInOrder(t, out, want)
+			}
+			if strings.Contains(out, "原始命令") {
+				t.Errorf("gpu %s output should not contain 原始命令:\n%s", c.section, out)
 			}
 		})
 	}
@@ -283,7 +297,7 @@ func TestGPUSubcommandJSONFiltersBySection(t *testing.T) {
 	}
 	infoGPU := firstGPUJSONRecord(t, infoReport)
 	eccGPU := firstGPUJSONRecord(t, eccReport)
-	for _, key := range []string{"serial", "vbios_version", "image_version", "pcie_gen_max"} {
+	for _, key := range []string{"architecture", "serial", "vbios_version", "image_version", "pcie_gen_max"} {
 		if _, ok := infoGPU[key]; !ok {
 			t.Errorf("gpu info --json missing %q", key)
 		}

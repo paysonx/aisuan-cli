@@ -53,9 +53,11 @@ func writeSection(w io.Writer, title string) {
 	fmt.Fprintf(w, "%s── %s ──%s\n", sectionStyle, title, resetStyle)
 }
 
-func writeGPUSection(w io.Writer, title, command string) {
+func writeGPUSection(w io.Writer, title string, commands ...string) {
 	writeSection(w, title)
-	fmt.Fprintf(w, "%s$ %s%s\n", commandStyle, command, resetStyle)
+	for _, command := range commands {
+		fmt.Fprintf(w, "%s$ %s%s\n", commandStyle, command, resetStyle)
+	}
 }
 
 type statusDisplay struct {

@@ -607,39 +607,41 @@ func renderGPUSection(w io.Writer, section string, data map[string]any) {
 	}
 }
 
+// renderGPUInfo 把 query-gpu 的基础信息与 nvidia-smi -q 的 PCIe 链路信息合并成一张表：
+// 每张 GPU 一行，两条采集命令都列在表格上方。
 func renderGPUInfo(w io.Writer, gpus []contract.Record) {
-	writeGPUSection(w, "基本信息", "nvidia-smi --query-gpu=index,name,pci.bus_id,serial,memory.total,power.draw,power.max_limit,temperature.gpu,vbios_version,ecc.mode.current --format=csv,noheader")
+	writeGPUSection(w, "GPU 基本信息",
+		"nvidia-smi --query-gpu=index,name,pci.bus_id,serial,memory.total,power.draw,power.max_limit,temperature.gpu,vbios_version,ecc.mode.current --format=csv,noheader",
+		"nvidia-smi -q")
 	rows := make([][]string, 0, len(gpus))
 	for _, g := range gpus {
 		rows = append(rows, []string{
 			recordCell(g, "index"),
 			shortPCIBusID(recordCell(g, "pci_bus_id")),
 			recordCell(g, "model"),
+			recordCell(g, "architecture"),
 			recordCell(g, "serial"),
 			recordCell(g, "memory"),
 			recordCell(g, "power"),
 			recordCell(g, "max_power"),
 			recordCell(g, "temperature"),
+			pcieLinkCell(g, "pcie_gen_max", "pcie_link_width_max"),
+			pcieLinkCell(g, "pcie_gen_current", "pcie_link_width_current"),
+			displayStatus("ecc_status", recordCell(g, "ecc_status")),
 			recordCell(g, "vbios_version"),
 			recordCell(g, "image_version"),
-			displayStatus("ecc_status", recordCell(g, "ecc_status")),
 		})
 	}
-	writeTable(w, []string{"GPU ID", "Bus ID", "型号", "序列号", "显存容量", "当前功耗", "功耗上限", "温度 (°C)", "VBIOS 版本", "镜像版本", "ECC 状态"}, rows)
+	writeTable(w, []string{"GPU ID", "Bus ID", "型号", "架构", "序列号", "显存", "功耗", "功耗上限", "温度 (°C)", "PCIe 最大", "PCIe 当前", "ECC", "VBIOS 版本", "镜像版本"}, rows)
+}
 
-	fmt.Fprintln(w)
-	writeGPUSection(w, "PCIe 链路信息", "nvidia-smi -q")
-	qRows := make([][]string, 0, len(gpus))
-	for _, g := range gpus {
-		qRows = append(qRows, []string{
-			recordCell(g, "index"),
-			recordCell(g, "pcie_gen_max"),
-			recordCell(g, "pcie_gen_current"),
-			recordCell(g, "pcie_link_width_max"),
-			recordCell(g, "pcie_link_width_current"),
-		})
+// pcieLinkCell 把 PCIe 代际与链路宽度合并成一格（如 "Gen 5 x8"）；任一字段缺失时显示 "-"。
+func pcieLinkCell(rec contract.Record, genKey, widthKey string) string {
+	gen, width := recordCell(rec, genKey), recordCell(rec, widthKey)
+	if gen == "-" || width == "-" {
+		return "-"
 	}
-	writeTable(w, []string{"GPU ID", "PCIe 最高代际", "PCIe 当前代际", "链路最大宽度", "链路当前宽度"}, qRows)
+	return "Gen " + gen + " x" + strings.TrimSuffix(width, "x")
 }
 
 // shortPCIBusID 去掉 PCI 地址中全 0 的 domain 前缀（如 00000000:01:00.0 -> 01:00.0）。

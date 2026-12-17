@@ -215,8 +215,14 @@ func TestRenderGPUTablesAndTopology(t *testing.T) {
 			t.Errorf("gpu output missing command %q:\n%s", want, out)
 		}
 	}
-	hasInOrder(t, out, "GPU ID", "Bus ID", "型号", "序列号", "显存容量", "当前功耗", "功耗上限", "温度 (°C)", "VBIOS 版本", "镜像版本", "ECC 状态")
-	hasInOrder(t, out, "GPU ID", "PCIe 最高代际", "PCIe 当前代际", "链路最大宽度", "链路当前宽度")
+	hasInOrder(t, out, "── GPU 基本信息 ──", "$ nvidia-smi --query-gpu=", "$ nvidia-smi -q")
+	hasInOrder(t, out, "GPU ID", "Bus ID", "型号", "架构", "序列号", "显存", "功耗", "功耗上限", "温度 (°C)", "PCIe 最大", "PCIe 当前", "ECC", "VBIOS 版本", "镜像版本")
+	hasInOrder(t, out, "Gen 5 x8", "Gen 5 x16", "Gen 4 x16")
+	for _, old := range []string{"── PCIe 链路信息 ──", "PCIe 最高代际", "链路最大宽度"} {
+		if strings.Contains(out, old) {
+			t.Errorf("gpu info should merge the PCIe table into one table, found %q:\n%s", old, out)
+		}
+	}
 	hasInOrder(t, out, "ECC 参数", "GPU0 01:00.0", "GPU1 02:00.0")
 	for _, want := range []string{"200.00 W", "250.00 W", "98.06.4E.40.88", "98.06.4E.40.89",
 		"G005.0000.98.01", "G005.0000.98.02"} {
@@ -301,8 +307,8 @@ func TestRenderGPUSections(t *testing.T) {
 	}{
 		{
 			section: "info",
-			want:    []string{"$ nvidia-smi --query-gpu=", "$ nvidia-smi -q", "GPU ID", "Bus ID", "PCIe 最高代际", "序列号", "VBIOS 版本", "镜像版本"},
-			forbid:  []string{"$ nvidia-smi -q -d ECC", "$ nvidia-smi nvlink --status", "$ nvidia-smi topo -m"},
+			want:    []string{"$ nvidia-smi --query-gpu=", "$ nvidia-smi -q", "GPU ID", "Bus ID", "序列号", "PCIe 最大", "PCIe 当前", "VBIOS 版本", "镜像版本", "Gen 5 x8"},
+			forbid:  []string{"$ nvidia-smi -q -d ECC", "$ nvidia-smi nvlink --status", "$ nvidia-smi topo -m", "── PCIe 链路信息 ──"},
 		},
 		{
 			section: "ecc",

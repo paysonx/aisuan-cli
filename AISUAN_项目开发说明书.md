@@ -152,7 +152,7 @@ aisuan/
 
 | 模块 | 字段（`--<模块>`） | 备注 |
 | :--- | :--- | :--- |
-| CPU | cpus(socket / model / cores / threads / max_clock_mhz / min_clock_mhz) / model / sockets / cores / threads / max_clock_mhz / min_clock_mhz | 按插槽列出 CPU，双路服务器只安装一颗时也保留空插槽占位行；规格来自 lscpu，插槽列表来自 `dmidecode -t 4` |
+| CPU | cpus(socket / model / cores / threads / logical_threads / max_clock_mhz / min_clock_mhz) / model / sockets / cores / threads / total_cores / total_threads / max_clock_mhz / min_clock_mhz | 按插槽列出 CPU，双路服务器只安装一颗时也保留空插槽占位行；规格来自 lscpu，插槽列表来自 `dmidecode -t 4`；`logical_threads` 为每路线程数（cores × threads），`total_cores` / `total_threads` 汇总已安装插槽 |
 | 内存 | dimms(slot / type / capacity / speed / part_number / serial / vendor) / total_modules / total_capacity | 槽位分布与单条信息 |
 | 磁盘 | name / model / capacity / serial / interface / firmware / power_on_hours / temperature / smart_errors | SMART 报错单独列出 |
 | 网卡 | interfaces(name / link_speed / serial / pcie_bandwidth / pcie_speed) / pci_nics(pci_address / model / vendor / interface / link_speed) / cx_count / cx_function_count | 统计 Mellanox ConnectX 数量 |

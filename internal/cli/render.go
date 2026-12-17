@@ -463,7 +463,7 @@ func renderCPU(w io.Writer, data map[string]any) {
 			recordCell(c, "socket"),
 			recordCell(c, "model"),
 			recordCell(c, "cores"),
-			recordCell(c, "threads"),
+			recordCell(c, "logical_threads"),
 			recordCell(c, "max_clock_mhz"),
 			recordCell(c, "min_clock_mhz"),
 		})
@@ -473,14 +473,19 @@ func renderCPU(w io.Writer, data map[string]any) {
 			"-",
 			dataCell(data, "model"),
 			dataCell(data, "cores"),
-			dataCell(data, "threads"),
+			dataCell(data, "total_threads"),
 			dataCell(data, "max_clock_mhz"),
 			dataCell(data, "min_clock_mhz"),
 		})
 	}
-	writeTable(w,
-		[]string{"插槽", "处理器型号", "每路核心数", "每核线程数", "最高频率 (MHz)", "最低频率 (MHz)"},
+	writeTableWithFooters(w,
+		[]string{"插槽", "处理器型号", "每路核心数", "每路线程数", "最高频率 (MHz)", "最低频率 (MHz)"},
 		rows,
+		[][]string{
+			{"插槽数", dataCell(data, "sockets")},
+			{"总核心数", dataCell(data, "total_cores")},
+			{"总线程数", dataCell(data, "total_threads")},
+		},
 	)
 }
 

@@ -58,6 +58,7 @@ func parseCPUs(lscpuOut, processorOut string) *contract.Module {
 		"max_clock_mhz": floatMeasurement(entries["CPU max MHz:"]),
 		"min_clock_mhz": floatMeasurement(entries["CPU min MHz:"]),
 	}
+	baseLogicalThreads := cpuLogicalThreads(base["cores"], base["threads"])
 	socketsM := intMeasurement(entries["Socket(s):"])
 	installed := 0
 	if socketsM.Status == contract.StatusOK {
@@ -83,12 +84,13 @@ func parseCPUs(lscpuOut, processorOut string) *contract.Module {
 		if s.populated {
 			populatedCount++
 			cpus = append(cpus, contract.Record{
-				"socket":        contract.NewMeasurement(name, "", "real", contract.StatusOK, ""),
-				"model":         base["model"],
-				"cores":         base["cores"],
-				"threads":       base["threads"],
-				"max_clock_mhz": base["max_clock_mhz"],
-				"min_clock_mhz": base["min_clock_mhz"],
+				"socket":          contract.NewMeasurement(name, "", "real", contract.StatusOK, ""),
+				"model":           base["model"],
+				"cores":           base["cores"],
+				"threads":         base["threads"],
+				"logical_threads": baseLogicalThreads,
+				"max_clock_mhz":   base["max_clock_mhz"],
+				"min_clock_mhz":   base["min_clock_mhz"],
 			})
 			continue
 		}
@@ -96,15 +98,17 @@ func parseCPUs(lscpuOut, processorOut string) *contract.Module {
 			return contract.NewMeasurement(nil, "", "real", contract.StatusUnknown, "未安装")
 		}
 		cpus = append(cpus, contract.Record{
-			"socket":        contract.NewMeasurement(name, "", "real", contract.StatusOK, ""),
-			"model":         empty(),
-			"cores":         empty(),
-			"threads":       empty(),
-			"max_clock_mhz": empty(),
-			"min_clock_mhz": empty(),
+			"socket":          contract.NewMeasurement(name, "", "real", contract.StatusOK, ""),
+			"model":           empty(),
+			"cores":           empty(),
+			"threads":         empty(),
+			"logical_threads": empty(),
+			"max_clock_mhz":   empty(),
+			"min_clock_mhz":   empty(),
 		})
 	}
 
+	totalCores, totalThreads := cpuTotalMeasurements(populatedCount, base["cores"], base["threads"], "real")
 	totalSockets := contract.NewMeasurement(len(cpus), "", "real", contract.StatusOK, "")
 	status := contract.ModuleOK
 	if populatedCount == 0 {
@@ -118,6 +122,8 @@ func parseCPUs(lscpuOut, processorOut string) *contract.Module {
 			"sockets":       totalSockets,
 			"cores":         base["cores"],
 			"threads":       base["threads"],
+			"total_cores":   totalCores,
+			"total_threads": totalThreads,
 			"max_clock_mhz": base["max_clock_mhz"],
 			"min_clock_mhz": base["min_clock_mhz"],
 		},
@@ -166,6 +172,41 @@ func parseProcessorSockets(out string) []processorSocket {
 	return sockets
 }
 
+// measurementIntValue 读取状态为 ok 的整数 Measurement。
+func measurementIntValue(m contract.Measurement) (int, bool) {
+	if m.Status != contract.StatusOK {
+		return 0, false
+	}
+	v, ok := m.Value.(int)
+	return v, ok
+}
+
+// cpuLogicalThreads 计算每路 CPU 的逻辑线程数（每路核心数 × 每核线程数）。
+func cpuLogicalThreads(cores, threads contract.Measurement) contract.Measurement {
+	c, ok1 := measurementIntValue(cores)
+	t, ok2 := measurementIntValue(threads)
+	if !ok1 || !ok2 {
+		return contract.NewMeasurement(nil, "", cores.Source, contract.StatusUnknown, "核心数或线程数缺失")
+	}
+	return contract.NewMeasurement(c*t, "", cores.Source, contract.StatusOK, "")
+}
+
+// cpuTotalMeasurements 按已安装 CPU 数量计算总核心数和总线程数。
+func cpuTotalMeasurements(populated int, cores, threads contract.Measurement, source string) (contract.Measurement, contract.Measurement) {
+	c, ok1 := measurementIntValue(cores)
+	t, ok2 := measurementIntValue(threads)
+	if populated == 0 {
+		unknown := contract.NewMeasurement(nil, "", source, contract.StatusUnknown, "未安装")
+		return unknown, unknown
+	}
+	if !ok1 || !ok2 {
+		unknown := contract.NewMeasurement(nil, "", source, contract.StatusUnknown, "核心数或线程数缺失")
+		return unknown, unknown
+	}
+	return contract.NewMeasurement(c*populated, "", source, contract.StatusOK, ""),
+		contract.NewMeasurement(c*t*populated, "", source, contract.StatusOK, "")
+}
+
 // strMeasurement 把 lscpu 的字符串字段封装为 Measurement。
 func strMeasurement(v string) contract.Measurement {
 	if v == "" {
@@ -202,12 +243,13 @@ func floatMeasurement(v string) contract.Measurement {
 func cpuMockModule() *contract.Module {
 	cpu := func(socket string) contract.Record {
 		return contract.Record{
-			"socket":        contract.NewMeasurement(socket, "", "mock", contract.StatusOK, ""),
-			"model":         contract.NewMeasurement("Mock CPU Model", "", "mock", contract.StatusOK, ""),
-			"cores":         contract.NewMeasurement(8, "", "mock", contract.StatusOK, ""),
-			"threads":       contract.NewMeasurement(2, "", "mock", contract.StatusOK, ""),
-			"max_clock_mhz": contract.NewMeasurement(4200.0, "", "mock", contract.StatusOK, ""),
-			"min_clock_mhz": contract.NewMeasurement(800.0, "", "mock", contract.StatusOK, ""),
+			"socket":          contract.NewMeasurement(socket, "", "mock", contract.StatusOK, ""),
+			"model":           contract.NewMeasurement("Mock CPU Model", "", "mock", contract.StatusOK, ""),
+			"cores":           contract.NewMeasurement(8, "", "mock", contract.StatusOK, ""),
+			"threads":         contract.NewMeasurement(2, "", "mock", contract.StatusOK, ""),
+			"logical_threads": contract.NewMeasurement(16, "", "mock", contract.StatusOK, ""),
+			"max_clock_mhz":   contract.NewMeasurement(4200.0, "", "mock", contract.StatusOK, ""),
+			"min_clock_mhz":   contract.NewMeasurement(800.0, "", "mock", contract.StatusOK, ""),
 		}
 	}
 	return &contract.Module{
@@ -218,6 +260,8 @@ func cpuMockModule() *contract.Module {
 			"sockets":       contract.NewMeasurement(2, "", "mock", contract.StatusOK, ""),
 			"cores":         contract.NewMeasurement(8, "", "mock", contract.StatusOK, ""),
 			"threads":       contract.NewMeasurement(2, "", "mock", contract.StatusOK, ""),
+			"total_cores":   contract.NewMeasurement(16, "", "mock", contract.StatusOK, ""),
+			"total_threads": contract.NewMeasurement(32, "", "mock", contract.StatusOK, ""),
 			"max_clock_mhz": contract.NewMeasurement(4200.0, "", "mock", contract.StatusOK, ""),
 			"min_clock_mhz": contract.NewMeasurement(800.0, "", "mock", contract.StatusOK, ""),
 		},

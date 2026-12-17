@@ -62,6 +62,15 @@ func TestParseLscpu(t *testing.T) {
 	if got := cpus[0]["model"].Value; got != "AMD Ryzen 9 9950X3D 16-Core Processor" {
 		t.Errorf("cpus[0].model = %v, want lscpu model", got)
 	}
+	if got := cpus[0]["logical_threads"].Value; got != 32 {
+		t.Errorf("cpus[0].logical_threads = %v, want 32", got)
+	}
+	if got := mod.Data["total_cores"].(contract.Measurement).Value; got != 16 {
+		t.Errorf("total_cores = %v, want 16", got)
+	}
+	if got := mod.Data["total_threads"].(contract.Measurement).Value; got != 32 {
+		t.Errorf("total_threads = %v, want 32", got)
+	}
 }
 
 func TestParseCPUsDualSocketOneInstalled(t *testing.T) {
@@ -95,6 +104,12 @@ func TestParseCPUsDualSocketOneInstalled(t *testing.T) {
 	secondModel := cpus[1]["model"]
 	if secondModel.Status != contract.StatusUnknown || secondModel.Value != nil {
 		t.Errorf("cpus[1].model = %+v, want unknown with nil value", secondModel)
+	}
+	if got := mod.Data["total_cores"].(contract.Measurement).Value; got != 16 {
+		t.Errorf("total_cores = %v, want 16 (only installed socket)", got)
+	}
+	if got := mod.Data["total_threads"].(contract.Measurement).Value; got != 32 {
+		t.Errorf("total_threads = %v, want 32 (only installed socket)", got)
 	}
 }
 
@@ -137,12 +152,21 @@ func TestCPUMock(t *testing.T) {
 		if cpu["cores"].Value != 8 || cpu["threads"].Value != 2 {
 			t.Errorf("mock cpus[%d] cores/threads = %v/%v, want 8/2", i, cpu["cores"].Value, cpu["threads"].Value)
 		}
+		if cpu["logical_threads"].Value != 16 {
+			t.Errorf("mock cpus[%d].logical_threads = %v, want 16", i, cpu["logical_threads"].Value)
+		}
 		if cpu["max_clock_mhz"].Value != 4200.0 || cpu["min_clock_mhz"].Value != 800.0 {
 			t.Errorf("mock cpus[%d] clock = %v/%v, want 4200/800", i, cpu["max_clock_mhz"].Value, cpu["min_clock_mhz"].Value)
 		}
 	}
 	if got := mod.Data["sockets"].(contract.Measurement).Value; got != 2 {
 		t.Errorf("mock sockets = %v, want 2", got)
+	}
+	if got := mod.Data["total_cores"].(contract.Measurement).Value; got != 16 {
+		t.Errorf("mock total_cores = %v, want 16", got)
+	}
+	if got := mod.Data["total_threads"].(contract.Measurement).Value; got != 32 {
+		t.Errorf("mock total_threads = %v, want 32", got)
 	}
 
 	maxClock := mod.Data["max_clock_mhz"].(contract.Measurement)

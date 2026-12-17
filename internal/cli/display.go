@@ -87,9 +87,6 @@ var (
 		"ecc_unrepairable_memory":               yesNo,
 		"psu_plugged":                           yesNo,
 		"psu_hot_replaceable":                   yesNo,
-		"dimm_vendor": {
-			"Unknown": {contract.StatusUnknown.Label(), statusWarnStyle},
-		},
 		"psu_status": {
 			"Present, OK":           {"在位，正常", statusOKStyle},
 			"Present, Non-critical": {"在位，非严重告警", statusWarnStyle},

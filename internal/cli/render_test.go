@@ -457,6 +457,47 @@ func TestRenderMemoryTotalsInSameTable(t *testing.T) {
 	}
 }
 
+func TestRenderMemoryColumnsAndReadings(t *testing.T) {
+	mod := &contract.Module{
+		Status: contract.ModuleOK,
+		Data: map[string]any{
+			"dimms": []contract.Record{
+				{
+					"slot":             contract.NewMeasurement("DIMMA1", "", "real", contract.StatusOK, ""),
+					"serial":           contract.NewMeasurement("SN1", "", "real", contract.StatusOK, ""),
+					"part_number":      contract.NewMeasurement("PN1", "", "real", contract.StatusOK, ""),
+					"type":             contract.NewMeasurement("DDR5", "", "real", contract.StatusOK, ""),
+					"capacity":         contract.NewMeasurement(48.0, "GB", "real", contract.StatusOK, ""),
+					"configured_speed": contract.NewMeasurement("4800 MT/s", "", "real", contract.StatusOK, ""),
+					"speed":            contract.NewMeasurement("5600 MT/s", "", "real", contract.StatusOK, ""),
+					"vendor":           contract.NewMeasurement("Unknown", "", "real", contract.StatusOK, ""),
+				},
+				{
+					"slot":             contract.NewMeasurement("DIMMB1", "", "real", contract.StatusOK, ""),
+					"serial":           contract.NewMeasurement("SN2", "", "real", contract.StatusOK, ""),
+					"part_number":      contract.NewMeasurement("PN2", "", "real", contract.StatusOK, ""),
+					"type":             contract.NewMeasurement("DDR5", "", "real", contract.StatusOK, ""),
+					"capacity":         contract.NewMeasurement(48.0, "GB", "real", contract.StatusOK, ""),
+					"configured_speed": contract.NewMeasurement("4800 MT/s", "", "real", contract.StatusOK, ""),
+					"speed":            contract.NewMeasurement("5600 MT/s", "", "real", contract.StatusOK, ""),
+					"vendor":           contract.NewMeasurement("Unknown", "", "real", contract.StatusOK, ""),
+				},
+			},
+		},
+	}
+	out := renderOne(t, "memory", mod)
+	hasInOrder(t, out, "槽位", "序列号", "物料号", "类型", "容量", "当前频率", "最大频率", "厂商", "内存条读数")
+	hasInOrder(t, out, "DIMMA1", "SN1", "PN1", "DDR5", "48 GB", "4800 MT/s", "5600 MT/s", "Unknown", "1", "DIMMB1", "SN2", "PN2", "2")
+	for _, old := range []string{"插槽", "部件编号", "速率"} {
+		if strings.Contains(out, old) {
+			t.Errorf("memory output should not contain old header %q:\n%s", old, out)
+		}
+	}
+	if strings.Contains(out, "\x1b[33m未知\x1b[0m") {
+		t.Errorf("memory vendor should show raw value without mapping:\n%s", out)
+	}
+}
+
 func TestWriteTableBoxStyle(t *testing.T) {
 	var buf bytes.Buffer
 	writeTable(&buf, []string{"SLOT", "TYPE"}, [][]string{
@@ -627,7 +668,10 @@ func TestStatusIsolation(t *testing.T) {
 		{"slot": value("DIMM3"), "vendor": contract.NewMeasurement(nil, "", "mock", contract.StatusUnknown, "未安装")},
 	}}
 	out = renderOne(t, "memory", &contract.Module{Status: contract.ModuleOK, Data: memory})
-	hasInOrder(t, out, "DIMM1", "│ Unknown ", "\x1b[33m未知\x1b[0m", "DIMM2", "│ Unknown Electronics ", "DIMM3", "│ - ")
+	hasInOrder(t, out, "DIMM1", "│ Unknown ", "│ Unknown ", "DIMM2", "│ Unknown Electronics ", "DIMM3", "│ - ")
+	if strings.Contains(out, "\x1b[33m未知\x1b[0m") {
+		t.Errorf("memory vendor should not be mapped to 未知:\n%s", out)
+	}
 }
 
 func TestModuleWarnings(t *testing.T) {

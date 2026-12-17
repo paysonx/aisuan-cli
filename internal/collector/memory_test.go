@@ -72,3 +72,20 @@ func TestParseDmidecodeMemoryEmpty(t *testing.T) {
 		t.Errorf("total_modules = %v, want 0", totalModules.Value)
 	}
 }
+
+func TestParseDmidecodeMemorySpeedFields(t *testing.T) {
+	out := "Memory Device\n" +
+		"\tSize: 48 GB\n" +
+		"\tLocator: DIMMA1\n" +
+		"\tType: DDR5\n" +
+		"\tSpeed: 5600 MT/s\n" +
+		"\tConfigured Memory Speed: 4800 MT/s\n"
+	mod := parseDmidecodeMemory(out)
+	dimms := mod.Data["dimms"].([]contract.Record)
+	if got := dimms[0]["speed"].Value; got != "5600 MT/s" {
+		t.Errorf("max speed = %v, want 5600 MT/s", got)
+	}
+	if got := dimms[0]["configured_speed"].Value; got != "4800 MT/s" {
+		t.Errorf("configured_speed = %v, want 4800 MT/s", got)
+	}
+}

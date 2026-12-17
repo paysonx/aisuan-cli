@@ -5,6 +5,7 @@ import (
 	"io"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
 	"aisuan/internal/contract"
@@ -492,19 +493,21 @@ func renderCPU(w io.Writer, data map[string]any) {
 func renderMemory(w io.Writer, data map[string]any) {
 	dimms := dataRecordSlice(data, "dimms")
 	rows := make([][]string, 0, len(dimms))
-	for _, d := range dimms {
+	for i, d := range dimms {
 		rows = append(rows, []string{
 			recordCell(d, "slot"),
+			recordCell(d, "serial"),
+			recordCell(d, "part_number"),
 			recordCell(d, "type"),
 			recordUnitCell(d, "capacity"),
+			recordCell(d, "configured_speed"),
 			recordCell(d, "speed"),
-			recordCell(d, "part_number"),
-			recordCell(d, "serial"),
-			displayStatus("dimm_vendor", recordCell(d, "vendor")),
+			recordCell(d, "vendor"),
+			strconv.Itoa(i + 1),
 		})
 	}
 	writeTableWithFooters(w,
-		[]string{"插槽", "类型", "容量", "速率", "部件编号", "序列号", "厂商"},
+		[]string{"槽位", "序列号", "物料号", "类型", "容量", "当前频率", "最大频率", "厂商", "内存条读数"},
 		rows,
 		[][]string{
 			{"已安装条数", dataCell(data, "total_modules")},

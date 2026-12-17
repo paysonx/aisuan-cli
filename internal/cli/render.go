@@ -613,9 +613,9 @@ func renderGPUInfo(w io.Writer, gpus []contract.Record) {
 	for _, g := range gpus {
 		rows = append(rows, []string{
 			recordCell(g, "index"),
+			shortPCIBusID(recordCell(g, "pci_bus_id")),
 			recordCell(g, "model"),
 			recordCell(g, "serial"),
-			shortPCIBusID(recordCell(g, "pci_bus_id")),
 			recordCell(g, "memory"),
 			recordCell(g, "power"),
 			recordCell(g, "max_power"),
@@ -625,7 +625,7 @@ func renderGPUInfo(w io.Writer, gpus []contract.Record) {
 			displayStatus("ecc_status", recordCell(g, "ecc_status")),
 		})
 	}
-	writeTable(w, []string{"卡号", "型号", "序列号", "PCI 总线地址", "显存容量", "当前功耗", "功耗上限", "温度", "VBIOS 版本", "镜像版本", "ECC 状态"}, rows)
+	writeTable(w, []string{"GPU ID", "Bus ID", "型号", "序列号", "显存容量", "当前功耗", "功耗上限", "温度 (°C)", "VBIOS 版本", "镜像版本", "ECC 状态"}, rows)
 
 	fmt.Fprintln(w)
 	writeGPUSection(w, "PCIe 链路信息", "nvidia-smi -q")
@@ -639,7 +639,7 @@ func renderGPUInfo(w io.Writer, gpus []contract.Record) {
 			recordCell(g, "pcie_link_width_current"),
 		})
 	}
-	writeTable(w, []string{"卡号", "PCIe 最高代际", "PCIe 当前代际", "链路最大宽度", "链路当前宽度"}, qRows)
+	writeTable(w, []string{"GPU ID", "PCIe 最高代际", "PCIe 当前代际", "链路最大宽度", "链路当前宽度"}, qRows)
 }
 
 // shortPCIBusID 去掉 PCI 地址中全 0 的 domain 前缀（如 00000000:01:00.0 -> 01:00.0）。

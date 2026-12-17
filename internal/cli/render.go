@@ -632,7 +632,7 @@ func renderGPUInfo(w io.Writer, gpus []contract.Record) {
 			recordCell(g, "image_version"),
 		})
 	}
-	writeTable(w, []string{"GPU ID", "Bus ID", "型号", "架构", "序列号", "显存", "功耗", "功耗上限", "温度 (°C)", "PCIe 最大", "PCIe 当前", "ECC", "VBIOS 版本", "镜像版本"}, rows)
+	writeTable(w, []string{"GPU ID", "Bus ID", "型号", "架构", "序列号", "显存", "当前功耗", "功耗上限", "温度 (°C)", "PCIe 最大", "PCIe 当前", "ECC", "VBIOS 版本", "镜像版本"}, rows)
 }
 
 // pcieLinkCell 把 PCIe 代际与链路宽度合并成一格（如 "Gen 5 x8"）；任一字段缺失时显示 "-"。

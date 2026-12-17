@@ -216,7 +216,7 @@ func TestRenderGPUTablesAndTopology(t *testing.T) {
 		}
 	}
 	hasInOrder(t, out, "── GPU 基本信息 ──", "$ nvidia-smi --query-gpu=", "$ nvidia-smi -q")
-	hasInOrder(t, out, "GPU ID", "Bus ID", "型号", "架构", "序列号", "显存", "功耗", "功耗上限", "温度 (°C)", "PCIe 最大", "PCIe 当前", "ECC", "VBIOS 版本", "镜像版本")
+	hasInOrder(t, out, "GPU ID", "Bus ID", "型号", "架构", "序列号", "显存", "当前功耗", "功耗上限", "温度 (°C)", "PCIe 最大", "PCIe 当前", "ECC", "VBIOS 版本", "镜像版本")
 	hasInOrder(t, out, "Gen 5 x8", "Gen 5 x16", "Gen 4 x16")
 	for _, old := range []string{"── PCIe 链路信息 ──", "PCIe 最高代际", "链路最大宽度"} {
 		if strings.Contains(out, old) {

@@ -94,11 +94,6 @@ var (
 			"Not Present":           {"不在位", statusWarnStyle},
 			"Unknown":               {contract.StatusUnknown.Label(), statusWarnStyle},
 		},
-		"raid_health": {
-			"healthy":  {"健康（healthy）", statusOKStyle},
-			"degraded": {"降级（degraded）", statusWarnStyle},
-			"N/A":      {"不适用（N/A）", statusWarnStyle},
-		},
 		"tool_present": {
 			"yes": {"可用", statusOKStyle},
 			"no":  {contract.ModuleMissing.Label(), statusWarnStyle},

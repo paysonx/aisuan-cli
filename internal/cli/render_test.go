@@ -628,6 +628,22 @@ func TestDisplayStatus(t *testing.T) {
 	hasInOrder(t, tools.String(), "missing-tool", "\x1b[33m缺失\x1b[0m", "present-tool", "\x1b[32m可用\x1b[0m", "Enabled")
 }
 
+func TestRenderRAIDBasicInfoColumns(t *testing.T) {
+	data := map[string]any{
+		"controller_model":       contract.NewMeasurement("RAID Controller", "", "real", contract.StatusOK, ""),
+		"serial":                 contract.NewMeasurement("SN123", "", "real", contract.StatusOK, ""),
+		"firmware":               contract.NewMeasurement("1.2.3", "", "real", contract.StatusOK, ""),
+		"firmware_package_build": contract.NewMeasurement("4.5.6", "", "real", contract.StatusOK, ""),
+		"raid_level":             contract.NewMeasurement("RAID1", "", "real", contract.StatusOK, ""),
+		"health":                 contract.NewMeasurement("healthy", "", "real", contract.StatusOK, ""),
+	}
+	out := stripANSI(renderOne(t, "raid", &contract.Module{Status: contract.ModuleOK, Data: data}))
+	hasInOrder(t, out, "控制器型号", "序列号", "固件版本", "固件打包构建", "RAID 级别")
+	if strings.Contains(out, "健康状态") || strings.Contains(out, "healthy") {
+		t.Errorf("basic info should not show controller health column:\n%s", out)
+	}
+}
+
 func TestStatusIsolation(t *testing.T) {
 	value := func(v any) contract.Measurement {
 		return contract.NewMeasurement(v, "", "mock", contract.StatusOK, "")
@@ -712,7 +728,6 @@ func TestDisplayStatusMappings(t *testing.T) {
 		{"psu_status", "Not Present", "\x1b[33m不在位\x1b[0m"},
 		{"psu_status", "Present, Critical", "\x1b[31m在位，严重故障\x1b[0m"},
 		{"psu_status", "Present, Non-critical", "\x1b[33m在位，非严重告警\x1b[0m"},
-		{"raid_health", "degraded", "\x1b[33m降级（degraded）\x1b[0m"},
 		{"ecc_status", "Disabled", "已禁用"},
 		{"ecc_mode_current", "N/A", "\x1b[33m不适用\x1b[0m"},
 	} {

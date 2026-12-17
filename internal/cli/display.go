@@ -99,16 +99,6 @@ var (
 			"degraded": {"降级（degraded）", statusWarnStyle},
 			"N/A":      {"不适用（N/A）", statusWarnStyle},
 		},
-		"raid_state": {
-			"Optl":  {"最优（Optl）", statusOKStyle},
-			"Onln":  {"在线（Onln）", statusOKStyle},
-			"Dgrd":  {"降级（Dgrd）", statusWarnStyle},
-			"Pdgd":  {"部分降级（Pdgd）", statusWarnStyle},
-			"Rbld":  {"重建中（Rbld）", statusWarnStyle},
-			"Offln": {"离线（Offln）", statusErrorStyle},
-			"Msng":  {"缺失（Msng）", statusWarnStyle},
-			"Fld":   {"故障（Fld）", statusErrorStyle},
-		},
 		"tool_present": {
 			"yes": {"可用", statusOKStyle},
 			"no":  {contract.ModuleMissing.Label(), statusWarnStyle},

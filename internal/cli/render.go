@@ -532,12 +532,11 @@ func renderDisk(w io.Writer, data map[string]any) {
 			recordCell(d, "power_cycles"),
 			recordCell(d, "unsafe_shutdowns"),
 			recordUnitCell(d, "temperature"),
-			recordCell(d, "smart_errors"),
 			recordCell(d, "smart_test_result"),
 		})
 	}
 	writeTable(w,
-		[]string{"设备名", "型号", "序列号", "容量", "传输接口", "固件版本", "通电时间", "通电次数", "不正常关机次数", "温度", "SMART 错误数", "SMART 测试结果"},
+		[]string{"设备名", "型号", "序列号", "容量", "传输接口", "固件版本", "通电时间", "通电次数", "不正常关机次数", "温度", "SMART 测试结果"},
 		rows,
 	)
 }

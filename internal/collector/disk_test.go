@@ -68,8 +68,8 @@ func TestAttachSMART(t *testing.T) {
 	if d0["temperature"].Value != 32 {
 		t.Errorf("sda temperature = %v, want 32", d0["temperature"].Value)
 	}
-	if d0["smart_errors"].Value != 0 {
-		t.Errorf("sda smart_errors = %v, want 0", d0["smart_errors"].Value)
+	if _, ok := d0["smart_errors"]; ok {
+		t.Errorf("sda should not include smart_errors field")
 	}
 	if d0["power_on_hours"].Status != contract.StatusOK {
 		t.Errorf("sda power_on_hours status = %q, want ok", d0["power_on_hours"].Status)
@@ -102,9 +102,6 @@ func TestParseSMARTNVMe(t *testing.T) {
 	}
 	if info.temperature.Value != 27 {
 		t.Errorf("temperature = %v, want 27", info.temperature.Value)
-	}
-	if info.smartErrors.Value != 0 {
-		t.Errorf("smart_errors = %v, want 0", info.smartErrors.Value)
 	}
 	if info.smartTestResult.Value != "PASSED" {
 		t.Errorf("smart_test_result = %v, want PASSED", info.smartTestResult.Value)

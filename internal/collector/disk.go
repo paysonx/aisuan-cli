@@ -61,7 +61,6 @@ func parseDisks(lsblkJSON string) *contract.Module {
 			"power_cycles":      contract.NewMeasurement(nil, "", "real", contract.StatusUnknown, "未采集 SMART"),
 			"unsafe_shutdowns":  contract.NewMeasurement(nil, "", "real", contract.StatusUnknown, "未采集 SMART"),
 			"temperature":       contract.NewMeasurement(nil, "C", "real", contract.StatusUnknown, "未采集 SMART"),
-			"smart_errors":      contract.NewMeasurement(nil, "", "real", contract.StatusUnknown, "未采集 SMART"),
 			"smart_test_result": contract.NewMeasurement(nil, "", "real", contract.StatusUnknown, "未采集 SMART"),
 		})
 	}
@@ -77,7 +76,6 @@ type smartInfo struct {
 	powerCycles     contract.Measurement
 	unsafeShutdowns contract.Measurement
 	temperature     contract.Measurement
-	smartErrors     contract.Measurement
 	smartTestResult contract.Measurement
 }
 
@@ -92,13 +90,11 @@ func parseSMART(out string) smartInfo {
 		info.powerCycles = intOrUnknown(fieldValue(out, "Power Cycles"), "")
 		info.unsafeShutdowns = intOrUnknown(fieldValue(out, "Unsafe Shutdowns"), "")
 		info.temperature = intOrUnknown(stripCelsius(fieldValue(out, "Temperature")), "C")
-		info.smartErrors = intOrUnknown(fieldValue(out, "Media and Data Integrity Errors"), "")
 	} else {
 		info.powerOnHours = intOrUnknown(attrRaw(out, "Power_On_Hours"), "h")
 		info.powerCycles = intOrUnknown(attrRaw(out, "Power_Cycle_Count"), "")
 		info.unsafeShutdowns = intOrUnknown(attrRaw(out, "Unsafe_Shutdown_Count"), "")
 		info.temperature = intOrUnknown(attrRaw(out, "Temperature_Celsius"), "C")
-		info.smartErrors = sumATASMARTErrors(out)
 	}
 	return info
 }
@@ -133,7 +129,6 @@ func attachSMART(m *contract.Module, out string) *contract.Module {
 			d["power_cycles"] = info.powerCycles
 			d["unsafe_shutdowns"] = info.unsafeShutdowns
 			d["temperature"] = info.temperature
-			d["smart_errors"] = info.smartErrors
 			d["smart_test_result"] = info.smartTestResult
 			return m
 		}
@@ -158,7 +153,6 @@ func (Disk) Collect(ctx context.Context, mode contract.Mode) (*contract.Module, 
 						"firmware":       contract.NewMeasurement("01A2", "", "mock", contract.StatusOK, ""),
 						"power_on_hours": contract.NewMeasurement(1198, "h", "mock", contract.StatusOK, ""),
 						"temperature":    contract.NewMeasurement(32, "C", "mock", contract.StatusOK, ""),
-						"smart_errors":   contract.NewMeasurement(0, "", "mock", contract.StatusOK, ""),
 					},
 				},
 			},
@@ -184,7 +178,6 @@ func (Disk) Collect(ctx context.Context, mode contract.Mode) (*contract.Module, 
 			d["power_cycles"] = contract.NewMeasurement(nil, "", "real", contract.StatusError, msg)
 			d["unsafe_shutdowns"] = contract.NewMeasurement(nil, "", "real", contract.StatusError, msg)
 			d["temperature"] = contract.NewMeasurement(nil, "C", "real", contract.StatusError, msg)
-			d["smart_errors"] = contract.NewMeasurement(nil, "", "real", contract.StatusError, msg)
 			d["smart_test_result"] = contract.NewMeasurement(nil, "", "real", contract.StatusError, msg)
 			continue
 		}
@@ -236,17 +229,4 @@ func intOrUnknown(s, unit string) contract.Measurement {
 // stripCelsius 去掉 NVMe 温度值末尾的 " Celsius"。
 func stripCelsius(s string) string {
 	return strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(s), "Celsius"))
-}
-
-// sumATASMARTErrors 汇总 ATA 盘三个典型错误计数。
-func sumATASMARTErrors(out string) contract.Measurement {
-	total := 0
-	for _, name := range []string{"Reallocated_Sector_Ct", "Current_Pending_Sector", "Offline_Uncorrectable"} {
-		if s := attrRaw(out, name); s != "" {
-			if n, err := strconv.Atoi(s); err == nil {
-				total += n
-			}
-		}
-	}
-	return contract.NewMeasurement(total, "", "real", contract.StatusOK, "")
 }

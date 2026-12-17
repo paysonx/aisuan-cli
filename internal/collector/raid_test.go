@@ -80,8 +80,8 @@ func TestParseRAIDHealthUsesControllerStatus(t *testing.T) {
 
 	raw = strings.Replace(readTestdata(t, "storcli-show.txt"), "Controller Status = Optimal\n", "", 1)
 	m = parseRAID(raw)
-	if got := m.Data["health"].(contract.Measurement).Value.(string); got != "healthy" {
-		t.Errorf("health fallback = %q, want healthy", got)
+	if got := m.Data["health"].(contract.Measurement).Value.(string); got != "" {
+		t.Errorf("health = %q, want empty when Controller Status is absent (no fallback)", got)
 	}
 }
 
@@ -91,8 +91,8 @@ func TestRAIDMetadata(t *testing.T) {
 		t.Errorf("Name() = %q, want raid", r.Name())
 	}
 	req := r.RequiredTools()
-	if len(req) != 1 || req[0] != "storcli" {
-		t.Errorf("RequiredTools() = %v, want [storcli]", req)
+	if len(req) != 1 || req[0] != "storcli64" {
+		t.Errorf("RequiredTools() = %v, want [storcli64]", req)
 	}
 }
 
@@ -149,7 +149,7 @@ func TestRAIDMissingTool(t *testing.T) {
 	if leaf.Status != contract.StatusError {
 		t.Errorf("controller_model.Status = %v, want error", leaf.Status)
 	}
-	if leaf.Detail != "storcli 未安装" {
-		t.Errorf("controller_model.Detail = %q, want storcli 未安装", leaf.Detail)
+	if leaf.Detail != "storcli64 未安装" {
+		t.Errorf("controller_model.Detail = %q, want storcli64 未安装", leaf.Detail)
 	}
 }

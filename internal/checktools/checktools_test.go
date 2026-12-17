@@ -15,13 +15,13 @@ func TestDetectAndStatus(t *testing.T) {
 		return "", errors.New("not found")
 	}
 
-	tools := Detect([]string{"lscpu", "storcli"}, fake)
+	tools := Detect([]string{"lscpu", "storcli64"}, fake)
 
 	if !tools["lscpu"].Present {
 		t.Errorf("lscpu.Present = false, want true")
 	}
-	if tools["storcli"].Present {
-		t.Errorf("storcli.Present = true, want false")
+	if tools["storcli64"].Present {
+		t.Errorf("storcli64.Present = true, want false")
 	}
 
 	if got := Status(tools); got != contract.ExitPartial {

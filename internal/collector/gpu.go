@@ -22,12 +22,8 @@ func (GPU) RequiredTools() []string { return []string{"nvidia-smi"} }
 const gpuQuery = "--query-gpu=index,name,pci.bus_id,serial,memory.total,power.draw,power.limit,temperature.gpu,vbios_version,ecc.mode.current"
 
 // parseGPU 解析 `nvidia-smi --query-gpu=... --format=csv,noheader` 输出。
-// 主格式（10 列）：index, name, pci.bus_id, serial, memory.total, power.draw,
-// power.limit, temperature.gpu, vbios_version, ecc.mode.current。
-// 兼容旧格式（7 列）：index, name, pci.bus_id, memory.total, power.draw,
-// temperature.gpu, ecc.mode.current；以及旧 5 列：
-// name, memory.total, power.draw, temperature.gpu, ecc.mode.current，
-// 此时 index 取行号、pci_bus_id 为 unknown。
+// 仅接受固定 10 列格式：index, name, pci.bus_id, serial, memory.total,
+// power.draw, power.limit, temperature.gpu, vbios_version, ecc.mode.current。
 // 每条记录都带 index / pci_bus_id（用于和 `nvidia-smi -q` 的每卡块对应），
 // pcie_info 与 image_version 初始为 unknown，由 Collect 用 -q 逐卡补齐。
 func parseGPU(csvOut string) *contract.Module {
@@ -38,7 +34,7 @@ func parseGPU(csvOut string) *contract.Module {
 
 	r := csv.NewReader(strings.NewReader(csvOut))
 	r.TrimLeadingSpace = true
-	r.FieldsPerRecord = -1 // 列数不固定：新格式 7 列、旧格式 5 列
+	r.FieldsPerRecord = 10
 	rows, err := r.ReadAll()
 	if err != nil {
 		return &contract.Module{
@@ -49,12 +45,8 @@ func parseGPU(csvOut string) *contract.Module {
 	}
 
 	gpus := make([]contract.Record, 0, len(rows))
-	for i, row := range rows {
-		rec := gpuRowRecord(row, i)
-		if rec == nil {
-			continue
-		}
-		gpus = append(gpus, rec)
+	for _, row := range rows {
+		gpus = append(gpus, gpuRowRecord(row))
 	}
 	if len(gpus) == 0 {
 		return &contract.Module{Status: contract.ModuleMissing, Data: map[string]any{"gpus": []contract.Record{}}}
@@ -62,22 +54,10 @@ func parseGPU(csvOut string) *contract.Module {
 	return &contract.Module{Status: contract.ModuleOK, Data: map[string]any{"gpus": gpus}}
 }
 
-// gpuRowRecord 把一行 csv 组装成一条 GPU 记录；列数不足时返回 nil。
-func gpuRowRecord(row []string, rowNum int) contract.Record {
-	var index, name, busID, serial, memory, power, maxPower, temperature, vbios, ecc string
-	switch {
-	case len(row) >= 10:
-		index, name, busID, serial, memory, power, maxPower, temperature, vbios, ecc =
-			row[0], row[1], row[2], row[3], row[4], row[5], row[6], row[7], row[8], row[9]
-	case len(row) >= 7:
-		index, name, busID, memory, power, temperature, ecc = row[0], row[1], row[2], row[3], row[4], row[5], row[6]
-	case len(row) >= 5:
-		// 旧格式没有 index / pci.bus_id 列：index 用行号兜底，pci_bus_id 保持 unknown。
-		name, memory, power, temperature, ecc = row[0], row[1], row[2], row[3], row[4]
-		index = strconv.Itoa(rowNum)
-	default:
-		return nil
-	}
+// gpuRowRecord 把一行 10 列 csv 组装成一条 GPU 记录。
+func gpuRowRecord(row []string) contract.Record {
+	index, name, busID, serial, memory, power, currentPowerLimit, temperature, vbios, ecc :=
+		row[0], row[1], row[2], row[3], row[4], row[5], row[6], row[7], row[8], row[9]
 
 	return contract.Record{
 		"index":                   gpuIndexMeasurement(index),
@@ -86,7 +66,7 @@ func gpuRowRecord(row []string, rowNum int) contract.Record {
 		"serial":                  gpuTextMeasurement(serial, "nvidia-smi 未返回 serial"),
 		"memory":                  contract.NewMeasurement(strings.TrimSpace(memory), "", "real", contract.StatusOK, ""),
 		"power":                   contract.NewMeasurement(strings.TrimSpace(power), "", "real", contract.StatusOK, ""),
-		"max_power":               gpuTextMeasurement(maxPower, "nvidia-smi 未返回 power.limit"),
+		"current_power_limit":     gpuTextMeasurement(currentPowerLimit, "nvidia-smi 未返回 power.limit"),
 		"temperature":             contract.NewMeasurement(strings.TrimSpace(temperature), "", "real", contract.StatusOK, ""),
 		"vbios_version":           gpuTextMeasurement(vbios, "nvidia-smi 未返回 vbios_version"),
 		"ecc_status":              contract.NewMeasurement(normalizeECC(ecc), "", "real", contract.StatusOK, ""),
@@ -147,7 +127,7 @@ var gpuQHeaderRe = regexp.MustCompile(`^GPU\s+((?:[0-9A-Fa-f]{4,8}:)?[0-9A-Fa-f]
 
 // parseGPUQBlocks 把 `nvidia-smi -q` 输出按 "GPU <busid>" 头行切成每卡一块。
 // 头行之前的内容（==============NVSMI LOG==============、Timestamp、Attached GPUs 等）忽略。
-// 输出里没有头行时返回 nil，调用方应把整段输出当作单卡处理。
+// 输出里没有头行时返回 nil。
 func parseGPUQBlocks(qOut string) []gpuQBlock {
 	var blocks []gpuQBlock
 	var cur *gpuQBlock
@@ -157,9 +137,6 @@ func parseGPUQBlocks(qOut string) []gpuQBlock {
 			return
 		}
 		cur.Text = strings.Join(buf, "\n")
-		if cur.BusID == "" {
-			cur.BusID = fieldValue(cur.Text, "Bus Id")
-		}
 		blocks = append(blocks, *cur)
 		cur = nil
 		buf = nil
@@ -248,7 +225,7 @@ func assignGPUBlocks(gpus []contract.Record, blocks []gpuQBlock) []int {
 
 // applyGPUQBlocks 把每块卡自己的 -q 数据写回对应的 gpu 记录：
 // pcie 系列字段取自该卡自己的 PCIe Generation / Link Width 小节；
-// image_version 以及缺失的 serial / vbios_version / max_power 也从 -q 补齐。
+// image_version 以及缺失的 serial / vbios_version / current_power_limit 也从 -q 补齐。
 func applyGPUQBlocks(gpus []contract.Record, blocks []gpuQBlock) {
 	assigned := assignGPUBlocks(gpus, blocks)
 	for i, d := range gpus {
@@ -265,7 +242,7 @@ func applyGPUQBlocks(gpus []contract.Record, blocks []gpuQBlock) {
 		fillMissingFromQ(d, "architecture", "Product Architecture", text)
 		fillMissingFromQ(d, "serial", "Serial Number", text)
 		fillMissingFromQ(d, "vbios_version", "VBIOS Version", text)
-		fillMissingFromQ(d, "max_power", "Current Power Limit", text)
+		fillMissingFromQ(d, "current_power_limit", "Current Power Limit", text)
 	}
 }
 
@@ -538,7 +515,7 @@ func (g GPU) Collect(ctx context.Context, mode contract.Mode) (*contract.Module,
 	if qOut, qErr := run(ctx, "nvidia-smi", "-q"); qErr == nil {
 		blocks := parseGPUQBlocks(qOut)
 		if len(blocks) == 0 {
-			blocks = []gpuQBlock{{Text: qOut}} // 没有 "GPU <busid>" 头行时，整段当作单卡
+			m.Warnings = append(m.Warnings, "nvidia-smi -q 输出缺少 GPU <busid> 头行")
 		}
 		applyGPUQBlocks(gpus, blocks)
 	} else {
@@ -549,7 +526,7 @@ func (g GPU) Collect(ctx context.Context, mode contract.Mode) (*contract.Module,
 	if eccOut, eErr := run(ctx, "nvidia-smi", "-q", "-d", "ECC"); eErr == nil {
 		blocks := parseGPUQBlocks(eccOut)
 		if len(blocks) == 0 {
-			blocks = []gpuQBlock{{Text: eccOut}}
+			m.Warnings = append(m.Warnings, "nvidia-smi -q -d ECC 输出缺少 GPU <busid> 头行")
 		}
 		applyGPUECCBlocks(gpus, blocks)
 	} else {
@@ -664,7 +641,7 @@ func (g GPU) mockModule() *contract.Module {
 		"serial":                  contract.NewMeasurement("MOCK-SERIAL-0", "", "mock", contract.StatusOK, ""),
 		"memory":                  contract.NewMeasurement("16311 MiB", "", "mock", contract.StatusOK, ""),
 		"power":                   contract.NewMeasurement("21.81 W", "", "mock", contract.StatusOK, ""),
-		"max_power":               contract.NewMeasurement("250.00 W", "", "mock", contract.StatusOK, ""),
+		"current_power_limit":     contract.NewMeasurement("250.00 W", "", "mock", contract.StatusOK, ""),
 		"temperature":             contract.NewMeasurement("30.78", "", "mock", contract.StatusOK, ""),
 		"vbios_version":           contract.NewMeasurement("98.06.4E.40.88", "", "mock", contract.StatusOK, ""),
 		"ecc_status":              contract.NewMeasurement("Enabled", "", "mock", contract.StatusOK, ""),

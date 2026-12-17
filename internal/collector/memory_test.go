@@ -18,20 +18,28 @@ func TestParseDmidecodeMemory(t *testing.T) {
 	if len(dimms) != 4 {
 		t.Fatalf("dimms len = %d, want 4 (all slots)", len(dimms))
 	}
-	wantSlots := []string{"DIMMA1", "DIMMA2", "DIMMB1", "DIMMB2"}
-	for i, want := range wantSlots {
-		if got := dimms[i]["slot"].Value; got != want {
-			t.Errorf("dimms[%d].slot = %v, want %s", i, got, want)
+	wantLocators := []string{"DIMMA1", "DIMMA2", "DIMMB1", "DIMMB2"}
+	for i, want := range wantLocators {
+		if got := dimms[i]["locator"].Value; got != want {
+			t.Errorf("dimms[%d].locator = %v, want %s", i, got, want)
 		}
 	}
-	if dimms[1]["capacity"].Value != 48.0 {
-		t.Errorf("dimms[1].capacity = %v, want 48.0", dimms[1]["capacity"].Value)
+	if got := dimms[1]["size"]; got.Value != "48" || got.Unit != "GB" || got.Status != contract.StatusOK {
+		t.Errorf("dimms[1].size = %+v, want value 48 unit GB ok", got)
 	}
-	if dimms[0]["capacity"].Status != contract.StatusUnknown {
-		t.Errorf("empty slot capacity status = %q, want unknown", dimms[0]["capacity"].Status)
+	for _, old := range []string{"slot", "capacity", "vendor"} {
+		if _, ok := dimms[1][old]; ok {
+			t.Errorf("dimms still contains old field %q", old)
+		}
 	}
-	if dimms[0]["capacity"].Value != nil {
-		t.Errorf("empty slot capacity value = %v, want nil", dimms[0]["capacity"].Value)
+	if _, ok := dimms[1]["manufacturer"]; !ok {
+		t.Errorf("dimms missing manufacturer field")
+	}
+	if dimms[0]["size"].Status != contract.StatusUnknown {
+		t.Errorf("empty slot size status = %q, want unknown", dimms[0]["size"].Status)
+	}
+	if dimms[0]["size"].Value != nil {
+		t.Errorf("empty slot size value = %v, want nil", dimms[0]["size"].Value)
 	}
 
 	totalModules := mod.Data["total_modules"].(contract.Measurement)
@@ -61,11 +69,11 @@ func TestParseDmidecodeMemoryEmpty(t *testing.T) {
 	if len(dimms) != 1 {
 		t.Fatalf("dimms len = %d, want 1 (slot placeholder row)", len(dimms))
 	}
-	if dimms[0]["slot"].Value != "DIMMA1" {
-		t.Errorf("dimms[0].slot = %v, want DIMMA1", dimms[0]["slot"].Value)
+	if dimms[0]["locator"].Value != "DIMMA1" {
+		t.Errorf("dimms[0].locator = %v, want DIMMA1", dimms[0]["locator"].Value)
 	}
-	if dimms[0]["capacity"].Status != contract.StatusUnknown {
-		t.Errorf("empty slot capacity status = %q, want unknown", dimms[0]["capacity"].Status)
+	if dimms[0]["size"].Status != contract.StatusUnknown {
+		t.Errorf("empty slot size status = %q, want unknown", dimms[0]["size"].Status)
 	}
 	totalModules := mod.Data["total_modules"].(contract.Measurement)
 	if totalModules.Value != 0 {
@@ -87,5 +95,23 @@ func TestParseDmidecodeMemorySpeedFields(t *testing.T) {
 	}
 	if got := dimms[0]["configured_speed"].Value; got != "4800 MT/s" {
 		t.Errorf("configured_speed = %v, want 4800 MT/s", got)
+	}
+}
+
+func TestParseDmidecodeMemoryMalformedSizeIsUnknown(t *testing.T) {
+	out := "Memory Device\n" +
+		"\tSize: 48GB\n" +
+		"\tLocator: DIMMA1\n"
+	mod := parseDmidecodeMemory(out)
+	dimms := mod.Data["dimms"].([]contract.Record)
+	if dimms[0]["size"].Status != contract.StatusUnknown {
+		t.Errorf("malformed size status = %q, want unknown", dimms[0]["size"].Status)
+	}
+	if dimms[0]["size"].Value != nil {
+		t.Errorf("malformed size value = %v, want nil", dimms[0]["size"].Value)
+	}
+	totalCap := mod.Data["total_capacity"].(contract.Measurement)
+	if totalCap.Status != contract.StatusUnknown {
+		t.Errorf("total_capacity status = %q, want unknown when size malformed", totalCap.Status)
 	}
 }

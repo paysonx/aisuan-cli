@@ -228,7 +228,7 @@ func writeReportJSON(out io.Writer, report *contract.Report) error {
 // gpuInfoJSONKeys 是 info 分区 JSON 中每张 GPU 保留的字段
 // （query-gpu 基础信息与 -q 的 PCIe 字段）。
 var gpuInfoJSONKeys = []string{
-	"index", "model", "architecture", "serial", "pci_bus_id", "memory", "power", "max_power",
+	"index", "model", "architecture", "serial", "pci_bus_id", "memory", "power", "current_power_limit",
 	"temperature", "vbios_version", "image_version", "ecc_status",
 	"pcie_info", "pcie_gen_max", "pcie_gen_current",
 	"pcie_link_width_max", "pcie_link_width_current",

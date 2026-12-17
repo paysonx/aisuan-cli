@@ -70,10 +70,26 @@ func parseDmidecodeMemory(out string) *contract.Module {
 	}
 
 	var totalCap float64
+	totalOK := true
 	for _, d := range dimms {
-		if v, ok := d["capacity"].Value.(float64); ok {
-			totalCap += v
+		size := d["size"]
+		if size.Status != contract.StatusOK {
+			if size.Detail == "未安装" {
+				continue
+			}
+			totalOK = false
+			break
 		}
+		v, err := strconv.ParseFloat(size.Value.(string), 64)
+		if err != nil || size.Unit != "GB" {
+			totalOK = false
+			break
+		}
+		totalCap += v
+	}
+	totalCapM := contract.NewMeasurement(totalCap, "GB", "real", contract.StatusOK, "")
+	if !totalOK {
+		totalCapM = contract.NewMeasurement(nil, "", "real", contract.StatusUnknown, "容量数值无法解析")
 	}
 
 	return &contract.Module{
@@ -81,7 +97,7 @@ func parseDmidecodeMemory(out string) *contract.Module {
 		Data: map[string]any{
 			"dimms":          dimms,
 			"total_modules":  contract.NewMeasurement(installedCount, "", "real", contract.StatusOK, ""),
-			"total_capacity": contract.NewMeasurement(totalCap, "GB", "real", contract.StatusOK, ""),
+			"total_capacity": totalCapM,
 		},
 	}
 }
@@ -92,18 +108,30 @@ func installed(size string) bool {
 	return s != "" && s != "No Module Installed" && s != "None"
 }
 
+// splitMemorySize 把 dmidecode 的 Size（如 "48 GB"）切割为数值与单位两部分，不转换单位。
+func splitMemorySize(raw string) (string, string, bool) {
+	fields := strings.Fields(raw)
+	if len(fields) != 2 || fields[0] == "" || fields[1] == "" {
+		return "", "", false
+	}
+	return fields[0], fields[1], true
+}
+
 // buildDimm 把一个槽位的原始字段组装成 Record。
 func buildDimm(cur map[string]string) contract.Record {
-	gb, _ := parseSizeGB(cur["Size"])
+	size := contract.NewMeasurement(nil, "", "real", contract.StatusUnknown, "Size 格式异常")
+	if v, u, ok := splitMemorySize(cur["Size"]); ok {
+		size = contract.NewMeasurement(v, u, "real", contract.StatusOK, "")
+	}
 	return contract.Record{
-		"slot":             contract.NewMeasurement(cur["Locator"], "", "real", contract.StatusOK, ""),
+		"locator":          contract.NewMeasurement(cur["Locator"], "", "real", contract.StatusOK, ""),
 		"type":             contract.NewMeasurement(cur["Type"], "", "real", contract.StatusOK, ""),
-		"capacity":         contract.NewMeasurement(gb, "GB", "real", contract.StatusOK, ""),
+		"size":             size,
 		"configured_speed": contract.NewMeasurement(cur["Configured Memory Speed"], "", "real", contract.StatusOK, ""),
 		"speed":            contract.NewMeasurement(cur["Speed"], "", "real", contract.StatusOK, ""),
 		"part_number":      contract.NewMeasurement(cur["Part Number"], "", "real", contract.StatusOK, ""),
 		"serial":           contract.NewMeasurement(cur["Serial Number"], "", "real", contract.StatusOK, ""),
-		"vendor":           contract.NewMeasurement(cur["Manufacturer"], "", "real", contract.StatusOK, ""),
+		"manufacturer":     contract.NewMeasurement(cur["Manufacturer"], "", "real", contract.StatusOK, ""),
 	}
 }
 
@@ -113,34 +141,14 @@ func buildEmptyDimm(cur map[string]string) contract.Record {
 		return contract.NewMeasurement(nil, "", "real", contract.StatusUnknown, "未安装")
 	}
 	return contract.Record{
-		"slot":             contract.NewMeasurement(cur["Locator"], "", "real", contract.StatusOK, ""),
+		"locator":          contract.NewMeasurement(cur["Locator"], "", "real", contract.StatusOK, ""),
 		"type":             empty(),
-		"capacity":         empty(),
+		"size":             empty(),
 		"configured_speed": empty(),
 		"speed":            empty(),
 		"part_number":      empty(),
 		"serial":           empty(),
-		"vendor":           empty(),
-	}
-}
-
-// parseSizeGB 把 dmidecode 的 Size（如 "48 GB"）解析为 GB 数值。
-func parseSizeGB(s string) (float64, bool) {
-	fields := strings.Fields(s)
-	if len(fields) < 2 {
-		return 0, false
-	}
-	v, err := strconv.ParseFloat(fields[0], 64)
-	if err != nil {
-		return 0, false
-	}
-	switch fields[1] {
-	case "GB":
-		return v, true
-	case "MB":
-		return v / 1024, true
-	default:
-		return 0, false
+		"manufacturer":     empty(),
 	}
 }
 
@@ -152,24 +160,24 @@ func (Memory) Collect(ctx context.Context, mode contract.Mode) (*contract.Module
 			Data: map[string]any{
 				"dimms": []contract.Record{
 					{
-						"slot":             contract.NewMeasurement("DIMMA2", "", "mock", contract.StatusOK, ""),
+						"locator":          contract.NewMeasurement("DIMMA2", "", "mock", contract.StatusOK, ""),
 						"type":             contract.NewMeasurement("DDR5", "", "mock", contract.StatusOK, ""),
-						"capacity":         contract.NewMeasurement(48.0, "GB", "mock", contract.StatusOK, ""),
+						"size":             contract.NewMeasurement("48", "GB", "mock", contract.StatusOK, ""),
 						"configured_speed": contract.NewMeasurement("5600 MT/s", "", "mock", contract.StatusOK, ""),
 						"speed":            contract.NewMeasurement("5600 MT/s", "", "mock", contract.StatusOK, ""),
 						"part_number":      contract.NewMeasurement("VAM5UH64C32DG-CVARWM", "", "mock", contract.StatusOK, ""),
 						"serial":           contract.NewMeasurement("00000112", "", "mock", contract.StatusOK, ""),
-						"vendor":           contract.NewMeasurement("Unknown", "", "mock", contract.StatusOK, ""),
+						"manufacturer":     contract.NewMeasurement("Unknown", "", "mock", contract.StatusOK, ""),
 					},
 					{
-						"slot":             contract.NewMeasurement("DIMMB1", "", "mock", contract.StatusOK, ""),
+						"locator":          contract.NewMeasurement("DIMMB1", "", "mock", contract.StatusOK, ""),
 						"type":             contract.NewMeasurement(nil, "", "mock", contract.StatusUnknown, "未安装"),
-						"capacity":         contract.NewMeasurement(nil, "", "mock", contract.StatusUnknown, "未安装"),
+						"size":             contract.NewMeasurement(nil, "", "mock", contract.StatusUnknown, "未安装"),
 						"configured_speed": contract.NewMeasurement(nil, "", "mock", contract.StatusUnknown, "未安装"),
 						"speed":            contract.NewMeasurement(nil, "", "mock", contract.StatusUnknown, "未安装"),
 						"part_number":      contract.NewMeasurement(nil, "", "mock", contract.StatusUnknown, "未安装"),
 						"serial":           contract.NewMeasurement(nil, "", "mock", contract.StatusUnknown, "未安装"),
-						"vendor":           contract.NewMeasurement(nil, "", "mock", contract.StatusUnknown, "未安装"),
+						"manufacturer":     contract.NewMeasurement(nil, "", "mock", contract.StatusUnknown, "未安装"),
 					},
 				},
 				"total_modules":  contract.NewMeasurement(1, "", "mock", contract.StatusOK, ""),

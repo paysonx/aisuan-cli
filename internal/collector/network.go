@@ -2,11 +2,9 @@ package collector
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 
 	"aisuan/internal/contract"
@@ -14,357 +12,448 @@ import (
 
 type Network struct{}
 
-func (Network) Name() string            { return "network" }
-func (Network) RequiredTools() []string { return []string{"ip", "lspci", "ethtool"} }
-
-type ipLinkInfo struct {
-	InfoKind string `json:"info_kind"`
+func (Network) Name() string { return "network" }
+func (Network) RequiredTools() []string {
+	// ip/lspci 是基础依赖；ethtool、ibstat、mlxfwmanager、mst、mlxconfig、
+	// mlxlink 由采集流程按需探测，缺失时记入 warnings，不阻塞 lspci 结果。
+	return []string{"ip", "lspci"}
 }
 
-type ipLink struct {
-	Ifname   string      `json:"ifname"`
-	LinkType string      `json:"link_type"`
-	LinkInfo *ipLinkInfo `json:"linkinfo"`
+type networkDeps struct {
+	run         func(context.Context, string, ...string) (string, error)
+	netdevNames func() []string
+	netdevAddr  func(string) string
+	rdmaNames   func() []string
+	rdmaAddr    func(string) string
+	isVF        func(string) bool
 }
 
-// parseNetwork 把 `ip -j link` 输出解析为网卡模块，只保留物理网卡
-// （link_type==ether 且无 linkinfo，即排除 lo 与 veth/bridge/bond 等虚拟口）。
-func parseNetwork(ipLinkJSON string) *contract.Module {
-	var links []ipLink
-	if err := json.Unmarshal([]byte(ipLinkJSON), &links); err != nil {
-		return &contract.Module{
-			Status:   contract.ModuleError,
-			Data:     map[string]any{"interfaces": []contract.Record{}},
-			Warnings: []string{"ip link 解析失败: " + err.Error()},
-		}
-	}
-
-	var ifaces []contract.Record
-	for _, l := range links {
-		if l.LinkType != "ether" || l.LinkInfo != nil {
-			continue
-		}
-		ifaces = append(ifaces, contract.Record{
-			"name":           contract.NewMeasurement(l.Ifname, "", "real", contract.StatusOK, ""),
-			"link_speed":     contract.NewMeasurement(nil, "", "real", contract.StatusUnknown, "未采集 ethtool"),
-			"serial":         contract.NewMeasurement(nil, "", "real", contract.StatusUnknown, "未采集 ethtool -P"),
-			"pcie_bandwidth": contract.NewMeasurement(nil, "", "real", contract.StatusUnknown, "未采集 lspci"),
-			"pcie_speed":     contract.NewMeasurement(nil, "", "real", contract.StatusUnknown, "未采集 lspci"),
-		})
-	}
-	if len(ifaces) == 0 {
-		return &contract.Module{
-			Status: contract.ModuleMissing,
-			Data:   map[string]any{"interfaces": []contract.Record{}},
-		}
-	}
-	return &contract.Module{Status: contract.ModuleOK, Data: map[string]any{"interfaces": ifaces}}
-}
-
-// parseEthtoolSpeed 从 `ethtool <if>` 输出提取协商速率。
-func parseEthtoolSpeed(out string) contract.Measurement {
-	v := fieldValue(out, "Speed")
-	if v == "" {
-		return contract.NewMeasurement(nil, "", "real", contract.StatusError, "ethtool 未返回 Speed")
-	}
-	return contract.NewMeasurement(v, "", "real", contract.StatusOK, "")
-}
-
-// parsePermanentMAC 从 `ethtool -P <if>` 输出提取永久 MAC 地址。
-func parsePermanentMAC(out string) contract.Measurement {
-	v := fieldValue(out, "Permanent address")
-	if v == "" {
-		return contract.NewMeasurement(nil, "", "real", contract.StatusError, "ethtool -P 未返回永久地址")
-	}
-	return contract.NewMeasurement(v, "", "real", contract.StatusOK, "")
-}
-
-// parsePCILink 从 `lspci -vv` 输出提取某 PCI 设备的 LnkCap（带宽上限）与 LnkSta（当前速率）。
-func parsePCILink(lspciOut, addr string) (bandwidth, speed contract.Measurement) {
-	notFound := contract.NewMeasurement(nil, "", "real", contract.StatusError, "lspci 未找到设备 "+addr)
-	section := extractPCISection(lspciOut, addr)
-	if section == "" {
-		return notFound, notFound
-	}
-	bw := extractSpeedWidth(fieldValue(section, "LnkCap"))
-	sp := extractSpeedWidth(fieldValue(section, "LnkSta"))
-	if bw == "" || sp == "" {
-		missing := contract.NewMeasurement(nil, "", "real", contract.StatusError, "lspci 缺少 LnkCap/LnkSta")
-		return missing, missing
-	}
-	return contract.NewMeasurement(bw, "", "real", contract.StatusOK, ""),
-		contract.NewMeasurement(sp, "", "real", contract.StatusOK, "")
-}
-
-// cxVendorID 是 Mellanox/NVIDIA ConnectX 网卡的 PCI 厂商 ID。
-const cxVendorID = "15b3"
-
-var (
-	// pciNicLineRe 匹配 `lspci -nn` 的设备行：可选的 0000: 域前缀 + bus:device.function + 其余描述。
-	pciNicLineRe = regexp.MustCompile(`^(?:[0-9a-fA-F]{4}:)?([0-9a-fA-F]{2}:[0-9a-fA-F]{2}\.[0-9a-fA-F]+)\s+(.*)$`)
-	// cxVendorIDRe 匹配行内的 "[15b3:xxxx]" 厂商:设备 ID。
-	cxVendorIDRe = regexp.MustCompile(`\[` + cxVendorID + `:[0-9a-fA-F]{4}\]`)
-	// cxModelStartRe 定位型号（MTxxxx）的起点，用于在没有已知厂商前缀时切分厂商与型号。
-	cxModelStartRe = regexp.MustCompile(`\bMT[0-9]{3,}`)
-)
-
-// cxVendorPrefixes 是 lspci 输出里可能出现的厂商名前缀（长的在前，优先匹配）。
-var cxVendorPrefixes = []string{"Mellanox Technologies", "NVIDIA Corporation", "Mellanox", "NVIDIA"}
-
-// unknownMeasurement 构造一个 StatusUnknown 的 real 测量值。
-func unknownMeasurement(detail string) contract.Measurement {
-	return contract.NewMeasurement(nil, "", "real", contract.StatusUnknown, detail)
-}
-
-// parsePCINics 从 `lspci -nn` 输出中提取 PCI 厂商 ID 为 15b3（Mellanox/NVIDIA ConnectX）的
-// 网卡功能，其它厂商的行被忽略；随后按 PCI 地址关联到 ifaces 里的网卡接口。
-// 空输出/无匹配时返回空切片（非 nil）。
-func parsePCINics(lspciOut string, ifaces []contract.Record) []contract.Record {
-	return parsePCINicsWithAddr(lspciOut, ifaces, pciAddrFor)
-}
-
-// parsePCINicsWithAddr 与 parsePCINics 相同，但用 addrOf 解析接口名的 PCI 地址（测试可注入）。
-func parsePCINicsWithAddr(lspciOut string, ifaces []contract.Record, addrOf func(string) string) []contract.Record {
-	nics := []contract.Record{}
-
-	byAddr := map[string]contract.Record{}
-	for _, d := range ifaces {
-		name, _ := d["name"].Value.(string)
-		if name == "" || addrOf == nil {
-			continue
-		}
-		addr := normalizePCIAddr(addrOf(name))
-		if addr == "" {
-			continue
-		}
-		byAddr[addr] = d
-	}
-
-	for _, line := range strings.Split(lspciOut, "\n") {
-		m := pciNicLineRe.FindStringSubmatch(strings.TrimSpace(line))
-		if m == nil {
-			continue
-		}
-		addr, rest := normalizePCIAddr(m[1]), m[2]
-
-		idLoc := cxVendorIDRe.FindStringIndex(rest)
-		if idLoc == nil {
-			continue // 非 15b3 厂商，忽略
-		}
-
-		// 去掉末尾的 "[15b3:xxxx] (rev xx)"，再跳过 "Ethernet controller [0200]: " 这段类别前缀。
-		desc := strings.TrimSpace(rest[:idLoc[0]])
-		if i := strings.Index(desc, ": "); i >= 0 {
-			desc = strings.TrimSpace(desc[i+2:])
-		}
-		vendor, model := splitCXVendorModel(desc)
-
-		rec := contract.Record{
-			"pci_address": contract.NewMeasurement(addr, "", "real", contract.StatusOK, ""),
-			"vendor":      contract.NewMeasurement(vendor, "", "real", contract.StatusOK, ""),
-		}
-		if model == "" {
-			rec["model"] = unknownMeasurement("无法从 lspci 解析型号")
-		} else {
-			rec["model"] = contract.NewMeasurement(model, "", "real", contract.StatusOK, "")
-		}
-
-		if iface, ok := byAddr[addr]; ok {
-			if name, _ := iface["name"].Value.(string); name != "" {
-				rec["interface"] = contract.NewMeasurement(name, "", "real", contract.StatusOK, "")
-			} else {
-				rec["interface"] = unknownMeasurement("未匹配到网卡接口")
+func defaultNetworkDeps() networkDeps {
+	return networkDeps{
+		run:         run,
+		netdevNames: func() []string { return readDirNames("/sys/class/net") },
+		netdevAddr:  pciAddrFor,
+		rdmaNames:   func() []string { return readDirNames("/sys/class/infiniband") },
+		rdmaAddr: func(name string) string {
+			target, err := os.Readlink("/sys/class/infiniband/" + name + "/device")
+			if err != nil {
+				return ""
 			}
-			if ls, ok := iface["link_speed"]; ok {
-				rec["link_speed"] = ls
-			} else {
-				rec["link_speed"] = unknownMeasurement("接口缺少 link_speed")
-			}
-		} else {
-			rec["interface"] = unknownMeasurement("未匹配到网卡接口")
-			rec["link_speed"] = unknownMeasurement("未匹配到网卡接口")
-		}
-
-		nics = append(nics, rec)
+			return normalizePCIAddr(filepath.Base(target))
+		},
+		isVF: func(addr string) bool {
+			_, err := os.Stat("/sys/bus/pci/devices/" + addr + "/physfn")
+			return err == nil
+		},
 	}
-	return nics
 }
 
-// splitCXVendorModel 把 lspci 的设备描述切分为厂商与型号，
-// 例如 "Mellanox Technologies MT28800 Family [ConnectX-5 Ex]" →
-// ("Mellanox Technologies", "MT28800 Family [ConnectX-5 Ex]")。
-func splitCXVendorModel(desc string) (vendor, model string) {
-	desc = strings.TrimSpace(desc)
-	for _, p := range cxVendorPrefixes {
-		if len(desc) <= len(p) || !strings.EqualFold(desc[:len(p)], p) {
-			continue
-		}
-		if rest := strings.TrimSpace(desc[len(p):]); rest != "" {
-			return p, rest
-		}
-	}
-	if loc := cxModelStartRe.FindStringIndex(desc); loc != nil && loc[0] > 0 {
-		return strings.TrimSpace(desc[:loc[0]]), strings.TrimSpace(desc[loc[0]:])
-	}
-	return "Mellanox", desc
-}
-
-// normalizePCIAddr 把 PCI 地址统一为 pciAddrFor 的格式（去掉 0000: 域前缀，小写）。
-func normalizePCIAddr(addr string) string {
-	addr = strings.ToLower(strings.TrimSpace(addr))
-	if i := strings.Index(addr, ":"); i >= 0 && i+1 < len(addr) && strings.Count(addr, ":") == 2 {
-		return addr[i+1:] // 形如 0000:01:00.0 → 01:00.0
-	}
-	return addr
-}
-
-// pciCardKey 去掉功能号（最后一个 "." 之后的部分），得到 "bus:device" 作为同一张卡的 key。
-func pciCardKey(addr string) string {
-	if i := strings.LastIndex(addr, "."); i >= 0 {
-		return addr[:i]
-	}
-	return addr
-}
-
-// countCXCards 统计 CX 卡数量（按 bus:device 去重，忽略功能号）与 PCI 功能数量。
-func countCXCards(nics []contract.Record) (cards, funcs int) {
-	cardKeys := map[string]bool{}
-	funcKeys := map[string]bool{}
-	for i, n := range nics {
-		addr, _ := n["pci_address"].Value.(string)
-		if addr == "" {
-			addr = fmt.Sprintf("#%d", i) // 地址缺失时按独立功能计数
-		}
-		funcKeys[addr] = true
-		cardKeys[pciCardKey(addr)] = true
-	}
-	return len(cardKeys), len(funcKeys)
-}
-
-// Collect 采集网卡信息（mock 模式返回固定样例）。
-func (Network) Collect(ctx context.Context, mode contract.Mode) (*contract.Module, error) {
-	if mode == contract.ModeMock {
-		return &contract.Module{
-			Status: contract.ModuleOK,
-			Data: map[string]any{
-				"interfaces": []contract.Record{
-					{
-						"name":           contract.NewMeasurement("enp6s0", "", "mock", contract.StatusOK, ""),
-						"link_speed":     contract.NewMeasurement("1000Mb/s", "", "mock", contract.StatusOK, ""),
-						"serial":         contract.NewMeasurement("48:5f:08:4d:1f:0d", "", "mock", contract.StatusOK, ""),
-						"pcie_bandwidth": contract.NewMeasurement("Speed 8GT/s, Width x4", "", "mock", contract.StatusOK, ""),
-						"pcie_speed":     contract.NewMeasurement("Speed 8GT/s, Width x1 (downgraded)", "", "mock", contract.StatusOK, ""),
-					},
-				},
-				"pci_nics": []contract.Record{
-					{
-						"pci_address": contract.NewMeasurement("01:00.0", "", "mock", contract.StatusOK, ""),
-						"model":       contract.NewMeasurement("MT28800 Family [ConnectX-5 Ex]", "", "mock", contract.StatusOK, ""),
-						"vendor":      contract.NewMeasurement("Mellanox Technologies", "", "mock", contract.StatusOK, ""),
-						"interface":   contract.NewMeasurement("enp6s0", "", "mock", contract.StatusOK, ""),
-						"link_speed":  contract.NewMeasurement("1000Mb/s", "", "mock", contract.StatusOK, ""),
-					},
-				},
-				"cx_count":          contract.NewMeasurement(1, "", "mock", contract.StatusOK, ""),
-				"cx_function_count": contract.NewMeasurement(1, "", "mock", contract.StatusOK, ""),
-			},
-		}, nil
-	}
-
-	out, err := run(ctx, "ip", "-j", "link")
+func readDirNames(path string) []string {
+	entries, err := os.ReadDir(path)
 	if err != nil {
-		return nil, err
+		return nil
 	}
-	m := parseNetwork(out)
-
-	ifaces, _ := m.Data["interfaces"].([]contract.Record)
-	if len(ifaces) > 0 {
-		lspciOut, lspciErr := run(ctx, "lspci", "-vv")
-		for _, d := range ifaces {
-			name, _ := d["name"].Value.(string)
-
-			if so, err := run(ctx, "ethtool", name); err == nil {
-				d["link_speed"] = parseEthtoolSpeed(so)
-			} else {
-				d["link_speed"] = contract.NewMeasurement(nil, "", "real", contract.StatusError, err.Error())
-			}
-
-			if po, err := run(ctx, "ethtool", "-P", name); err == nil {
-				d["serial"] = parsePermanentMAC(po)
-			} else {
-				d["serial"] = contract.NewMeasurement(nil, "", "real", contract.StatusError, err.Error())
-			}
-
-			if lspciErr == nil {
-				addr := pciAddrFor(name)
-				if addr == "" {
-					d["pcie_bandwidth"] = contract.NewMeasurement(nil, "", "real", contract.StatusError, "未找到 "+name+" 的 PCI 地址")
-					d["pcie_speed"] = contract.NewMeasurement(nil, "", "real", contract.StatusError, "未找到 "+name+" 的 PCI 地址")
-					continue
-				}
-				bw, sp := parsePCILink(lspciOut, addr)
-				d["pcie_bandwidth"] = bw
-				d["pcie_speed"] = sp
-			} else {
-				d["pcie_bandwidth"] = contract.NewMeasurement(nil, "", "real", contract.StatusError, lspciErr.Error())
-				d["pcie_speed"] = contract.NewMeasurement(nil, "", "real", contract.StatusError, lspciErr.Error())
-			}
-		}
+	names := make([]string, 0, len(entries))
+	for _, e := range entries {
+		names = append(names, e.Name())
 	}
-
-	// Mellanox/NVIDIA ConnectX 网卡识别（lspci -nn 的 [15b3:xxxx]）。
-	nnOut, nnErr := run(ctx, "lspci", "-nn")
-	if nnErr != nil {
-		nnOut = ""
-		m.Warnings = append(m.Warnings, "lspci -nn 执行失败: "+nnErr.Error())
-	}
-	nics := parsePCINics(nnOut, ifaces)
-	cards, funcs := countCXCards(nics)
-	m.Data["pci_nics"] = nics
-	m.Data["cx_count"] = contract.NewMeasurement(cards, "", "real", contract.StatusOK, "")
-	m.Data["cx_function_count"] = contract.NewMeasurement(funcs, "", "real", contract.StatusOK, "")
-
-	return m, nil
+	return names
 }
 
-// pciAddrFor 通过 /sys/class/net/<if>/device 解析网卡的 PCI 地址（去 0000: 域前缀）。
 func pciAddrFor(ifname string) string {
 	target, err := os.Readlink("/sys/class/net/" + ifname + "/device")
 	if err != nil {
 		return ""
 	}
-	return strings.TrimPrefix(filepath.Base(target), "0000:")
+	return normalizePCIAddr(filepath.Base(target))
 }
 
-var pciAddrLineRe = regexp.MustCompile(`^[0-9a-fA-F]{2}:[0-9a-fA-F]{2}\.[0-9a-fA-F]`)
-
-// extractPCISection 从 lspci -vv 输出中切出指定 PCI 地址所在的设备段。
-func extractPCISection(out, addr string) string {
-	lines := strings.Split(out, "\n")
-	start := -1
-	for i, l := range lines {
-		if strings.HasPrefix(l, addr+" ") {
-			start = i
-			break
-		}
+func emptyNetworkData(detail string) map[string]any {
+	return map[string]any{
+		"pci_nics":          []contract.Record{},
+		"cx_cards":          []contract.Record{},
+		"cx_count":          unknownMeasurement(detail),
+		"cx_function_count": unknownMeasurement(detail),
+		"rdma_devices":      []contract.Record{},
+		"rdma_ports":        []contract.Record{},
+		"port_configs":      []contract.Record{},
+		"optics":            []contract.Record{},
 	}
-	if start < 0 {
+}
+
+func measurementString(m contract.Measurement) string {
+	if m.Status != contract.StatusOK || m.Value == nil {
 		return ""
 	}
-	var sb strings.Builder
-	for i := start; i < len(lines); i++ {
-		if i > start && pciAddrLineRe.MatchString(lines[i]) {
-			break
-		}
-		sb.WriteString(lines[i])
-		sb.WriteString("\n")
-	}
-	return sb.String()
+	return fmt.Sprint(m.Value)
 }
 
-var speedWidthRe = regexp.MustCompile(`Speed\s+[^,]+,\s*Width\s+[^,]+`)
+func networkValue(v any) contract.Measurement {
+	return contract.NewMeasurement(v, "", "real", contract.StatusOK, "")
+}
 
-// extractSpeedWidth 从 LnkCap/LnkSta 值中提取 "Speed X, Width Y" 片段。
-func extractSpeedWidth(s string) string {
-	return speedWidthRe.FindString(s)
+func networkText(v, missing string) contract.Measurement {
+	if v == "" {
+		return unknownMeasurement(missing)
+	}
+	return networkValue(v)
+}
+
+func collectPCINICs(ctx context.Context, deps networkDeps, devices []pciNetworkDevice, warn func(string)) ([]contract.Record, map[string]contract.Record) {
+	vv, err := deps.run(ctx, "lspci", "-Dvv")
+	if err != nil {
+		warn("lspci -Dvv 不可用: " + err.Error())
+	}
+	sections := parsePCISections(vv)
+	interfaces := map[string]string{}
+	if deps.netdevNames != nil && deps.netdevAddr != nil {
+		for _, name := range deps.netdevNames() {
+			addr := normalizePCIAddr(deps.netdevAddr(name))
+			if addr != "" && interfaces[addr] == "" {
+				interfaces[addr] = name
+			}
+		}
+	}
+	nics := make([]contract.Record, 0, len(devices))
+	byAddr := map[string]contract.Record{}
+	for _, dev := range devices {
+		name := interfaces[dev.Address]
+		mac := unknownMeasurement("未匹配到网络接口")
+		if name != "" {
+			out, err := deps.run(ctx, "ethtool", "-P", name)
+			if err != nil {
+				mac = unknownMeasurement("ethtool -P 不可用: " + err.Error())
+				warn(mac.Detail)
+			} else {
+				mac = parsePermanentMAC(out)
+			}
+		}
+		cap, sta, pn, sn, ec := parsePCILinkAndVPD(sections[dev.Address])
+		rec := contract.Record{
+			"pci_address":     networkValue(dev.Address),
+			"vendor_id":       networkValue(dev.VendorID),
+			"device_id":       networkValue(dev.DeviceID),
+			"device_class":    networkValue(dev.ClassName),
+			"vendor":          networkText(dev.Vendor, "无法从 lspci 解析厂商"),
+			"model":           networkText(dev.Model, "无法从 lspci 解析型号"),
+			"interface":       networkText(name, "未匹配到网络接口"),
+			"permanent_mac":   mac,
+			"pcie_link_cap":   cap,
+			"pcie_link_sta":   sta,
+			"vpd_part_number": pn,
+			"serial_number":   sn,
+			"revision":        ec,
+		}
+		nics = append(nics, rec)
+		byAddr[dev.Address] = rec
+	}
+	return nics, byAddr
+}
+
+func collectNetwork(ctx context.Context, deps networkDeps) (*contract.Module, error) {
+	if deps.run == nil {
+		return nil, fmt.Errorf("network deps.run is nil")
+	}
+	nnOut, err := deps.run(ctx, "lspci", "-Dnn")
+	if err != nil {
+		return nil, fmt.Errorf("lspci -Dnn: %w", err)
+	}
+	devices := parsePCINetworkDevices(nnOut)
+	if len(devices) == 0 {
+		return &contract.Module{
+			Status: contract.ModuleMissing,
+			Data:   emptyNetworkData("未发现网络类 PCI 设备"),
+		}, nil
+	}
+
+	warnings := []string{}
+	warnSet := map[string]bool{}
+	addWarning := func(msg string) {
+		if msg == "" || warnSet[msg] {
+			return
+		}
+		warnSet[msg] = true
+		warnings = append(warnings, msg)
+	}
+
+	pciNics, pciByAddr := collectPCINICs(ctx, deps, devices, addWarning)
+	var candidates []pciNetworkDevice
+	for _, dev := range devices {
+		if dev.VendorID != cxVendorID {
+			continue
+		}
+		dev.VF = deps.isVF != nil && deps.isVF(dev.Address)
+		if !dev.VF {
+			candidates = append(candidates, dev)
+		}
+	}
+
+	firmware := map[string]cxFirmware{}
+	if len(candidates) > 0 {
+		out, err := deps.run(ctx, "mlxfwmanager", "--query")
+		if err != nil {
+			addWarning("mlxfwmanager 不可用: " + err.Error())
+		} else {
+			firmware = parseMLXFWManager(out)
+			if len(firmware) == 0 {
+				addWarning("mlxfwmanager 未返回设备信息")
+			}
+		}
+	}
+
+	mst := map[string]string{}
+	if len(candidates) > 0 {
+		out, err := deps.run(ctx, "mst", "status", "-v")
+		if err != nil {
+			addWarning("mst 不可用: " + err.Error())
+		} else {
+			mst = parseMSTDevices(out)
+		}
+	}
+
+	var cxDevices []pciNetworkDevice
+	for _, dev := range candidates {
+		if path := mst[dev.Address]; path != "" {
+			if f, ok := firmware[path]; ok {
+				firmware[dev.Address] = f
+			}
+		}
+		if isConnectXPF(dev, firmware[dev.Address]) {
+			cxDevices = append(cxDevices, dev)
+		}
+	}
+	cxCards := groupCXCards(cxDevices, pciByAddr, firmware)
+
+	rdmaPorts := []contract.Record{}
+	rdmaDevices := []contract.Record{}
+	rdmaAddrByName := map[string]string{}
+	// 在 PCI 主表复用 rdma_device 作为关联键，不扩充 ibstat 的八项业务字段。
+	rdmaByAddr := map[string][]string{}
+	if deps.rdmaNames != nil && deps.rdmaAddr != nil {
+		for _, name := range deps.rdmaNames() {
+			if addr := normalizePCIAddr(deps.rdmaAddr(name)); addr != "" {
+				rdmaAddrByName[name] = addr
+				rdmaByAddr[addr] = append(rdmaByAddr[addr], name)
+			}
+		}
+	}
+	for addr, rec := range pciByAddr {
+		rec["rdma_device"] = networkText(strings.Join(rdmaByAddr[addr], ", "), "未匹配到 RDMA 设备")
+	}
+	if len(cxDevices) > 0 || len(rdmaAddrByName) > 0 {
+		out, err := deps.run(ctx, "ibstat")
+		if err != nil {
+			addWarning("ibstat 不可用: " + err.Error())
+		} else {
+			rdmaDevices, rdmaPorts = parseIBStat(out)
+		}
+	}
+
+	portsByBDF := map[string][]string{}
+	for _, p := range rdmaPorts {
+		name := measurementString(p["rdma_device"])
+		port := measurementString(p["port"])
+		addr := rdmaAddrByName[name]
+		if addr == "" || port == "" {
+			continue
+		}
+		portsByBDF[addr] = append(portsByBDF[addr], port)
+	}
+
+	portConfigs := []contract.Record{}
+	optics := []contract.Record{}
+	for _, dev := range cxDevices {
+		cfg := contract.Record{
+			"pci_address": contract.NewMeasurement(dev.Address, "", "real", contract.StatusOK, ""),
+		}
+		path := mst[dev.Address]
+		if path == "" {
+			cfg["link_type_p1"] = unknownMeasurement("未找到该设备的 MST 设备")
+			cfg["link_type_p2"] = unknownMeasurement("未找到该设备的 MST 设备")
+		} else if out, err := deps.run(ctx, "mlxconfig", "-d", path, "q"); err != nil {
+			addWarning("mlxconfig 不可用: " + err.Error())
+			cfg["link_type_p1"] = unknownMeasurement("mlxconfig 不可用: " + err.Error())
+			cfg["link_type_p2"] = unknownMeasurement("mlxconfig 不可用: " + err.Error())
+		} else {
+			cfg["link_type_p1"], cfg["link_type_p2"] = parseMLXConfig(out)
+		}
+		portConfigs = append(portConfigs, cfg)
+
+		// ConnectX 适配卡按 MST 设备选端口；-p 是交换机的标签端口参数。
+		// 只有唯一可关联的 RDMA 本地端口才显示其编号，不能推测面板端口号。
+		port := unknownMeasurement("无法唯一关联 RDMA 端口")
+		if ports := portsByBDF[dev.Address]; path != "" && len(ports) == 1 {
+			port = networkValue(ports[0])
+		}
+		rec := contract.Record{"pci_address": networkValue(dev.Address), "port": port}
+		var fields map[string]contract.Measurement
+		detail := "未找到该设备的 MST 设备"
+		if path != "" {
+			out, err := deps.run(ctx, "mlxlink", "-d", path, "--show_module", "--json")
+			if err == nil {
+				fields = parseMLXLinkModule(out)
+			} else if moduleAbsent(err.Error()) {
+				detail = "未安装光模块"
+			} else {
+				detail = "mlxlink 不可用: " + err.Error()
+				addWarning(detail)
+			}
+		}
+		for _, field := range mlxModuleFieldOrder {
+			if fields == nil {
+				rec[field] = unknownMeasurement(detail)
+			} else {
+				rec[field] = fields[field]
+			}
+		}
+		optics = append(optics, rec)
+	}
+
+	data := emptyNetworkData("未发现网络类 PCI 设备")
+	data["pci_nics"] = pciNics
+	data["cx_cards"] = cxCards
+	data["cx_count"] = contract.NewMeasurement(len(cxCards), "", "real", contract.StatusOK, "")
+	data["cx_function_count"] = contract.NewMeasurement(len(cxDevices), "", "real", contract.StatusOK, "")
+	data["rdma_devices"] = rdmaDevices
+	data["rdma_ports"] = rdmaPorts
+	data["port_configs"] = portConfigs
+	data["optics"] = optics
+
+	return &contract.Module{
+		Status:   contract.ModuleOK,
+		Data:     data,
+		Warnings: warnings,
+	}, nil
+}
+
+func moduleAbsent(message string) bool {
+	message = strings.ToLower(message)
+	for _, marker := range []string{"no module", "not present", "not plugged", "unplugged", "not inserted", "not connected"} {
+		if strings.Contains(message, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+func mockNetworkMeasurement(v any) contract.Measurement {
+	if v == nil {
+		return contract.NewMeasurement(nil, "", "mock", contract.StatusUnknown, "mock 无此信息")
+	}
+	return contract.NewMeasurement(v, "", "mock", contract.StatusOK, "")
+}
+
+func mockNetworkModule() *contract.Module {
+	data := map[string]any{
+		"pci_nics": []contract.Record{
+			{
+				"pci_address":     mockNetworkMeasurement("0000:01:00.0"),
+				"device_class":    mockNetworkMeasurement("Ethernet controller"),
+				"vendor_id":       mockNetworkMeasurement("15b3"),
+				"device_id":       mockNetworkMeasurement("1021"),
+				"vendor":          mockNetworkMeasurement("Mellanox Technologies"),
+				"model":           mockNetworkMeasurement("MT2910 Family [ConnectX-7]"),
+				"interface":       mockNetworkMeasurement("enp6s0"),
+				"rdma_device":     mockNetworkMeasurement("mlx5_0"),
+				"permanent_mac":   mockNetworkMeasurement("48:5f:08:4d:1f:0d"),
+				"pcie_link_cap":   mockNetworkMeasurement("Speed 8GT/s, Width x4"),
+				"pcie_link_sta":   mockNetworkMeasurement("Speed 8GT/s, Width x1 (downgraded)"),
+				"vpd_part_number": mockNetworkMeasurement("MCX75310AAS-NEAT"),
+				"serial_number":   mockNetworkMeasurement("SN-CARD1"),
+				"revision":        mockNetworkMeasurement("R1"),
+			},
+			{
+				"pci_address":     mockNetworkMeasurement("0000:06:00.0"),
+				"device_class":    mockNetworkMeasurement("Ethernet controller"),
+				"vendor_id":       mockNetworkMeasurement("1d6a"),
+				"device_id":       mockNetworkMeasurement("07b1"),
+				"vendor":          mockNetworkMeasurement("Aquantia Corp."),
+				"model":           mockNetworkMeasurement("AQC107 NBase-T/IEEE 802.3bz Ethernet Controller [AQtion]"),
+				"interface":       mockNetworkMeasurement(nil),
+				"rdma_device":     mockNetworkMeasurement(nil),
+				"permanent_mac":   mockNetworkMeasurement(nil),
+				"pcie_link_cap":   mockNetworkMeasurement("Speed 8GT/s, Width x4"),
+				"pcie_link_sta":   mockNetworkMeasurement("Speed 8GT/s, Width x1"),
+				"vpd_part_number": mockNetworkMeasurement(nil),
+				"serial_number":   mockNetworkMeasurement(nil),
+				"revision":        mockNetworkMeasurement(nil),
+			},
+		},
+		"cx_cards": []contract.Record{
+			{
+				"pci_address":      mockNetworkMeasurement("0000:01:00.0"),
+				"pci_functions":    mockNetworkMeasurement("0000:01:00.0"),
+				"vpd_part_number":  mockNetworkMeasurement("MCX75310AAS-NEAT"),
+				"serial_number":    mockNetworkMeasurement("SN-CARD1"),
+				"revision":         mockNetworkMeasurement("R1"),
+				"device_type":      mockNetworkMeasurement("ConnectX-7"),
+				"pci_device_name":  mockNetworkMeasurement("/dev/mst/mt4129_pciconf0"),
+				"part_number":      mockNetworkMeasurement("MCX75310AAS-NEAT"),
+				"description":      mockNetworkMeasurement("ConnectX-7 adapter card"),
+				"psid":             mockNetworkMeasurement("MT_0000000019"),
+				"base_guid":        mockNetworkMeasurement("0c42a10300d7e4b8"),
+				"base_mac":         mockNetworkMeasurement("0c42a103d7e4"),
+				"firmware_version": mockNetworkMeasurement("28.42.1000"),
+				"pxe_version":      mockNetworkMeasurement("3.6.0600"),
+				"uefi_version":     mockNetworkMeasurement("14.22.0000"),
+			},
+		},
+		"cx_count":          mockNetworkMeasurement(1),
+		"cx_function_count": mockNetworkMeasurement(1),
+		"rdma_devices": []contract.Record{
+			{
+				"rdma_device": mockNetworkMeasurement("mlx5_0"),
+				"port_count":  mockNetworkMeasurement(2),
+				"node_guid":   mockNetworkMeasurement("0x0c42a10300d7e4b8"),
+			},
+		},
+		"rdma_ports": []contract.Record{
+			{
+				"rdma_device":    mockNetworkMeasurement("mlx5_0"),
+				"port":           mockNetworkMeasurement("1"),
+				"port_guid":      mockNetworkMeasurement("0x0c42a10300d7e4b8"),
+				"link_layer":     mockNetworkMeasurement("Ethernet"),
+				"state":          mockNetworkMeasurement("Active"),
+				"physical_state": mockNetworkMeasurement("LinkUp"),
+			},
+			{
+				"rdma_device":    mockNetworkMeasurement("mlx5_0"),
+				"port":           mockNetworkMeasurement("2"),
+				"port_guid":      mockNetworkMeasurement("0x0c42a10300d7e4b9"),
+				"link_layer":     mockNetworkMeasurement("Ethernet"),
+				"state":          mockNetworkMeasurement("Down"),
+				"physical_state": mockNetworkMeasurement("Polling"),
+			},
+		},
+		"port_configs": []contract.Record{
+			{
+				"pci_address":  mockNetworkMeasurement("0000:01:00.0"),
+				"link_type_p1": mockNetworkMeasurement("IB(1)"),
+				"link_type_p2": mockNetworkMeasurement("ETH(2)"),
+			},
+		},
+		"optics": []contract.Record{
+			{
+				"pci_address":          mockNetworkMeasurement("0000:01:00.0"),
+				"port":                 mockNetworkMeasurement(nil),
+				"module_type":          mockNetworkMeasurement("QSFP28"),
+				"compliance":           mockNetworkMeasurement("100GbE"),
+				"cable_type":           mockNetworkMeasurement("Optical"),
+				"vendor_name":          mockNetworkMeasurement("Mellanox"),
+				"module_part_number":   mockNetworkMeasurement("MOD-PN"),
+				"module_serial_number": mockNetworkMeasurement("MOD-SN"),
+				"revision":             mockNetworkMeasurement("A1"),
+				"wavelength_nm":        mockNetworkMeasurement("1310"),
+				"transfer_distance_m":  mockNetworkMeasurement("10"),
+			},
+		},
+	}
+	return &contract.Module{Status: contract.ModuleOK, Data: data}
+}
+
+func (Network) Collect(ctx context.Context, mode contract.Mode) (*contract.Module, error) {
+	if mode == contract.ModeMock {
+		return mockNetworkModule(), nil
+	}
+	return collectNetwork(ctx, defaultNetworkDeps())
 }

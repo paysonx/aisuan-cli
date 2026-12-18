@@ -240,6 +240,31 @@ func TestRenderNetworkCXCards(t *testing.T) {
 	}
 }
 
+func TestRenderNetworkCXMultiRDMADevices(t *testing.T) {
+	m := func(v any) contract.Measurement {
+		return contract.NewMeasurement(v, "", "real", contract.StatusOK, "")
+	}
+	mod := &contract.Module{
+		Status: contract.ModuleOK,
+		Data: map[string]any{
+			"pci_nics": []contract.Record{{
+				"pci_address": m("0000:01:00.0"),
+				"rdma_device": m("mlx5_0, mlx5_1"),
+			}},
+			"cx_cards": []contract.Record{{
+				"pci_address":   m("0000:01:00.0"),
+				"pci_functions": m("0000:01:00.0, 0000:01:00.1"),
+			}},
+			"rdma_ports": []contract.Record{
+				{"rdma_device": m("mlx5_0"), "port": m("1"), "speed": m("400G"), "width": m("4x")},
+				{"rdma_device": m("mlx5_1"), "port": m("1"), "speed": m("200G"), "width": m("2x")},
+			},
+		},
+	}
+	out := renderOne(t, "network", mod)
+	hasInOrder(t, out, "mlx5_0, mlx5_1", "mlx5_0 端口1: 400G；mlx5_1 端口1: 200G", "mlx5_0 端口1: 4x；mlx5_1 端口1: 2x")
+}
+
 func TestRenderNetworkCXMissingDetails(t *testing.T) {
 	m := func(v any) contract.Measurement {
 		return contract.NewMeasurement(v, "", "real", contract.StatusOK, "")

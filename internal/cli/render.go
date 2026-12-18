@@ -668,12 +668,14 @@ func networkCXRDMADevices(funcs []string, byAddr map[string]string) []string {
 	var devices []string
 	seen := make(map[string]bool)
 	for _, fn := range funcs {
-		dev := byAddr[fn]
-		if dev == "" || dev == "-" || seen[dev] {
-			continue
+		for _, raw := range strings.Split(byAddr[fn], ",") {
+			dev := strings.TrimSpace(raw)
+			if dev == "" || dev == "-" || seen[dev] {
+				continue
+			}
+			seen[dev] = true
+			devices = append(devices, dev)
 		}
-		seen[dev] = true
-		devices = append(devices, dev)
 	}
 	return devices
 }

@@ -1,6 +1,6 @@
 # CX 网卡端口速率与通道宽度 Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** 采集并分列显示 CX 网卡端口的 `Speed` 与 `Width`。
 
@@ -31,9 +31,9 @@
 - Consumes: 现有 `collectNetwork(context.Context, networkDeps) (*contract.Module, error)`、`renderNetwork(w io.Writer, data map[string]any)`、`rdma_ports[]`。
 - Produces: `parseMLXLinkOperational(out string) (speed, width contract.Measurement)`；网格 JSON `rdma_ports[]` 新增 `speed`、`width`；CX 表新增列 `网络速率`、`通道宽度`。
 
-- [ ] 编写解析测试：单端口 Operational Info 返回 `400G` 与 `4x`；缺失 Operational 字段返回 unknown；其他分区的 `Speed`/`Width` 不覆盖结果。
-- [ ] 运行 `go test ./internal/collector -count=1` 确认新测试因缺少实现失败。
-- [ ] 在 `network_cx.go` 实现 `parseMLXLinkOperational`；在 `collectNetwork` 中仅对 CX 关联的 `rdma_ports` 调用 `mlxlink -d <rdma_device> -p <port>`，写入 `speed`/`width`，失败记录 warning 和 unknown。
-- [ ] 更新 fake deps、模拟数据及采集断言；测试多端口值、命令失败、空值及非 CX 不调用。
-- [ ] 编写展示测试并更新渲染：CX 表新增分开的 `网络速率`、`通道宽度` 列；单端口显示原值，多端口显示 `端口1: ...；端口2: ...`；保留其他列与 JSON。
-- [ ] 运行 `go test ./... -count=1`、`go vet ./...`、`make build`，检查 mock 与实机输出，更新说明书并提交。
+- [x] 编写解析测试：单端口 Operational Info 返回 `400G` 与 `4x`；缺失 Operational 字段返回 unknown；其他分区的 `Speed`/`Width` 不覆盖结果。
+- [x] 运行 `go test ./internal/collector -count=1` 确认新测试因缺少实现失败。
+- [x] 在 `network_cx.go` 实现 `parseMLXLinkOperational`；在 `collectNetwork` 中仅对 CX 关联的 `rdma_ports` 调用 `mlxlink -d <rdma_device> -p <port>`，写入 `speed`/`width`，失败记录 warning 和 unknown。
+- [x] 更新 fake deps、模拟数据及采集断言；测试多端口值、命令失败、空值及非 CX 不调用。
+- [x] 编写展示测试并更新渲染：CX 表新增分开的 `网络速率`、`通道宽度` 列；单端口显示原值，多端口显示 `端口1: ...；端口2: ...`；保留其他列与 JSON。
+- [x] 运行 `go test ./... -count=1`、`go vet ./...`、`make build`，检查 mock 与实机输出，更新说明书并提交。

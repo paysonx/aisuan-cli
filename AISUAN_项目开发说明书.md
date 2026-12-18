@@ -155,16 +155,33 @@ aisuan/
 | CPU | cpus(socket / model / manufacturer / family / cores / threads / logical_threads / core_count / core_enabled / thread_count / thread_enabled / max_clock_mhz / min_clock_mhz) / model / sockets / cores / threads / total_cores / total_threads / max_clock_mhz / min_clock_mhz | 规格来自 lscpu；插槽列表与 manufacturer / family / core_count / core_enabled / thread_count / thread_enabled 来自 `dmidecode -t 4` 文本输出（该命令无 JSON 输出）；`dmidecode` 缺块时不伪造 CPU 行，模块记 partial；`logical_threads` 为每路线程数（cores × threads），`total_cores` / `total_threads` 汇总已安装插槽 |
 | 内存 | dimms(locator / serial / part_number / type / size / configured_speed / speed / manufacturer) / total_modules / total_capacity | 采集全量槽位占位；`size` 原样保留 `数值+单位`（不转换单位）；`total_capacity` 由已安装条目的 size 相加得到；当前频率取 `Configured Memory Speed`，最大频率取 `Speed`；表格列顺序为槽位/序列号/物料号/类型/容量/当前频率/最大频率/厂商/计数，厂商列直接显示原始值，计数按槽位行显示 1..N |
 | 磁盘 | name / model / capacity / serial / interface / firmware / power_on_hours / power_cycles / unsafe_shutdowns / temperature / smart_test_result | 采集时排除传输接口为 usb 的设备；基本信息与 SMART 信息合并为一张表，SMART 测试结果显示 PASSED 或 不合格 |
-| 网卡 | interfaces(name / link_speed / serial / pcie_bandwidth / pcie_speed) / pci_nics(pci_address / model / vendor / interface / link_speed) / cx_count / cx_function_count | 统计 Mellanox ConnectX 数量 |
+| 网卡 | pci_nics / cx_cards / cx_count / cx_function_count / rdma_devices / rdma_ports / port_configs / optics | 离线静态资产，按完整 PCI 地址关联。下表列出各分区字段与命令。 |
 | GPU | gpus(index / model / pci_bus_id / serial / memory / power / current_power_limit / temperature / vbios_version / image_version / ecc_status / pcie_info / pcie_gen_max / pcie_gen_current / pcie_link_width_max / pcie_link_width_current / ECC 详情字段，含 Aggregate Uncorrectable SRAM Sources 的 SRAM L2/SM/Microcontroller/PCIE/Other) / nvlink_topology / nvlink_status / p2p_pcie / p2p_nvlink | `--gpu` 始终采集 ECC 详情；ECC 单独成一张树形表：行是固定嵌套参数层级（ECC Mode、ECC Errors→Volatile/Aggregate/Aggregate Uncorrectable SRAM Sources 等），列是各 GPU（表头含 busid），ECC 值直接输出原始值（不翻译为中文）。info 表展示序列号（位于 NAME 后一列）、当前最大功耗（`current_power_limit`，来自 `power.limit` / `Current Power Limit`）、VBIOS、Image Version；PCIe 代数与链路宽度的 Max/Current 分列展示；仅接受 10 列 CSV 输出，`nvidia-smi -q` / `-q -d ECC` 缺少 `GPU <busid>` 头行时不整段当作单卡；展示层对 PCI 地址去掉全 0 domain 前缀（如 `00000000:01:00.0` → `01:00.0`），JSON 保留原始值。nvlink_status（`nvidia-smi nvlink --status`）、p2p_pcie（`topo -p2p p`）、p2p_nvlink（`topo -p2p n`）保留原始输出文本与 status/source；不支持或失败记 unsupported/unknown，不中断模块采集 |
 | BMC | controller / firmware / sensors（`ipmitool sdr` 原始输出） / sel_log（`ipmitool sel elist` 原始输出） / fru（`ipmitool fru print` 原始输出） | 用 ipmitool 采集；传感器不分类，保留原始输出；SEL 与 FRU 保留原文；不假设厂商固定值 |
 | RAID | controller_model / serial_number / firmware_version / firmware_package_build / logical_drives / physical_drives / raid_level / controller_status | 解析 `storcli64 /c0 show all`；`firmware_version` 取 `Firmware Version`，`firmware_package_build` 取 `Firmware Package Build`；逻辑盘与物理盘状态显示原始值；`controller_status` 只取 `Controller Status` 原始值，不兜底不映射（缺失时为空），且不在基本信息表展示 |
 | OEM | server_name / serial / server_version / server_vendor / bios_version / bios_vendor / bios_release_date / board_model / board_version / board_serial | 服务器名称、唯一序列号、服务器与版本信息；按顺序采集 `dmidecode -t system`、`dmidecode -t bios`、`dmidecode -t baseboard`，以纵向“字段/值”两列表格展示，字段按命令顺序排列；不采集服务器 UUID |
 | 电源（PSU） | psus(location / name / manufacturer / serial_number / revision / type / max_power_capacity / status / plugged / hot_replaceable) | 通过 `dmidecode -t 39` 采集；无 System Power Supply 条目时记为缺失 |
 
-> 多设备模块（CPU、内存、磁盘、网卡、GPU、电源）在 `data` 里用列表字段承载：CPU `cpus`、内存 `dimms`、磁盘 `disks`、网卡 `interfaces`、GPU `gpus`、电源 `psus`，每个列表元素是一条 `record`（`map[string]measurement`），另配总量字段（如 `total_modules` / `total_capacity`）。见 1.2。
+> 多设备模块（CPU、内存、磁盘、网卡、GPU、电源）在 `data` 里用列表字段承载：CPU `cpus`、内存 `dimms`、磁盘 `disks`、网卡 `pci_nics`、GPU `gpus`、电源 `psus`，每个列表元素是一条 `record`（`map[string]measurement`），另配总量字段（如 `total_modules` / `total_capacity`）。见 1.2。
 >
 > **GPU 物理槽位说明**：PCIe 可插拔显卡和 NVLink 基板模组均没有通用的物理槽位查询命令；GPU 侧以 `pci_bus_id`（BDF）作为定位标识，不新增物理槽位字段（`dmidecode -t 9`、`/sys/bus/pci/slots`、`lspci`、`nvidia-smi platform.*` 仅为平台侧间接信息，不保证可用）。
+
+##### 网卡离线验收（`--network`）
+
+以 `lspci -Dnn` 的网络类设备（`02xx`）为准，保留完整 `domain:bus:device.function`。没有驱动或 Linux 接口也保留设备。文本共六个分区、七张表，JSON 路径为 `modules.network.data`。
+
+| 分区 | JSON 字段 | 本机只读来源 |
+| :--- | :--- | :--- |
+| 网卡列表（PCI） | `pci_nics[]`：`pci_address`、`device_class`、`vendor_id`、`device_id`、`vendor`、`model`、`interface`、`rdma_device`、`permanent_mac`、`pcie_link_cap`、`pcie_link_sta`、`vpd_part_number`、`serial_number`、`revision` | `lspci -Dnn` 的地址、类别、ID 和描述；`/sys/class/net/*/device` 关联接口；`ethtool -P <接口>` 取 Permanent address；一次 `lspci -Dvv` 按地址分段读取 LnkCap、LnkSta、VPD [PN]/[SN]/[EC]。 |
+| ConnectX 板卡资产 | `cx_cards[]`：`pci_address`、`pci_functions`、`vpd_part_number`、`serial_number`、`revision`、`device_type`、`part_number`、`description`、`psid`、`pci_device_name`、`base_guid`、`base_mac`、`firmware_version`、`pxe_version`、`uefi_version` | `mlxfwmanager --query` 按 PCI Device Name（BDF 或 `mst status -v` 对应的 MST 路径）绑定，FW/PXE/UEFI 只取 Current。板卡序列号来自 VPD，不用光模块序列号代替。 |
+| ConnectX 统计 | `cx_count`、`cx_function_count` | 分别统计物理卡、网络类 PF；排除 VF、BlueField 和桥。按有效 Base GUID、Base MAC、VPD 序列号识别跨总线同卡；标识缺失时用含域号的 PCI 总线和设备号归并，此时物理卡数是估计值。 |
+| RDMA 端口 | `rdma_devices[]`：`rdma_device`、`port_count`、`node_guid`；`rdma_ports[]`：`rdma_device`、`port`、`port_guid`、`link_layer`、`state`、`physical_state` | `ibstat` 的 CA 与 Port 段，`/sys/class/infiniband/<设备>/device` 关联 PCI。Down/Polling 为正常离线状态。 |
+| 端口协议配置（下次启动） | `port_configs[]`：`pci_address`、`link_type_p1`、`link_type_p2` | `mlxconfig -d <MST> q` 的 LINK_TYPE_P1/P2 仅取 Next Boot，保留 `IB(1)`、`ETH(2)` 等原值；当前协议看 `link_layer`。 |
+| 光模块/线缆资产 | `optics[]`：`pci_address`、`port`、`module_type`、`compliance`、`cable_type`、`vendor_name`、`module_part_number`、`module_serial_number`、`revision`、`wavelength_nm`、`transfer_distance_m` | `mlxlink -d <MST> --show_module --json` 的模块静态信息。按 MST 设备查询，不用交换机的 `-p`；`port` 仅标注可唯一关联的 RDMA 本地端口，否则为未知。不做 DDM、BER 或链路测试。 |
+
+**迁移**：旧 `interfaces` 表合入 `pci_nics`，`name` 改为 `interface`，`serial` 改为 `permanent_mac`，`pcie_bandwidth` / `pcie_speed` 改为 `pcie_link_cap` / `pcie_link_sta`。删除协商速率 `link_speed`。不联网、不写配置、不升级固件。
+
+**依赖与状态**：基础工具清单保留 `ip`、`lspci`。主枚举失败记 `error`，不报零卡；未发现网络设备记 `missing`。可选工具缺失时保留 PCI 信息，字段为 `unknown` 并记录警告。未接网线、未插光模块或没有接口不判故障。
 
 ### 2. 状态机（含合法迁移表）
 

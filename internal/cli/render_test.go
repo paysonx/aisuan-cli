@@ -123,35 +123,104 @@ func TestRenderDiskHumanSize(t *testing.T) {
 	}
 }
 
+func TestRenderNetworkEmptySections(t *testing.T) {
+	for _, status := range []contract.ModuleStatus{contract.ModuleOK, contract.ModuleMissing} {
+		out := renderOne(t, "network", &contract.Module{Status: status})
+		hasInOrder(t, out, "网卡列表（PCI）", "ConnectX 板卡资产", "ConnectX 网卡统计", "RDMA 端口", "端口协议配置（下次启动）", "光模块/线缆资产")
+	}
+	if out := renderOne(t, "network", &contract.Module{Status: contract.ModuleError}); strings.Contains(out, "ConnectX 网卡统计") {
+		t.Fatal("enumeration failure should not render counts")
+	}
+}
+
 func TestRenderNetworkCXCards(t *testing.T) {
+	m := func(v any) contract.Measurement {
+		return contract.NewMeasurement(v, "", "real", contract.StatusOK, "")
+	}
 	mod := &contract.Module{
 		Status: contract.ModuleOK,
 		Data: map[string]any{
-			"interfaces": []contract.Record{{
-				"name":           contract.NewMeasurement("enp6s0", "", "real", contract.StatusOK, ""),
-				"link_speed":     contract.NewMeasurement("1000Mb/s", "", "real", contract.StatusOK, ""),
-				"serial":         contract.NewMeasurement("48:5f:08:4d:1f:0d", "", "real", contract.StatusOK, ""),
-				"pcie_bandwidth": contract.NewMeasurement("Width x4", "", "real", contract.StatusOK, ""),
-				"pcie_speed":     contract.NewMeasurement("Width x1", "", "real", contract.StatusOK, ""),
-			}},
-			"cx_count":          contract.NewMeasurement(2, "", "real", contract.StatusOK, ""),
-			"cx_function_count": contract.NewMeasurement(3, "", "real", contract.StatusOK, ""),
 			"pci_nics": []contract.Record{{
-				"pci_address": contract.NewMeasurement("01:00.0", "", "real", contract.StatusOK, ""),
-				"model":       contract.NewMeasurement("MT28800 Family [ConnectX-5 Ex]", "", "real", contract.StatusOK, ""),
-				"vendor":      contract.NewMeasurement("Mellanox Technologies", "", "real", contract.StatusOK, ""),
-				"interface":   contract.NewMeasurement("enp6s0", "", "real", contract.StatusOK, ""),
-				"link_speed":  contract.NewMeasurement("1000Mb/s", "", "real", contract.StatusOK, ""),
+				"pci_address":     m("0000:01:00.0"),
+				"device_class":    m("Ethernet controller"),
+				"vendor":          m("Mellanox Technologies"),
+				"model":           m("MT28800 Family [ConnectX-5 Ex]"),
+				"vendor_id":       m("15b3"),
+				"device_id":       m("1019"),
+				"interface":       m("enp6s0"),
+				"rdma_device":     m("mlx5_0"),
+				"permanent_mac":   m("48:5f:08:4d:1f:0d"),
+				"pcie_link_cap":   m("Speed 8GT/s, Width x4"),
+				"pcie_link_sta":   m("Speed 8GT/s, Width x1"),
+				"vpd_part_number": m("PN-1"),
+				"serial_number":   m("SN-1"),
+				"revision":        m("R1"),
+			}},
+			"cx_cards": []contract.Record{{
+				"pci_address":      m("0000:01:00.0"),
+				"pci_functions":    m("0000:01:00.0, 0000:01:00.1"),
+				"vpd_part_number":  m("PN-1"),
+				"serial_number":    m("SN-1"),
+				"revision":         m("R1"),
+				"device_type":      m("ConnectX-5 Ex"),
+				"pci_device_name":  m("/dev/mst/mt_test_pciconf0"),
+				"part_number":      m("MCX515A-CCAT"),
+				"description":      m("ConnectX-5 Ex EN adapter card"),
+				"psid":             m("MT_0000000019"),
+				"base_guid":        m("0c42a10300d7e4b8"),
+				"base_mac":         m("0c42a103d7e4"),
+				"firmware_version": m("16.32.1000"),
+				"pxe_version":      m("3.6.0600"),
+				"uefi_version":     m("14.22.0000"),
+			}},
+			"cx_count":          m(1),
+			"cx_function_count": m(2),
+			"rdma_devices": []contract.Record{{
+				"rdma_device": m("mlx5_0"),
+				"port_count":  m(2),
+				"node_guid":   m("0x0c42a10300d7e4b8"),
+			}},
+			"rdma_ports": []contract.Record{{
+				"rdma_device":    m("mlx5_0"),
+				"port":           m("1"),
+				"port_guid":      m("0x0c42a10300d7e4b8"),
+				"link_layer":     m("Ethernet"),
+				"state":          m("Active"),
+				"physical_state": m("LinkUp"),
+			}},
+			"port_configs": []contract.Record{{
+				"pci_address":  m("0000:01:00.0"),
+				"link_type_p1": m("IB(1)"),
+				"link_type_p2": m("ETH(2)"),
+			}},
+			"optics": []contract.Record{{
+				"pci_address":          m("0000:01:00.0"),
+				"port":                 m("1"),
+				"module_type":          m("QSFP28"),
+				"compliance":           m("100GbE"),
+				"cable_type":           m("Optical"),
+				"vendor_name":          m("Mellanox"),
+				"module_part_number":   m("MOD-PN"),
+				"module_serial_number": m("MOD-SN"),
+				"revision":             m("A1"),
+				"wavelength_nm":        m("1310"),
+				"transfer_distance_m":  m("10"),
 			}},
 		},
 	}
 	out := renderOne(t, "network", mod)
-	hasInOrder(t, out, "网络接口", "链路速率", "永久 MAC", "PCIe 链路上限", "PCIe 当前链路",
-		"enp6s0", "1000Mb/s", "48:5f:08:4d:1f:0d", "Width x4", "Width x1")
-	hasInOrder(t, out, "ConnectX 网卡数", "ConnectX PCI 功能数")
-	hasInOrder(t, out, "PCI 地址", "型号", "厂商", "网络接口", "链路速率")
-	if !strings.Contains(out, "01:00.0") || !strings.Contains(out, "ConnectX-5 Ex") {
-		t.Errorf("network output missing CX card:\n%s", out)
+	hasInOrder(t, out, "网卡列表（PCI）", "PCI 地址", "设备类别", "厂商", "型号", "厂商 ID", "设备 ID", "网络接口", "永久 MAC", "PCIe 链路上限", "PCIe 当前链路", "VPD 部件号", "VPD 序列号", "VPD 修订版本",
+		"0000:01:00.0", "Ethernet controller", "Mellanox Technologies", "ConnectX-5 Ex", "15b3", "1019", "enp6s0", "48:5f:08:4d:1f:0d", "Speed 8GT/s, Width x4", "Speed 8GT/s, Width x1", "PN-1", "SN-1", "R1")
+	hasInOrder(t, out, "ConnectX 板卡资产", "PCI 功能", "设备类型", "部件号", "描述", "PSID", "基准 GUID", "基准 MAC", "固件版本", "PXE 版本", "UEFI 版本",
+		"0000:01:00.0, 0000:01:00.1", "ConnectX-5 Ex", "MCX515A-CCAT", "ConnectX-5 Ex EN adapter card", "MT_0000000019", "0c42a10300d7e4b8", "0c42a103d7e4", "16.32.1000", "3.6.0600", "14.22.0000")
+	hasInOrder(t, out, "网卡列表（PCI）", "RDMA 设备", "mlx5_0", "ConnectX 板卡资产")
+	hasInOrder(t, out, "PCI 设备名称", "/dev/mst/mt_test_pciconf0")
+	hasInOrder(t, out, "ConnectX 网卡统计", "ConnectX 网卡数", "ConnectX PCI 功能数", "1", "2")
+	hasInOrder(t, out, "RDMA 端口", "RDMA 设备", "端口数", "Node GUID", "mlx5_0", "0x0c42a10300d7e4b8", "端口", "Port GUID", "Link layer", "State", "Physical state", "Ethernet", "Active", "LinkUp")
+	hasInOrder(t, out, "端口协议配置（下次启动）", "端口 1 下次启动协议", "端口 2 下次启动协议", "IB(1)", "ETH(2)")
+	hasInOrder(t, out, "光模块/线缆资产", "模块类型", "合规性", "线缆类型", "模块部件号", "模块序列号", "波长 (nm)", "传输距离 (m)", "QSFP28", "100GbE", "Optical", "MOD-PN", "MOD-SN", "1310", "10")
+	if strings.Contains(out, "链路速率") || strings.Contains(out, "link_speed") {
+		t.Errorf("network output must not contain link_speed:\n%s", out)
 	}
 }
 

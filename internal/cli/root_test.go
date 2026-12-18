@@ -194,7 +194,8 @@ func TestChineseMockTables(t *testing.T) {
 		"\x1b[1;93m══════ 电源信息（PSU）══════\x1b[0m",
 		"\x1b[1;93m══════ 阵列卡信息（RAID）══════\x1b[0m",
 	)
-	tablesPerModule := []int{1, 1, 1, 3, 1, 3, 1, 1, 3}
+	// Network 有六个分区，其中 RDMA 设备与端口各占一张表。
+	tablesPerModule := []int{1, 1, 1, 3, 1, 7, 1, 1, 3}
 	modules := strings.Split(stripANSI(out), "══════ ")
 	if len(modules)-1 != len(tablesPerModule) {
 		t.Fatalf("found %d modules, want %d", len(modules)-1, len(tablesPerModule))

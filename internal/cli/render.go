@@ -39,7 +39,7 @@ func renderModule(w io.Writer, name string, m *contract.Module) {
 	}
 	writeModuleTitle(w, name, m.Status)
 
-	if m.Status == contract.ModuleOK || hasOKMeasurement(m.Data) {
+	if m.Status == contract.ModuleOK || hasOKMeasurement(m.Data) || (name == "network" && m.Status == contract.ModuleMissing) {
 		data := m.Data
 		if data == nil {
 			data = map[string]any{}
@@ -557,43 +557,66 @@ func renderDisk(w io.Writer, data map[string]any) {
 }
 
 func renderNetwork(w io.Writer, data map[string]any) {
-	ifaces := dataRecordSlice(data, "interfaces")
-	rows := make([][]string, 0, len(ifaces))
-	for _, d := range ifaces {
-		rows = append(rows, []string{
-			recordCell(d, "name"),
-			recordCell(d, "link_speed"),
-			recordCell(d, "serial"),
-			recordCell(d, "pcie_bandwidth"),
-			recordCell(d, "pcie_speed"),
-		})
+	// 字段与列名成对定义，空分区保留表头。
+	type column struct{ key, label string }
+	table := func(key string, cols ...column) {
+		headers := make([]string, len(cols))
+		for i, col := range cols {
+			headers[i] = col.label
+		}
+		records := dataRecordSlice(data, key)
+		rows := make([][]string, len(records))
+		for i, rec := range records {
+			row := make([]string, len(cols))
+			for j, col := range cols {
+				row[j] = recordCell(rec, col.key)
+			}
+			rows[i] = row
+		}
+		writeTable(w, headers, rows)
 	}
-	writeSection(w, "基本信息")
-	writeTable(w, []string{"网络接口", "链路速率", "永久 MAC", "PCIe 链路上限", "PCIe 当前链路"}, rows)
-
+	writeSection(w, "网卡列表（PCI）")
+	table("pci_nics",
+		column{"pci_address", "PCI 地址"}, column{"device_class", "设备类别"},
+		column{"vendor", "厂商"}, column{"model", "型号"},
+		column{"vendor_id", "厂商 ID"}, column{"device_id", "设备 ID"},
+		column{"interface", "网络接口"}, column{"rdma_device", "RDMA 设备"}, column{"permanent_mac", "永久 MAC"},
+		column{"pcie_link_cap", "PCIe 链路上限"}, column{"pcie_link_sta", "PCIe 当前链路"},
+		column{"vpd_part_number", "VPD 部件号"}, column{"serial_number", "VPD 序列号"}, column{"revision", "VPD 修订版本"},
+	)
+	fmt.Fprintln(w)
+	writeSection(w, "ConnectX 板卡资产")
+	table("cx_cards",
+		column{"pci_address", "PCI 地址"}, column{"pci_functions", "PCI 功能"},
+		column{"vpd_part_number", "VPD 部件号"}, column{"serial_number", "序列号"}, column{"revision", "VPD 修订版本"},
+		column{"device_type", "设备类型"}, column{"part_number", "部件号"}, column{"description", "描述"},
+		column{"psid", "PSID"}, column{"pci_device_name", "PCI 设备名称"},
+		column{"base_guid", "基准 GUID"}, column{"base_mac", "基准 MAC"},
+		column{"firmware_version", "固件版本"}, column{"pxe_version", "PXE 版本"}, column{"uefi_version", "UEFI 版本"},
+	)
 	fmt.Fprintln(w)
 	writeSection(w, "ConnectX 网卡统计")
-	writeTable(w,
-		[]string{"ConnectX 网卡数", "ConnectX PCI 功能数"},
-		[][]string{{dataCell(data, "cx_count"), dataCell(data, "cx_function_count")}},
+	writeTable(w, []string{"ConnectX 网卡数", "ConnectX PCI 功能数"},
+		[][]string{{dataCell(data, "cx_count"), dataCell(data, "cx_function_count")}})
+	fmt.Fprintln(w)
+	writeSection(w, "RDMA 端口")
+	table("rdma_devices", column{"rdma_device", "RDMA 设备"}, column{"port_count", "端口数"}, column{"node_guid", "Node GUID"})
+	fmt.Fprintln(w)
+	table("rdma_ports",
+		column{"rdma_device", "RDMA 设备"}, column{"port", "端口"}, column{"port_guid", "Port GUID"},
+		column{"link_layer", "Link layer"}, column{"state", "State"}, column{"physical_state", "Physical state"},
 	)
-
-	nics := dataRecordSlice(data, "pci_nics")
-	if len(nics) > 0 {
-		fmt.Fprintln(w)
-		nrows := make([][]string, 0, len(nics))
-		for _, n := range nics {
-			nrows = append(nrows, []string{
-				shortPCIBusID(recordCell(n, "pci_address")),
-				recordCell(n, "model"),
-				recordCell(n, "vendor"),
-				recordCell(n, "interface"),
-				recordCell(n, "link_speed"),
-			})
-		}
-		writeSection(w, "PCI 网卡列表")
-		writeTable(w, []string{"PCI 地址", "型号", "厂商", "网络接口", "链路速率"}, nrows)
-	}
+	fmt.Fprintln(w)
+	writeSection(w, "端口协议配置（下次启动）")
+	table("port_configs", column{"pci_address", "PCI 地址"}, column{"link_type_p1", "端口 1 下次启动协议"}, column{"link_type_p2", "端口 2 下次启动协议"})
+	fmt.Fprintln(w)
+	writeSection(w, "光模块/线缆资产")
+	table("optics",
+		column{"pci_address", "PCI 地址"}, column{"port", "RDMA 本地端口"}, column{"module_type", "模块类型"},
+		column{"compliance", "合规性"}, column{"cable_type", "线缆类型"}, column{"vendor_name", "厂商"},
+		column{"module_part_number", "模块部件号"}, column{"module_serial_number", "模块序列号"},
+		column{"revision", "修订版本"}, column{"wavelength_nm", "波长 (nm)"}, column{"transfer_distance_m", "传输距离 (m)"},
+	)
 }
 
 // renderGPUSection 只输出 GPU 的某一个数据分区（info|nvlink|topo|p2p|ecc）。

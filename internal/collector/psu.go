@@ -75,33 +75,33 @@ func buildPSU(cur map[string]string) contract.Record {
 		return contract.NewMeasurement(v, "", "real", contract.StatusOK, "")
 	}
 	return contract.Record{
-		"slot":            field("Location"),
-		"name":            field("Name"),
-		"manufacturer":    field("Manufacturer"),
-		"serial":          field("Serial Number"),
-		"revision":        field("Revision"),
-		"type":            field("Type"),
-		"max_power":       field("Max Power Capacity"),
-		"status":          field("Status"),
-		"plugged":         field("Plugged"),
-		"hot_replaceable": field("Hot Replaceable"),
+		"location":           field("Location"),
+		"name":               field("Name"),
+		"manufacturer":       field("Manufacturer"),
+		"serial_number":      field("Serial Number"),
+		"revision":           field("Revision"),
+		"type":               field("Type"),
+		"max_power_capacity": field("Max Power Capacity"),
+		"status":             field("Status"),
+		"plugged":            field("Plugged"),
+		"hot_replaceable":    field("Hot Replaceable"),
 	}
 }
 
 // psuMockModule 返回固定的 PSU 样例。
 func psuMockModule() *contract.Module {
-	psu := func(slot, serial string) contract.Record {
+	psu := func(location, serial string) contract.Record {
 		return contract.Record{
-			"slot":            contract.NewMeasurement(slot, "", "mock", contract.StatusOK, ""),
-			"name":            contract.NewMeasurement("CRPS2700D2", "", "mock", contract.StatusOK, ""),
-			"manufacturer":    contract.NewMeasurement("Great Wall", "", "mock", contract.StatusOK, ""),
-			"serial":          contract.NewMeasurement(serial, "", "mock", contract.StatusOK, ""),
-			"revision":        contract.NewMeasurement("1", "", "mock", contract.StatusOK, ""),
-			"type":            contract.NewMeasurement("Switching", "", "mock", contract.StatusOK, ""),
-			"max_power":       contract.NewMeasurement("2700 W", "", "mock", contract.StatusOK, ""),
-			"status":          contract.NewMeasurement("Present, OK", "", "mock", contract.StatusOK, ""),
-			"plugged":         contract.NewMeasurement("Yes", "", "mock", contract.StatusOK, ""),
-			"hot_replaceable": contract.NewMeasurement("Yes", "", "mock", contract.StatusOK, ""),
+			"location":           contract.NewMeasurement(location, "", "mock", contract.StatusOK, ""),
+			"name":               contract.NewMeasurement("CRPS2700D2", "", "mock", contract.StatusOK, ""),
+			"manufacturer":       contract.NewMeasurement("Great Wall", "", "mock", contract.StatusOK, ""),
+			"serial_number":      contract.NewMeasurement(serial, "", "mock", contract.StatusOK, ""),
+			"revision":           contract.NewMeasurement("1", "", "mock", contract.StatusOK, ""),
+			"type":               contract.NewMeasurement("Switching", "", "mock", contract.StatusOK, ""),
+			"max_power_capacity": contract.NewMeasurement("2700 W", "", "mock", contract.StatusOK, ""),
+			"status":             contract.NewMeasurement("Present, OK", "", "mock", contract.StatusOK, ""),
+			"plugged":            contract.NewMeasurement("Yes", "", "mock", contract.StatusOK, ""),
+			"hot_replaceable":    contract.NewMeasurement("Yes", "", "mock", contract.StatusOK, ""),
 		}
 	}
 	return &contract.Module{

@@ -902,8 +902,8 @@ func renderRAID(w io.Writer, data map[string]any) {
 		[]string{"控制器型号", "序列号", "固件版本", "固件打包构建", "RAID 级别"},
 		[][]string{{
 			dataCell(data, "controller_model"),
-			dataCell(data, "serial"),
-			dataCell(data, "firmware"),
+			dataCell(data, "serial_number"),
+			dataCell(data, "firmware_version"),
 			dataCell(data, "firmware_package_build"),
 			dataCell(data, "raid_level"),
 		}},
@@ -969,20 +969,20 @@ func renderPSU(w io.Writer, data map[string]any) {
 	rows := make([][]string, 0, len(psus))
 	for _, p := range psus {
 		rows = append(rows, []string{
-			recordCell(p, "slot"),
+			recordCell(p, "location"),
 			recordCell(p, "name"),
 			recordCell(p, "manufacturer"),
-			recordCell(p, "serial"),
+			recordCell(p, "serial_number"),
 			recordCell(p, "revision"),
 			recordCell(p, "type"),
-			recordCell(p, "max_power"),
+			recordCell(p, "max_power_capacity"),
 			displayStatus("psu_status", recordCell(p, "status")),
 			displayStatus("psu_plugged", recordCell(p, "plugged")),
 			displayStatus("psu_hot_replaceable", recordCell(p, "hot_replaceable")),
 		})
 	}
 	writeTable(w,
-		[]string{"插槽", "名称", "制造商", "序列号", "修订版本", "类型", "最大功率", "状态", "已插入", "支持热更换"},
+		[]string{"位置", "名称", "制造商", "序列号", "修订版本", "类型", "最大功率", "状态", "已接入", "热插拔"},
 		rows,
 	)
 }

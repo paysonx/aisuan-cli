@@ -561,23 +561,23 @@ func TestRenderPSU(t *testing.T) {
 		Status: contract.ModuleOK,
 		Data: map[string]any{
 			"psus": []contract.Record{{
-				"slot":            contract.NewMeasurement("PSU1", "", "real", contract.StatusOK, ""),
-				"name":            contract.NewMeasurement("CRPS2700D2", "", "real", contract.StatusOK, ""),
-				"manufacturer":    contract.NewMeasurement("Great Wall", "", "real", contract.StatusOK, ""),
-				"serial":          contract.NewMeasurement("Q0Q84073518", "", "real", contract.StatusOK, ""),
-				"revision":        contract.NewMeasurement("1", "", "real", contract.StatusOK, ""),
-				"type":            contract.NewMeasurement("Switching", "", "real", contract.StatusOK, ""),
-				"max_power":       contract.NewMeasurement("2700 W", "", "real", contract.StatusOK, ""),
-				"status":          contract.NewMeasurement("Present, OK", "", "real", contract.StatusOK, ""),
-				"plugged":         contract.NewMeasurement("Yes", "", "real", contract.StatusOK, ""),
-				"hot_replaceable": contract.NewMeasurement("Yes", "", "real", contract.StatusOK, ""),
+				"location":           contract.NewMeasurement("PSU1", "", "real", contract.StatusOK, ""),
+				"name":               contract.NewMeasurement("CRPS2700D2", "", "real", contract.StatusOK, ""),
+				"manufacturer":       contract.NewMeasurement("Great Wall", "", "real", contract.StatusOK, ""),
+				"serial_number":      contract.NewMeasurement("Q0Q84073518", "", "real", contract.StatusOK, ""),
+				"revision":           contract.NewMeasurement("1", "", "real", contract.StatusOK, ""),
+				"type":               contract.NewMeasurement("Switching", "", "real", contract.StatusOK, ""),
+				"max_power_capacity": contract.NewMeasurement("2700 W", "", "real", contract.StatusOK, ""),
+				"status":             contract.NewMeasurement("Present, OK", "", "real", contract.StatusOK, ""),
+				"plugged":            contract.NewMeasurement("Yes", "", "real", contract.StatusOK, ""),
+				"hot_replaceable":    contract.NewMeasurement("Yes", "", "real", contract.StatusOK, ""),
 			}},
 		},
 	}
 	out := renderOne(t, "psu", mod)
 	for _, want := range []string{
-		"插槽", "名称", "制造商", "序列号", "修订版本", "类型",
-		"最大功率", "状态", "已插入", "支持热更换",
+		"位置", "名称", "制造商", "序列号", "修订版本", "类型",
+		"最大功率", "状态", "已接入", "热插拔",
 		"PSU1", "CRPS2700D2", "Great Wall", "2700 W", "在位，正常",
 	} {
 		if !strings.Contains(out, want) {
@@ -643,11 +643,11 @@ func TestDisplayStatus(t *testing.T) {
 func TestRenderRAIDBasicInfoColumns(t *testing.T) {
 	data := map[string]any{
 		"controller_model":       contract.NewMeasurement("RAID Controller", "", "real", contract.StatusOK, ""),
-		"serial":                 contract.NewMeasurement("SN123", "", "real", contract.StatusOK, ""),
-		"firmware":               contract.NewMeasurement("1.2.3", "", "real", contract.StatusOK, ""),
+		"serial_number":          contract.NewMeasurement("SN123", "", "real", contract.StatusOK, ""),
+		"firmware_version":       contract.NewMeasurement("1.2.3", "", "real", contract.StatusOK, ""),
 		"firmware_package_build": contract.NewMeasurement("4.5.6", "", "real", contract.StatusOK, ""),
 		"raid_level":             contract.NewMeasurement("RAID1", "", "real", contract.StatusOK, ""),
-		"health":                 contract.NewMeasurement("Optimal", "", "real", contract.StatusOK, ""),
+		"controller_status":      contract.NewMeasurement("Optimal", "", "real", contract.StatusOK, ""),
 	}
 	out := stripANSI(renderOne(t, "raid", &contract.Module{Status: contract.ModuleOK, Data: data}))
 	hasInOrder(t, out, "控制器型号", "序列号", "固件版本", "固件打包构建", "RAID 级别")

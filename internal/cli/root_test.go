@@ -144,7 +144,7 @@ func TestPSUMockOutput(t *testing.T) {
 	if code != contract.ExitOK {
 		t.Fatalf("--psu --mock --no-pager exit = %d, want 0; output=%s", code, out)
 	}
-	for _, want := range []string{"══════ 电源信息（PSU）══════", "插槽", "名称", "制造商", "PSU1", "CRPS2700D2", "2700 W"} {
+	for _, want := range []string{"══════ 电源信息（PSU）══════", "位置", "名称", "制造商", "PSU1", "CRPS2700D2", "2700 W"} {
 		if !bytes.Contains([]byte(out), []byte(want)) {
 			t.Errorf("--psu output missing %q:\n%s", want, out)
 		}

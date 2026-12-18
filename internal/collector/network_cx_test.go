@@ -139,3 +139,32 @@ func TestParseMLXLinkOperationalMissing(t *testing.T) {
 		}
 	}
 }
+
+func TestParseMLXLinkOperationalStopsAtNextSection(t *testing.T) {
+	out := `Operational Info
+----------------
+State                             : Active
+Speed                             : 400G
+Width                             : 4x
+
+Module Info
+-----------
+Speed                             : 100G
+Width                             : 1x`
+	speed, width := parseMLXLinkOperational(out)
+	if speed.Value != "400G" || width.Value != "4x" {
+		t.Errorf("next section overwrote operational values: speed=%+v width=%+v", speed, width)
+	}
+	missing := `Operational Info
+----------------
+State                             : Active
+
+Module Info
+-----------
+Speed                             : 100G
+Width                             : 1x`
+	speed, width = parseMLXLinkOperational(missing)
+	if speed.Status != contract.StatusUnknown || width.Status != contract.StatusUnknown {
+		t.Errorf("next section filled missing values: speed=%+v width=%+v", speed, width)
+	}
+}

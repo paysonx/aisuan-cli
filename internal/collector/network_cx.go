@@ -155,7 +155,10 @@ func parseMLXLinkOperational(out string) (speed, width contract.Measurement) {
 		if !inOperational {
 			continue
 		}
-		if strings.HasPrefix(line, "Supported Info") || strings.HasPrefix(line, "Troubleshooting Info") || strings.HasPrefix(line, "Tool Information") || strings.HasPrefix(line, "Physical Info") {
+		if strings.Trim(line, "-=") == "" {
+			continue
+		}
+		if !strings.Contains(line, ":") {
 			break
 		}
 		key, val, ok := strings.Cut(line, ":")

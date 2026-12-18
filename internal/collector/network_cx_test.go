@@ -68,48 +68,6 @@ func TestParseMLXConfigUsesNextBoot(t *testing.T) {
 	}
 }
 
-func TestParseMLXLinkModuleOnlyStaticFields(t *testing.T) {
-	out := `{"Module Info":{"Identifier":"QSFP28","Compliance":"100GbE","Cable Type":"Optical","Vendor Name":"Mellanox","Vendor Part Number":"MOD-PN","Vendor Serial Number":"MOD-SN","Rev":"A1","Wavelength [nm]":"1310","Transfer Distance [m]":"10","Temperature [C]":"40","Module State":"Online"}}`
-	got := parseMLXLinkModule(out)
-	want := map[string]string{
-		"module_type":          "QSFP28",
-		"compliance":           "100GbE",
-		"cable_type":           "Optical",
-		"vendor_name":          "Mellanox",
-		"module_part_number":   "MOD-PN",
-		"module_serial_number": "MOD-SN",
-		"revision":             "A1",
-		"wavelength_nm":        "1310",
-		"transfer_distance_m":  "10",
-	}
-	if len(got) != 9 {
-		t.Fatalf("field count = %d, want 9: %+v", len(got), got)
-	}
-	for k, v := range want {
-		m, ok := got[k]
-		if !ok || m.Status != contract.StatusOK || m.Value != v {
-			t.Errorf("%s = %+v, want %q", k, m, v)
-		}
-	}
-	for _, bad := range []string{"temperature", "module_state"} {
-		if _, ok := got[bad]; ok {
-			t.Errorf("diagnostic field %q must not be parsed", bad)
-		}
-	}
-}
-
-func TestParseMLXLinkModuleInvalidJSON(t *testing.T) {
-	got := parseMLXLinkModule("not json")
-	if len(got) != 9 {
-		t.Fatalf("invalid JSON should still return 9 unknown fields: %+v", got)
-	}
-	for k, m := range got {
-		if m.Status != contract.StatusUnknown || m.Value != nil {
-			t.Errorf("%s = %+v, want unknown", k, m)
-		}
-	}
-}
-
 func TestParseMSTDevices(t *testing.T) {
 	out := `MST modules:
 ------------
@@ -145,16 +103,5 @@ func TestParseMLXConfigDoesNotGuessCurrent(t *testing.T) {
 	}
 	if p1, _ := parseMLXConfig("Configurations: Next Boot\n * LINK_TYPE_P1 ETH(2)"); p1.Value != "ETH(2)" {
 		t.Errorf("single column: %+v", p1)
-	}
-}
-
-func TestParseMLXLinkModuleIsolatesModuleAssets(t *testing.T) {
-	out := `{"result":{"output":[{"Device Info":{"Serial Number":"CARD-SN","Part Number":"CARD-PN"}},{"Module Info":{"Identifier":"OSFP","Wavelength [nm]":850}}]}}`
-	got := parseMLXLinkModule(out)
-	if got["module_type"].Value != "OSFP" || got["wavelength_nm"].Value != "850" || got["module_serial_number"].Value != nil || got["module_part_number"].Value != nil {
-		t.Errorf("module info: %+v", got)
-	}
-	if got := parseMLXLinkModule(`{"Device Info":{"Serial Number":"CARD-SN"}}`); got["module_serial_number"].Value != nil {
-		t.Error("board serial leaked into module assets")
 	}
 }

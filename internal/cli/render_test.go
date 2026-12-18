@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -126,7 +127,10 @@ func TestRenderDiskHumanSize(t *testing.T) {
 func TestRenderNetworkEmptySections(t *testing.T) {
 	for _, status := range []contract.ModuleStatus{contract.ModuleOK, contract.ModuleMissing} {
 		out := renderOne(t, "network", &contract.Module{Status: status})
-		hasInOrder(t, out, "网卡列表（PCI）", "ConnectX 板卡资产", "ConnectX 网卡统计", "RDMA 端口", "端口协议配置（下次启动）", "光模块/线缆资产")
+		hasInOrder(t, out, "网卡列表（PCI）", "网卡基本信息", "网卡资产信息", "PCIe 链路信息", "ConnectX 板卡资产", "ConnectX 网卡统计", "RDMA 端口", "端口协议配置（下次启动）")
+		if strings.Contains(out, "光模块") || strings.Count(out, "┌") != 8 {
+			t.Error("expected eight offline tables")
+		}
 	}
 	if out := renderOne(t, "network", &contract.Module{Status: contract.ModuleError}); strings.Contains(out, "ConnectX 网卡统计") {
 		t.Fatal("enumeration failure should not render counts")
@@ -150,11 +154,14 @@ func TestRenderNetworkCXCards(t *testing.T) {
 				"interface":       m("enp6s0"),
 				"rdma_device":     m("mlx5_0"),
 				"permanent_mac":   m("48:5f:08:4d:1f:0d"),
-				"pcie_link_cap":   m("Speed 8GT/s, Width x4"),
-				"pcie_link_sta":   m("Speed 8GT/s, Width x1"),
+				"pcie_link_cap":   m("Speed 32GT/s, Width x16"),
+				"pcie_link_sta":   m("Speed 8GT/s (downgraded), Width x1 (downgraded)"),
 				"vpd_part_number": m("PN-1"),
 				"serial_number":   m("SN-1"),
 				"revision":        m("R1"),
+			}, {
+				"pci_address": m("0001:01:00.0"), "vendor": m("Other Inc."), "model": m("Custom [Rev B]"),
+				"device_class": m("InfiniBand controller"), "pcie_link_sta": m("Speed 99GT/s, Width x8"),
 			}},
 			"cx_cards": []contract.Record{{
 				"pci_address":      m("0000:01:00.0"),
@@ -193,24 +200,27 @@ func TestRenderNetworkCXCards(t *testing.T) {
 				"link_type_p1": m("IB(1)"),
 				"link_type_p2": m("ETH(2)"),
 			}},
-			"optics": []contract.Record{{
-				"pci_address":          m("0000:01:00.0"),
-				"port":                 m("1"),
-				"module_type":          m("QSFP28"),
-				"compliance":           m("100GbE"),
-				"cable_type":           m("Optical"),
-				"vendor_name":          m("Mellanox"),
-				"module_part_number":   m("MOD-PN"),
-				"module_serial_number": m("MOD-SN"),
-				"revision":             m("A1"),
-				"wavelength_nm":        m("1310"),
-				"transfer_distance_m":  m("10"),
-			}},
 		},
 	}
+	before, err := json.Marshal(mod.Data)
+	if err != nil {
+		t.Fatal(err)
+	}
 	out := renderOne(t, "network", mod)
-	hasInOrder(t, out, "网卡列表（PCI）", "PCI 地址", "设备类别", "厂商", "型号", "厂商 ID", "设备 ID", "网络接口", "永久 MAC", "PCIe 链路上限", "PCIe 当前链路", "VPD 部件号", "VPD 序列号", "VPD 修订版本",
-		"0000:01:00.0", "Ethernet controller", "Mellanox Technologies", "ConnectX-5 Ex", "15b3", "1019", "enp6s0", "48:5f:08:4d:1f:0d", "Speed 8GT/s, Width x4", "Speed 8GT/s, Width x1", "PN-1", "SN-1", "R1")
+	after, err := json.Marshal(mod.Data)
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatal("rendering changed network JSON")
+	}
+	pci, _, _ := strings.Cut(out, "ConnectX 板卡资产")
+	hasInOrder(t, pci, "网卡列表（PCI）", "网卡基本信息", "PCI 地址", "厂商", "型号", "PCI ID", "网络接口", "RDMA 设备",
+		"0000:01:00.0", "Mellanox", "ConnectX-5 Ex", "15b3:1019", "enp6s0", "mlx5_0", "0001:01:00.0", "Other Inc.", "Custom [Rev B]",
+		"网卡资产信息", "PCI 地址", "永久 MAC", "部件号", "序列号", "修订版本", "0000:01:00.0", "48:5f:08:4d:1f:0d", "PN-1", "SN-1", "R1", "0001:01:00.0",
+		"PCIe 链路信息", "PCI 地址", "设备类别", "PCIe 最大", "PCIe 当前", "0000:01:00.0", "Ethernet", "Gen5 x16", "Gen3 x1 (downgraded)", "0001:01:00.0", "InfiniBand", "Speed 99GT/s, Width x8")
+	for _, raw := range []string{"Mellanox Technologies", "MT28800 Family", " controller", "-:-", "光模块"} {
+		if strings.Contains(out, raw) {
+			t.Errorf("unexpected %q in compact display", raw)
+		}
+	}
 	hasInOrder(t, out, "ConnectX 板卡资产", "PCI 功能", "设备类型", "部件号", "描述", "PSID", "基准 GUID", "基准 MAC", "固件版本", "PXE 版本", "UEFI 版本",
 		"0000:01:00.0, 0000:01:00.1", "ConnectX-5 Ex", "MCX515A-CCAT", "ConnectX-5 Ex EN adapter card", "MT_0000000019", "0c42a10300d7e4b8", "0c42a103d7e4", "16.32.1000", "3.6.0600", "14.22.0000")
 	hasInOrder(t, out, "网卡列表（PCI）", "RDMA 设备", "mlx5_0", "ConnectX 板卡资产")
@@ -218,9 +228,22 @@ func TestRenderNetworkCXCards(t *testing.T) {
 	hasInOrder(t, out, "ConnectX 网卡统计", "ConnectX 网卡数", "ConnectX PCI 功能数", "1", "2")
 	hasInOrder(t, out, "RDMA 端口", "RDMA 设备", "端口数", "Node GUID", "mlx5_0", "0x0c42a10300d7e4b8", "端口", "Port GUID", "Link layer", "State", "Physical state", "Ethernet", "Active", "LinkUp")
 	hasInOrder(t, out, "端口协议配置（下次启动）", "端口 1 下次启动协议", "端口 2 下次启动协议", "IB(1)", "ETH(2)")
-	hasInOrder(t, out, "光模块/线缆资产", "模块类型", "合规性", "线缆类型", "模块部件号", "模块序列号", "波长 (nm)", "传输距离 (m)", "QSFP28", "100GbE", "Optical", "MOD-PN", "MOD-SN", "1310", "10")
 	if strings.Contains(out, "链路速率") || strings.Contains(out, "link_speed") {
 		t.Errorf("network output must not contain link_speed:\n%s", out)
+	}
+}
+
+func TestNetworkCompactMockPCI(t *testing.T) {
+	code, out := runCLI("--network", "--mock", "--no-pager")
+	if code != contract.ExitOK {
+		t.Fatal(code)
+	}
+	pci, _, _ := strings.Cut(stripANSI(out), "ConnectX 板卡资产")
+	hasInOrder(t, pci, "网卡基本信息", "ConnectX-7", "15b3:1021", "AQC107", "网卡资产信息", "PCIe 链路信息", "Gen3 x4", "Gen3 x1 (downgraded)")
+	for _, line := range strings.Split(pci, "\n") {
+		if visibleWidth(line) > 100 {
+			t.Errorf("mock PCI wider than 100 columns: %s", line)
+		}
 	}
 }
 

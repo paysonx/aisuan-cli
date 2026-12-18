@@ -1,10 +1,7 @@
 package collector
 
 import (
-	"encoding/json"
 	"regexp"
-	"sort"
-	"strconv"
 	"strings"
 
 	"aisuan/internal/contract"
@@ -140,103 +137,6 @@ func parseMLXConfig(out string) (p1, p2 contract.Measurement) {
 		return unknownMeasurement("mlxconfig 未返回 " + key)
 	}
 	return makeMeasurement("LINK_TYPE_P1"), makeMeasurement("LINK_TYPE_P2")
-}
-
-var (
-	mlxModuleFieldAliases = map[string][]string{
-		"module_type":          {"identifier", "moduletype"},
-		"compliance":           {"compliance"},
-		"cable_type":           {"cabletype"},
-		"vendor_name":          {"vendorname"},
-		"module_part_number":   {"vendorpartnumber", "partnumber"},
-		"module_serial_number": {"vendorserialnumber", "serialnumber"},
-		"revision":             {"rev", "revision"},
-		"wavelength_nm":        {"wavelengthnm", "wavelength"},
-		"transfer_distance_m":  {"transferdistancem", "transferdistance"},
-	}
-	mlxModuleFieldOrder = []string{
-		"module_type", "compliance", "cable_type", "vendor_name",
-		"module_part_number", "module_serial_number", "revision",
-		"wavelength_nm", "transfer_distance_m",
-	}
-)
-
-func normalizeMLXKey(s string) string {
-	var b strings.Builder
-	for _, r := range strings.ToLower(s) {
-		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
-			b.WriteRune(r)
-		}
-	}
-	return b.String()
-}
-
-// 只读取模块分区，避免把同名的板卡序列号或部件号当作光模块资产。
-func moduleInfo(v any) map[string]any {
-	switch obj := v.(type) {
-	case map[string]any:
-		keys := make([]string, 0, len(obj))
-		for k := range obj {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-		for _, k := range keys {
-			switch normalizeMLXKey(k) {
-			case "moduleinfo", "moduleinformation":
-				if info, ok := obj[k].(map[string]any); ok {
-					return info
-				}
-			}
-		}
-		for _, k := range keys {
-			if info := moduleInfo(obj[k]); info != nil {
-				return info
-			}
-		}
-	case []any:
-		for _, item := range obj {
-			if info := moduleInfo(item); info != nil {
-				return info
-			}
-		}
-	}
-	return nil
-}
-
-func parseMLXLinkModule(out string) map[string]contract.Measurement {
-	result := map[string]contract.Measurement{}
-	values := map[string]string{}
-	var parsed any
-	err := json.Unmarshal([]byte(out), &parsed)
-	if err == nil {
-		for k, v := range moduleInfo(parsed) {
-			switch x := v.(type) {
-			case string:
-				values[normalizeMLXKey(k)] = strings.TrimSpace(x)
-			case float64:
-				values[normalizeMLXKey(k)] = strconv.FormatFloat(x, 'f', -1, 64)
-			}
-		}
-	}
-	for _, field := range mlxModuleFieldOrder {
-		if err != nil {
-			result[field] = unknownMeasurement("mlxlink JSON 解析失败: " + err.Error())
-			continue
-		}
-		found := ""
-		for _, alias := range mlxModuleFieldAliases[field] {
-			if v := values[alias]; v != "" {
-				found = v
-				break
-			}
-		}
-		if found == "" {
-			result[field] = unknownMeasurement("mlxlink 未返回 " + field)
-		} else {
-			result[field] = contract.NewMeasurement(found, "", "real", contract.StatusOK, "")
-		}
-	}
-	return result
 }
 
 var mstBDFRe = regexp.MustCompile(`^(?:[0-9a-fA-F]{4}:)?[0-9a-fA-F]{2}:[0-9a-fA-F]{2}\.[0-9a-fA-F]+$`)

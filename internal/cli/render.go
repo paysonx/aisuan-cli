@@ -576,14 +576,7 @@ func renderNetwork(w io.Writer, data map[string]any) {
 		writeTable(w, headers, rows)
 	}
 	writeSection(w, "网卡列表（PCI）")
-	table("pci_nics",
-		column{"pci_address", "PCI 地址"}, column{"device_class", "设备类别"},
-		column{"vendor", "厂商"}, column{"model", "型号"},
-		column{"vendor_id", "厂商 ID"}, column{"device_id", "设备 ID"},
-		column{"interface", "网络接口"}, column{"rdma_device", "RDMA 设备"}, column{"permanent_mac", "永久 MAC"},
-		column{"pcie_link_cap", "PCIe 链路上限"}, column{"pcie_link_sta", "PCIe 当前链路"},
-		column{"vpd_part_number", "VPD 部件号"}, column{"serial_number", "VPD 序列号"}, column{"revision", "VPD 修订版本"},
-	)
+	renderNetworkPCI(w, dataRecordSlice(data, "pci_nics"))
 	fmt.Fprintln(w)
 	writeSection(w, "ConnectX 板卡资产")
 	table("cx_cards",
@@ -609,14 +602,72 @@ func renderNetwork(w io.Writer, data map[string]any) {
 	fmt.Fprintln(w)
 	writeSection(w, "端口协议配置（下次启动）")
 	table("port_configs", column{"pci_address", "PCI 地址"}, column{"link_type_p1", "端口 1 下次启动协议"}, column{"link_type_p2", "端口 2 下次启动协议"})
-	fmt.Fprintln(w)
-	writeSection(w, "光模块/线缆资产")
-	table("optics",
-		column{"pci_address", "PCI 地址"}, column{"port", "RDMA 本地端口"}, column{"module_type", "模块类型"},
-		column{"compliance", "合规性"}, column{"cable_type", "线缆类型"}, column{"vendor_name", "厂商"},
-		column{"module_part_number", "模块部件号"}, column{"module_serial_number", "模块序列号"},
-		column{"revision", "修订版本"}, column{"wavelength_nm", "波长 (nm)"}, column{"transfer_distance_m", "传输距离 (m)"},
-	)
+}
+
+var nicVendorNames = map[string]string{
+	"Mellanox Technologies": "Mellanox", "NVIDIA Corporation": "NVIDIA",
+	"Aquantia Corp.": "Aquantia", "Realtek Semiconductor Co., Ltd.": "Realtek",
+	"Intel Corporation": "Intel", "Broadcom Inc.": "Broadcom", "Advanced Micro Devices, Inc.": "AMD",
+}
+
+var (
+	cxModelRE = regexp.MustCompile(`^MT\d+ Family \[(ConnectX-[^\]]+)\]$`)
+	aqModelRE = regexp.MustCompile(`^(?:AQtion )?(AQC\d+[A-Za-z0-9-]*) NBase-T/IEEE .+ Ethernet Controller(?: \[.+\])?$`)
+	nicLinkRE = regexp.MustCompile(`^Speed\s+([\d.]+)GT/s(?:\s+\((?:ok|downgraded)\))?,\s*Width\s+(x\d+)(?:\s+\((?:ok|downgraded)\))?$`)
+)
+
+func compactNICModel(model string) string {
+	for _, re := range []*regexp.Regexp{cxModelRE, aqModelRE} {
+		if m := re.FindStringSubmatch(model); m != nil {
+			return m[1]
+		}
+	}
+	return model
+}
+
+var pcieGeneration = map[string]string{
+	"2.5": "Gen1", "5": "Gen2", "8": "Gen3", "16": "Gen4", "32": "Gen5", "64": "Gen6", "128": "Gen7",
+}
+
+// 只缩写可识别的 lspci 输出。速率和宽度任一降级都保留标识。
+func compactNICLink(raw string) string {
+	m := nicLinkRE.FindStringSubmatch(raw)
+	if m == nil || pcieGeneration[m[1]] == "" {
+		return raw
+	}
+	link := pcieGeneration[m[1]] + " " + m[2]
+	if strings.Contains(raw, "(downgraded)") {
+		link += " (downgraded)"
+	}
+	return link
+}
+
+// 三表复用同一行序及完整 PCI 地址，不因缺少接口或 VPD 跳过设备。
+func renderNetworkPCI(w io.Writer, nics []contract.Record) {
+	basic := make([][]string, len(nics))
+	assets := make([][]string, len(nics))
+	links := make([][]string, len(nics))
+	for i, nic := range nics {
+		get := func(key string) string { return recordCell(nic, key) }
+		addr, vendor := get("pci_address"), get("vendor")
+		if short, ok := nicVendorNames[vendor]; ok {
+			vendor = short
+		}
+		id := "-"
+		if v, d := get("vendor_id"), get("device_id"); v != "-" && d != "-" {
+			id = v + ":" + d
+		}
+		basic[i] = []string{addr, vendor, compactNICModel(get("model")), id, get("interface"), get("rdma_device")}
+		assets[i] = []string{addr, get("permanent_mac"), get("vpd_part_number"), get("serial_number"), get("revision")}
+		class := strings.TrimSuffix(get("device_class"), " controller")
+		links[i] = []string{addr, class, compactNICLink(get("pcie_link_cap")), compactNICLink(get("pcie_link_sta"))}
+	}
+	fmt.Fprintln(w, "网卡基本信息")
+	writeTable(w, []string{"PCI 地址", "厂商", "型号", "PCI ID", "网络接口", "RDMA 设备"}, basic)
+	fmt.Fprintln(w, "\n网卡资产信息")
+	writeTable(w, []string{"PCI 地址", "永久 MAC", "部件号", "序列号", "修订版本"}, assets)
+	fmt.Fprintln(w, "\nPCIe 链路信息")
+	writeTable(w, []string{"PCI 地址", "设备类别", "PCIe 最大", "PCIe 当前"}, links)
 }
 
 // renderGPUSection 只输出 GPU 的某一个数据分区（info|nvlink|topo|p2p|ecc）。

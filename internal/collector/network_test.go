@@ -220,7 +220,6 @@ Configurations:                              Default       Current       Next Bo
 		Physical state: Polling
 		Port GUID: 0x0c42a10300d7e4b9
 		Link layer: Ethernet`
-	module := `{"Module Info":{"Identifier":"QSFP28","Compliance":"100GbE","Cable Type":"Optical","Vendor Name":"Mellanox","Vendor Part Number":"MOD-PN","Vendor Serial Number":"MOD-SN","Rev":"A1","Wavelength [nm]":"1310","Transfer Distance [m]":"10","Temperature [C]":"40"}}`
 
 	return networkDeps{
 		run: func(ctx context.Context, name string, args ...string) (string, error) {
@@ -243,8 +242,6 @@ Configurations:                              Default       Current       Next Bo
 				return mst, nil
 			case "mlxconfig":
 				return cfg, nil
-			case "mlxlink":
-				return module, nil
 			case "ibstat":
 				return ib, nil
 			}
@@ -327,9 +324,8 @@ func TestCollectNetworkUsesPCIFirstIndex(t *testing.T) {
 	if len(cfgs) == 0 || cfgs[0]["link_type_p1"].Value != "IB(1)" {
 		t.Errorf("port_configs = %+v", cfgs)
 	}
-	optics := mod.Data["optics"].([]contract.Record)
-	if len(optics) == 0 || optics[0]["module_type"].Value != "QSFP28" {
-		t.Errorf("optics = %+v", optics)
+	if _, ok := mod.Data["optics"]; ok {
+		t.Fatal("unexpected optics")
 	}
 	rdmaPorts := mod.Data["rdma_ports"].([]contract.Record)
 	if len(rdmaPorts) != 2 || rdmaPorts[1]["state"].Value != "Down" {
@@ -366,6 +362,9 @@ func TestCollectNetworkNoDevicesIsMissing(t *testing.T) {
 	if mod.Status != contract.ModuleMissing {
 		t.Fatalf("status = %q, want missing", mod.Status)
 	}
+	if _, ok := mod.Data["optics"]; ok {
+		t.Fatal("unexpected optics")
+	}
 	if cxCount, ok := mod.Data["cx_count"].(contract.Measurement); !ok || cxCount.Status != contract.StatusUnknown {
 		t.Errorf("missing cx_count = %+v", mod.Data["cx_count"])
 	}
@@ -400,12 +399,15 @@ func TestNetworkOptionalToolsFailButPCISucceeds(t *testing.T) {
 	}
 }
 
-func TestNetworkMockCoversSixSectionsData(t *testing.T) {
+func TestNetworkMockCoversFiveSectionsData(t *testing.T) {
 	mod, err := (Network{}).Collect(context.Background(), contract.ModeMock)
 	if err != nil || mod.Status != contract.ModuleOK {
 		t.Fatalf("mock = %+v, err=%v", mod, err)
 	}
-	for _, key := range []string{"pci_nics", "cx_cards", "cx_count", "cx_function_count", "rdma_devices", "rdma_ports", "port_configs", "optics"} {
+	if _, ok := mod.Data["optics"]; ok {
+		t.Fatal("unexpected optics")
+	}
+	for _, key := range []string{"pci_nics", "cx_cards", "cx_count", "cx_function_count", "rdma_devices", "rdma_ports", "port_configs"} {
 		if _, ok := mod.Data[key]; !ok {
 			t.Errorf("mock data missing %q", key)
 		}
@@ -447,7 +449,6 @@ Device #3:
 	const mst = `ConnectX8 /dev/mst/mt4131_pciconf0 0001:21:00.0 mlx5_8
 ConnectX7 /dev/mst/mt4129_pciconf0 21:00.0 mlx5_7
 ConnectX7 /dev/mst/mt4129_pciconf0.1 21:00.1 mlx5_9`
-	var ports []string
 	deps := networkDeps{run: func(_ context.Context, name string, args ...string) (string, error) {
 		cmd := name + " " + strings.Join(args, " ")
 		switch cmd {
@@ -465,10 +466,6 @@ ConnectX7 /dev/mst/mt4129_pciconf0.1 21:00.1 mlx5_9`
 		if name == "mlxconfig" && len(args) == 3 && args[0] == "-d" && args[2] == "q" {
 			return "Configurations: Next Boot\n LINK_TYPE_P1 IB(1)", nil
 		}
-		if name == "mlxlink" && len(args) == 4 && args[0] == "-d" && args[2] == "--show_module" && args[3] == "--json" {
-			ports = append(ports, args[1])
-			return "", errors.New("Cable is not plugged")
-		}
 		t.Fatalf("unexpected command %q", cmd)
 		return "", nil
 	}, rdmaNames: func() []string { return []string{"mlx5_8"} }, rdmaAddr: func(string) string { return "0001:21:00.0" }}
@@ -477,7 +474,7 @@ ConnectX7 /dev/mst/mt4129_pciconf0.1 21:00.1 mlx5_9`
 		t.Fatalf("inventory: %v, %v", mod, err)
 	}
 	if len(mod.Warnings) > 0 {
-		t.Errorf("unplugged cable warnings: %v", mod.Warnings)
+		t.Errorf("unexpected warnings: %v", mod.Warnings)
 	}
 	if len(mod.Data["pci_nics"].([]contract.Record)) != 6 || mod.Data["cx_count"].(contract.Measurement).Value != 2 || mod.Data["cx_function_count"].(contract.Measurement).Value != 3 {
 		t.Fatalf("counts: %v / %v", mod.Data["cx_count"], mod.Data["cx_function_count"])
@@ -489,16 +486,11 @@ ConnectX7 /dev/mst/mt4129_pciconf0.1 21:00.1 mlx5_9`
 	if cards[1]["pci_device_name"].Value != "/dev/mst/mt4131_pciconf0" || cards[1]["firmware_version"].Value != "40.1" || cards[1]["serial_number"].Value != "SN8" {
 		t.Errorf("CX8: %+v", cards[1])
 	}
-	if strings.Join(ports, ",") != "/dev/mst/mt4129_pciconf0,/dev/mst/mt4129_pciconf0.1,/dev/mst/mt4131_pciconf0" {
-		t.Errorf("expected one query per NIC MST device: %v", ports)
+	if _, ok := mod.Data["optics"]; ok {
+		t.Fatal("unexpected optics")
 	}
 	if cards[0]["base_guid"].Status != contract.StatusUnknown || cards[1]["base_guid"].Value != nil {
 		t.Error("N/A is not a GUID")
-	}
-	for _, o := range mod.Data["optics"].([]contract.Record) {
-		if o["port"].Status != contract.StatusUnknown || o["module_type"].Status != contract.StatusUnknown {
-			t.Errorf("unexpected inferred port / module: %v", o)
-		}
 	}
 }
 
@@ -526,29 +518,6 @@ func TestParseIBStatEmptyFieldsAreNotPorts(t *testing.T) {
 	devs, ports := parseIBStat("CA 'mlx5_1'\n Node GUID:\n Port 1:\n Port GUID:\n State: Down\n Physical state: Polling")
 	if len(devs) != 1 || len(ports) != 1 || devs[0]["node_guid"].Status != contract.StatusUnknown || ports[0]["port_guid"].Status != contract.StatusUnknown || ports[0]["physical_state"].Value != "Polling" {
 		t.Errorf("empty GUID: devices=%v, ports=%v", devs, ports)
-	}
-}
-
-func TestNetworkNoMSTDoesNotInventPort(t *testing.T) {
-	deps := fakeNetworkDeps()
-	base := deps.run
-	deps.run = func(ctx context.Context, name string, args ...string) (string, error) {
-		if name == "mst" || name == "ibstat" {
-			return "", errors.New("unavailable")
-		}
-		if name == "mlxlink" {
-			t.Fatal("no MST mapping")
-		}
-		return base(ctx, name, args...)
-	}
-	mod, err := collectNetwork(context.Background(), deps)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, o := range mod.Data["optics"].([]contract.Record) {
-		if o["port"].Status != contract.StatusUnknown {
-			t.Errorf("invented port: %v", o["port"])
-		}
 	}
 }
 

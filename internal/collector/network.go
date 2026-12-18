@@ -14,8 +14,7 @@ type Network struct{}
 
 func (Network) Name() string { return "network" }
 func (Network) RequiredTools() []string {
-	// ip/lspci 是基础依赖；ethtool、ibstat、mlxfwmanager、mst、mlxconfig、
-	// mlxlink 由采集流程按需探测，缺失时记入 warnings，不阻塞 lspci 结果。
+	// ethtool、ibstat、mlxfwmanager、mst 和 mlxconfig 按需探测，缺失不阻塞 PCI 枚举。
 	return []string{"ip", "lspci"}
 }
 
@@ -77,7 +76,6 @@ func emptyNetworkData(detail string) map[string]any {
 		"rdma_devices":      []contract.Record{},
 		"rdma_ports":        []contract.Record{},
 		"port_configs":      []contract.Record{},
-		"optics":            []contract.Record{},
 	}
 }
 
@@ -226,13 +224,11 @@ func collectNetwork(ctx context.Context, deps networkDeps) (*contract.Module, er
 
 	rdmaPorts := []contract.Record{}
 	rdmaDevices := []contract.Record{}
-	rdmaAddrByName := map[string]string{}
 	// 在 PCI 主表复用 rdma_device 作为关联键，不扩充 ibstat 的八项业务字段。
 	rdmaByAddr := map[string][]string{}
 	if deps.rdmaNames != nil && deps.rdmaAddr != nil {
 		for _, name := range deps.rdmaNames() {
 			if addr := normalizePCIAddr(deps.rdmaAddr(name)); addr != "" {
-				rdmaAddrByName[name] = addr
 				rdmaByAddr[addr] = append(rdmaByAddr[addr], name)
 			}
 		}
@@ -240,7 +236,7 @@ func collectNetwork(ctx context.Context, deps networkDeps) (*contract.Module, er
 	for addr, rec := range pciByAddr {
 		rec["rdma_device"] = networkText(strings.Join(rdmaByAddr[addr], ", "), "未匹配到 RDMA 设备")
 	}
-	if len(cxDevices) > 0 || len(rdmaAddrByName) > 0 {
+	if len(cxDevices) > 0 || len(rdmaByAddr) > 0 {
 		out, err := deps.run(ctx, "ibstat")
 		if err != nil {
 			addWarning("ibstat 不可用: " + err.Error())
@@ -249,19 +245,7 @@ func collectNetwork(ctx context.Context, deps networkDeps) (*contract.Module, er
 		}
 	}
 
-	portsByBDF := map[string][]string{}
-	for _, p := range rdmaPorts {
-		name := measurementString(p["rdma_device"])
-		port := measurementString(p["port"])
-		addr := rdmaAddrByName[name]
-		if addr == "" || port == "" {
-			continue
-		}
-		portsByBDF[addr] = append(portsByBDF[addr], port)
-	}
-
 	portConfigs := []contract.Record{}
-	optics := []contract.Record{}
 	for _, dev := range cxDevices {
 		cfg := contract.Record{
 			"pci_address": contract.NewMeasurement(dev.Address, "", "real", contract.StatusOK, ""),
@@ -278,35 +262,6 @@ func collectNetwork(ctx context.Context, deps networkDeps) (*contract.Module, er
 			cfg["link_type_p1"], cfg["link_type_p2"] = parseMLXConfig(out)
 		}
 		portConfigs = append(portConfigs, cfg)
-
-		// ConnectX 适配卡按 MST 设备选端口；-p 是交换机的标签端口参数。
-		// 只有唯一可关联的 RDMA 本地端口才显示其编号，不能推测面板端口号。
-		port := unknownMeasurement("无法唯一关联 RDMA 端口")
-		if ports := portsByBDF[dev.Address]; path != "" && len(ports) == 1 {
-			port = networkValue(ports[0])
-		}
-		rec := contract.Record{"pci_address": networkValue(dev.Address), "port": port}
-		var fields map[string]contract.Measurement
-		detail := "未找到该设备的 MST 设备"
-		if path != "" {
-			out, err := deps.run(ctx, "mlxlink", "-d", path, "--show_module", "--json")
-			if err == nil {
-				fields = parseMLXLinkModule(out)
-			} else if moduleAbsent(err.Error()) {
-				detail = "未安装光模块"
-			} else {
-				detail = "mlxlink 不可用: " + err.Error()
-				addWarning(detail)
-			}
-		}
-		for _, field := range mlxModuleFieldOrder {
-			if fields == nil {
-				rec[field] = unknownMeasurement(detail)
-			} else {
-				rec[field] = fields[field]
-			}
-		}
-		optics = append(optics, rec)
 	}
 
 	data := emptyNetworkData("未发现网络类 PCI 设备")
@@ -317,23 +272,12 @@ func collectNetwork(ctx context.Context, deps networkDeps) (*contract.Module, er
 	data["rdma_devices"] = rdmaDevices
 	data["rdma_ports"] = rdmaPorts
 	data["port_configs"] = portConfigs
-	data["optics"] = optics
 
 	return &contract.Module{
 		Status:   contract.ModuleOK,
 		Data:     data,
 		Warnings: warnings,
 	}, nil
-}
-
-func moduleAbsent(message string) bool {
-	message = strings.ToLower(message)
-	for _, marker := range []string{"no module", "not present", "not plugged", "unplugged", "not inserted", "not connected"} {
-		if strings.Contains(message, marker) {
-			return true
-		}
-	}
-	return false
 }
 
 func mockNetworkMeasurement(v any) contract.Measurement {
@@ -430,21 +374,6 @@ func mockNetworkModule() *contract.Module {
 				"pci_address":  mockNetworkMeasurement("0000:01:00.0"),
 				"link_type_p1": mockNetworkMeasurement("IB(1)"),
 				"link_type_p2": mockNetworkMeasurement("ETH(2)"),
-			},
-		},
-		"optics": []contract.Record{
-			{
-				"pci_address":          mockNetworkMeasurement("0000:01:00.0"),
-				"port":                 mockNetworkMeasurement(nil),
-				"module_type":          mockNetworkMeasurement("QSFP28"),
-				"compliance":           mockNetworkMeasurement("100GbE"),
-				"cable_type":           mockNetworkMeasurement("Optical"),
-				"vendor_name":          mockNetworkMeasurement("Mellanox"),
-				"module_part_number":   mockNetworkMeasurement("MOD-PN"),
-				"module_serial_number": mockNetworkMeasurement("MOD-SN"),
-				"revision":             mockNetworkMeasurement("A1"),
-				"wavelength_nm":        mockNetworkMeasurement("1310"),
-				"transfer_distance_m":  mockNetworkMeasurement("10"),
 			},
 		},
 	}

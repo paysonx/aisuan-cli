@@ -23,16 +23,16 @@ func TestParsePSUs(t *testing.T) {
 
 	first := psus[0]
 	want := map[string]string{
-		"slot":            "PSU1",
-		"name":            "CRPS2700D2",
-		"manufacturer":    "Great Wall",
-		"serial":          "Q0Q84073518",
-		"revision":        "1",
-		"type":            "Switching",
-		"max_power":       "2700 W",
-		"status":          "Present, OK",
-		"plugged":         "Yes",
-		"hot_replaceable": "Yes",
+		"location":           "PSU1",
+		"name":               "CRPS2700D2",
+		"manufacturer":       "Great Wall",
+		"serial_number":      "Q0Q84073518",
+		"revision":           "1",
+		"type":               "Switching",
+		"max_power_capacity": "2700 W",
+		"status":             "Present, OK",
+		"plugged":            "Yes",
+		"hot_replaceable":    "Yes",
 	}
 	for key, expected := range want {
 		m, ok := first[key]
@@ -49,11 +49,11 @@ func TestParsePSUs(t *testing.T) {
 	}
 
 	fourth := psus[3]
-	if got := fourth["slot"].Value; got != "PSU4" {
-		t.Errorf("fourth slot = %v, want PSU4", got)
+	if got := fourth["location"].Value; got != "PSU4" {
+		t.Errorf("fourth location = %v, want PSU4", got)
 	}
-	if got := fourth["serial"].Value; got != "Q0Q84073521" {
-		t.Errorf("fourth serial = %v, want Q0Q84073521", got)
+	if got := fourth["serial_number"].Value; got != "Q0Q84073521" {
+		t.Errorf("fourth serial_number = %v, want Q0Q84073521", got)
 	}
 }
 
@@ -94,8 +94,8 @@ func TestPSUMock(t *testing.T) {
 	if !ok || len(psus) != 4 {
 		t.Fatalf("psus = %v, want 4 records", mod.Data["psus"])
 	}
-	if got := psus[0]["slot"].Value; got != "PSU1" {
-		t.Errorf("mock first slot = %v, want PSU1", got)
+	if got := psus[0]["location"].Value; got != "PSU1" {
+		t.Errorf("mock first location = %v, want PSU1", got)
 	}
 	if got := psus[0]["manufacturer"].Source; got != "mock" {
 		t.Errorf("mock manufacturer Source = %q, want mock", got)

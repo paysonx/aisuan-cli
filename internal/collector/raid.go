@@ -60,7 +60,6 @@ func parseRAID(out string) *contract.Module {
 	controllerStatus := equalsField(out, "Controller Status")
 	vds := parseVirtualDrives(out)
 	pds := parsePhysicalDrives(out)
-	health := controllerStatus
 
 	if controller == "" && len(vds) == 0 && len(pds) == 0 {
 		return &contract.Module{Status: contract.ModuleMissing, Data: map[string]any{}}
@@ -70,13 +69,13 @@ func parseRAID(out string) *contract.Module {
 		Status: contract.ModuleOK,
 		Data: map[string]any{
 			"controller_model":       contract.NewMeasurement(controller, "", "real", contract.StatusOK, ""),
-			"serial":                 contract.NewMeasurement(serial, "", "real", contract.StatusOK, ""),
-			"firmware":               contract.NewMeasurement(firmware, "", "real", contract.StatusOK, ""),
+			"serial_number":          contract.NewMeasurement(serial, "", "real", contract.StatusOK, ""),
+			"firmware_version":       contract.NewMeasurement(firmware, "", "real", contract.StatusOK, ""),
 			"firmware_package_build": contract.NewMeasurement(firmwarePackageBuild, "", "real", contract.StatusOK, ""),
 			"logical_drives":         vds,
 			"physical_drives":        pds,
 			"raid_level":             contract.NewMeasurement(raidLevel(vds), "", "real", contract.StatusOK, ""),
-			"health":                 contract.NewMeasurement(health, "", "real", contract.StatusOK, ""),
+			"controller_status":      contract.NewMeasurement(controllerStatus, "", "real", contract.StatusOK, ""),
 		},
 	}
 }
@@ -87,15 +86,20 @@ func parseVirtualDrives(out string) []contract.Record {
 	var vds []contract.Record
 	for _, line := range lines {
 		f := strings.Fields(line)
-		if len(f) < 8 || !startsDigit(f[0]) {
+		// 至少需要 f[8]、f[9]（Size 的数值与单位）；完整行还含 Name（第 11 段）。
+		if len(f) < 10 || !startsDigit(f[0]) {
 			continue
+		}
+		name := ""
+		if len(f) > 10 {
+			name = f[len(f)-1]
 		}
 		vds = append(vds, contract.Record{
 			"vd_id":      contract.NewMeasurement(f[0], "", "real", contract.StatusOK, ""),
 			"raid_level": contract.NewMeasurement(f[1], "", "real", contract.StatusOK, ""),
 			"state":      contract.NewMeasurement(f[2], "", "real", contract.StatusOK, ""),
 			"size":       contract.NewMeasurement(f[8]+" "+f[9], "", "real", contract.StatusOK, ""),
-			"name":       contract.NewMeasurement(f[len(f)-1], "", "real", contract.StatusOK, ""),
+			"name":       contract.NewMeasurement(name, "", "real", contract.StatusOK, ""),
 		})
 	}
 	return vds
@@ -145,13 +149,13 @@ func raidMissingTool() *contract.Module {
 		Status: contract.ModuleError,
 		Data: map[string]any{
 			"controller_model":       errLeaf,
-			"serial":                 errLeaf,
-			"firmware":               errLeaf,
+			"serial_number":          errLeaf,
+			"firmware_version":       errLeaf,
 			"firmware_package_build": errLeaf,
 			"logical_drives":         []contract.Record{},
 			"physical_drives":        []contract.Record{},
 			"raid_level":             errLeaf,
-			"health":                 errLeaf,
+			"controller_status":      errLeaf,
 		},
 	}
 }
@@ -179,8 +183,8 @@ func raidMockModule() *contract.Module {
 		Status: contract.ModuleOK,
 		Data: map[string]any{
 			"controller_model":       contract.NewMeasurement("Mock MegaRAID SAS 9361-8i", "", "mock", contract.StatusOK, ""),
-			"serial":                 contract.NewMeasurement("SK01234567", "", "mock", contract.StatusOK, ""),
-			"firmware":               contract.NewMeasurement("4.680.00-8446", "", "mock", contract.StatusOK, ""),
+			"serial_number":          contract.NewMeasurement("SK01234567", "", "mock", contract.StatusOK, ""),
+			"firmware_version":       contract.NewMeasurement("4.680.00-8446", "", "mock", contract.StatusOK, ""),
 			"firmware_package_build": contract.NewMeasurement("24.12.0-0017", "", "mock", contract.StatusOK, ""),
 			"logical_drives": []contract.Record{{
 				"vd_id":      contract.NewMeasurement("0/0", "", "mock", contract.StatusOK, ""),
@@ -200,8 +204,8 @@ func raidMockModule() *contract.Module {
 				"size":  contract.NewMeasurement("558.912 GB", "", "mock", contract.StatusOK, ""),
 				"model": contract.NewMeasurement("WD6003FFBX-68K9LN0", "", "mock", contract.StatusOK, ""),
 			}},
-			"raid_level": contract.NewMeasurement("RAID1", "", "mock", contract.StatusOK, ""),
-			"health":     contract.NewMeasurement("Optimal", "", "mock", contract.StatusOK, ""),
+			"raid_level":        contract.NewMeasurement("RAID1", "", "mock", contract.StatusOK, ""),
+			"controller_status": contract.NewMeasurement("Optimal", "", "mock", contract.StatusOK, ""),
 		},
 	}
 }

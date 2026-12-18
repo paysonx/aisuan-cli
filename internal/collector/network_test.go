@@ -242,6 +242,14 @@ Configurations:                              Default       Current       Next Bo
 				return mst, nil
 			case "mlxconfig":
 				return cfg, nil
+			case "mlxlink":
+				if len(args) != 4 || args[0] != "-d" || args[1] != "mlx5_0" || args[2] != "-p" {
+					return "", errors.New("unexpected mlxlink args")
+				}
+				if args[3] == "2" {
+					return "Operational Info\nSpeed : 200G\nWidth : 2x\nSupported Info\nSpeed : 100G", nil
+				}
+				return "Operational Info\nSpeed : 400G\nWidth : 4x\nSupported Info\nSpeed : 100G", nil
 			case "ibstat":
 				return ib, nil
 			}
@@ -330,6 +338,74 @@ func TestCollectNetworkUsesPCIFirstIndex(t *testing.T) {
 	rdmaPorts := mod.Data["rdma_ports"].([]contract.Record)
 	if len(rdmaPorts) != 2 || rdmaPorts[1]["state"].Value != "Down" {
 		t.Errorf("rdma_ports = %+v", rdmaPorts)
+	}
+	if rdmaPorts[0]["speed"].Value != "400G" || rdmaPorts[0]["width"].Value != "4x" {
+		t.Errorf("port 1 speed/width = %+v / %+v", rdmaPorts[0]["speed"], rdmaPorts[0]["width"])
+	}
+	if rdmaPorts[1]["speed"].Value != "200G" || rdmaPorts[1]["width"].Value != "2x" {
+		t.Errorf("port 2 speed/width = %+v / %+v", rdmaPorts[1]["speed"], rdmaPorts[1]["width"])
+	}
+}
+
+func TestCollectNetworkSkipsMLXLinkForNonCXPorts(t *testing.T) {
+	deps := networkDeps{
+		run: func(ctx context.Context, name string, args ...string) (string, error) {
+			switch {
+			case name == "lspci" && len(args) > 0 && args[0] == "-Dnn":
+				return "0000:06:00.0 Ethernet controller [0200]: Aquantia Corp. AQC107 NBase-T/IEEE 802.3bz Ethernet Controller [AQtion] [1d6a:07b1]", nil
+			case name == "lspci":
+				return "", nil
+			case name == "ibstat":
+				return "CA 'mlx5_0'\n Number of ports: 1\n Port 1:\n State: Active\n Port GUID: 0x1234\n Link layer: Ethernet", nil
+			case name == "mlxlink":
+				t.Fatalf("unexpected mlxlink call: %v", args)
+			}
+			return "", errors.New("not found")
+		},
+		netdevNames: func() []string { return nil },
+		rdmaNames:   func() []string { return []string{"mlx5_0"} },
+		rdmaAddr:    func(string) string { return "0000:06:00.0" },
+	}
+	mod, err := collectNetwork(context.Background(), deps)
+	if err != nil || mod.Status != contract.ModuleOK {
+		t.Fatalf("collectNetwork: mod=%+v err=%v", mod, err)
+	}
+	ports := mod.Data["rdma_ports"].([]contract.Record)
+	if len(ports) != 1 || ports[0]["state"].Value != "Active" {
+		t.Fatalf("ports = %+v", ports)
+	}
+	if _, ok := ports[0]["speed"]; ok {
+		t.Errorf("non-CX port should not have speed: %+v", ports[0])
+	}
+}
+
+func TestCollectNetworkMLXLinkFailureKeepsPorts(t *testing.T) {
+	deps := fakeNetworkDeps()
+	base := deps.run
+	deps.run = func(ctx context.Context, name string, args ...string) (string, error) {
+		if name == "mlxlink" {
+			return "", errors.New("mlxlink unavailable")
+		}
+		return base(ctx, name, args...)
+	}
+	mod, err := collectNetwork(context.Background(), deps)
+	if err != nil || mod.Status != contract.ModuleOK {
+		t.Fatalf("collectNetwork: mod=%+v err=%v", mod, err)
+	}
+	ports := mod.Data["rdma_ports"].([]contract.Record)
+	if len(ports) != 2 || ports[0]["state"].Value != "Active" {
+		t.Fatalf("ports = %+v", ports)
+	}
+	for i, p := range ports {
+		for _, key := range []string{"speed", "width"} {
+			m := p[key]
+			if m.Status != contract.StatusUnknown || m.Value != nil {
+				t.Errorf("port %d %s = %+v, want unknown", i, key, m)
+			}
+		}
+	}
+	if !strings.Contains(strings.Join(mod.Warnings, " "), "mlxlink") {
+		t.Errorf("warnings = %v, want mlxlink", mod.Warnings)
 	}
 }
 
@@ -462,6 +538,10 @@ ConnectX7 /dev/mst/mt4129_pciconf0.1 21:00.1 mlx5_9`
 			return mst, nil
 		case "ibstat ":
 			return "CA 'mlx5_8'\n Number of ports: 2\n Port 1:\n State: Down\n Port 2:\n Physical state: Polling", nil
+		case "mlxlink -d mlx5_8 -p 1":
+			return "Operational Info\nSpeed : 400G\nWidth : 4x\nSupported Info", nil
+		case "mlxlink -d mlx5_8 -p 2":
+			return "Operational Info\nSpeed : 200G\nWidth : 2x\nSupported Info", nil
 		}
 		if name == "mlxconfig" && len(args) == 3 && args[0] == "-d" && args[2] == "q" {
 			return "Configurations: Next Boot\n LINK_TYPE_P1 IB(1)", nil
@@ -491,6 +571,10 @@ ConnectX7 /dev/mst/mt4129_pciconf0.1 21:00.1 mlx5_9`
 	}
 	if cards[0]["base_guid"].Status != contract.StatusUnknown || cards[1]["base_guid"].Value != nil {
 		t.Error("N/A is not a GUID")
+	}
+	ports := mod.Data["rdma_ports"].([]contract.Record)
+	if len(ports) != 2 || ports[1]["speed"].Value != "200G" || ports[1]["width"].Value != "2x" {
+		t.Errorf("CX8 ports = %+v", ports)
 	}
 }
 

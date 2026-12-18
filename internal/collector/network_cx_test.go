@@ -105,3 +105,37 @@ func TestParseMLXConfigDoesNotGuessCurrent(t *testing.T) {
 		t.Errorf("single column: %+v", p1)
 	}
 }
+
+func TestParseMLXLinkOperational(t *testing.T) {
+	out := `Operational Info
+----------------
+State                             : Active
+Physical state                    : ETH_AN_FSM_ENABLE
+Speed                             : 400G
+Width                             : 4x
+
+Supported Info
+--------------
+Speed                             : 100G
+Width                             : 1x
+
+Troubleshooting Info
+--------------------
+Recommendation                    : No issue was observed`
+	speed, width := parseMLXLinkOperational(out)
+	if speed.Status != contract.StatusOK || speed.Value != "400G" {
+		t.Errorf("speed = %+v, want 400G", speed)
+	}
+	if width.Status != contract.StatusOK || width.Value != "4x" {
+		t.Errorf("width = %+v, want 4x", width)
+	}
+}
+
+func TestParseMLXLinkOperationalMissing(t *testing.T) {
+	speed, width := parseMLXLinkOperational("Supported Info\nSpeed: 100G\nNo operational section")
+	for name, m := range map[string]contract.Measurement{"speed": speed, "width": width} {
+		if m.Status != contract.StatusUnknown || m.Value != nil {
+			t.Errorf("%s = %+v, want unknown", name, m)
+		}
+	}
+}

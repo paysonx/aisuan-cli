@@ -196,6 +196,13 @@ func TestRenderNetworkCXCards(t *testing.T) {
 				"link_layer":     m("Ethernet"),
 				"state":          m("Active"),
 				"physical_state": m("LinkUp"),
+				"speed":          m("400G"),
+				"width":          m("4x"),
+			}, {
+				"rdma_device": m("mlx5_0"),
+				"port":        m("2"),
+				"speed":       m("200G"),
+				"width":       m("2x"),
 			}},
 			"port_configs": []contract.Record{{
 				"pci_address":  m("0000:01:00.0"),
@@ -220,8 +227,9 @@ func TestRenderNetworkCXCards(t *testing.T) {
 	hasInOrder(t, basic, "基础网卡", "PCI 地址", "厂商", "型号", "网络接口", "永久 MAC", "PCIe 链路",
 		"0000:01:00.0", "Mellanox", "ConnectX-5 Ex", "enp6s0", "48:5f:08:4d:1f:0d", "Gen5 x16 / Gen3 x1 (downgraded)",
 		"0001:01:00.0", "Other Inc.", "Custom [Rev B]", "- / Speed 99GT/s, Width x8")
-	hasInOrder(t, cx, "PCI 地址", "设备类型", "序列号", "部件号", "固件 / PXE / UEFI", "RDMA 设备", "下次启动协议",
-		"0000:01:00.0", "ConnectX-5 Ex", "SN-1", "MCX515A-CCAT", "16.32.1000 / 3.6.0600 / 14.22.0000", "mlx5_0", "端口1: IB(1) / 端口2: ETH(2)")
+	hasInOrder(t, cx, "PCI 地址", "设备类型", "序列号", "部件号", "固件 / PXE / UEFI", "RDMA 设备", "网络速率", "通道宽度", "下次启动协议",
+		"0000:01:00.0", "ConnectX-5 Ex", "SN-1", "MCX515A-CCAT", "16.32.1000 / 3.6.0600 / 14.22.0000", "mlx5_0",
+		"端口1: 400G；端口2: 200G", "端口1: 4x；端口2: 2x", "端口1: IB(1) / 端口2: ETH(2)")
 	for _, hidden := range []string{"PCI ID", "VPD 部件号", "PSID", "基准 GUID", "基准 MAC", "PCI 设备名称", "ConnectX 网卡统计", "RDMA 端口", "端口协议配置", "光模块", "Mellanox Technologies", "MT28800 Family", "PN-1", "R1", "15b3:1019", "mt_test_pciconf0"} {
 		if strings.Contains(out, hidden) {
 			t.Errorf("unexpected %q in simplified network display", hidden)
@@ -248,7 +256,7 @@ func TestRenderNetworkCXMissingDetails(t *testing.T) {
 		},
 	}
 	out := renderOne(t, "network", mod)
-	hasInOrder(t, out, "CX 网卡", "PCI 地址", "设备类型", "序列号", "部件号", "固件 / PXE / UEFI", "RDMA 设备", "下次启动协议",
+	hasInOrder(t, out, "CX 网卡", "PCI 地址", "设备类型", "序列号", "部件号", "固件 / PXE / UEFI", "RDMA 设备", "网络速率", "通道宽度", "下次启动协议",
 		"0000:02:00.0", "ConnectX-7", "SN-9", "MCX700")
 	if !strings.Contains(out, "MCX700 │ -") || strings.Contains(out, "端口1:") {
 		t.Errorf("missing firmware, RDMA, or next-boot placeholders:\n%s", out)
@@ -266,7 +274,8 @@ func TestNetworkCompactMockPCI(t *testing.T) {
 		t.Fatal("mock output missing CX 网卡 section")
 	}
 	hasInOrder(t, basic, "基础网卡", "ConnectX-7", "enp6s0", "Gen3 x4 / Gen3 x1 (downgraded)", "AQC107", "Gen3 x4 / Gen3 x1")
-	hasInOrder(t, cx, "ConnectX-7", "SN-CARD1", "MCX75310AAS-NEAT", "28.42.1000 / 3.6.0600 / 14.22.0000", "mlx5_0", "端口1: IB(1) / 端口2: ETH(2)")
+	hasInOrder(t, cx, "网络速率", "通道宽度", "ConnectX-7", "SN-CARD1", "MCX75310AAS-NEAT", "28.42.1000 / 3.6.0600 / 14.22.0000", "mlx5_0",
+		"端口1: 400G；端口2: 200G", "端口1: 4x；端口2: 2x", "端口1: IB(1) / 端口2: ETH(2)")
 	basicLines := strings.Split(basic, "\n")
 	for _, line := range basicLines {
 		if visibleWidth(line) > 110 {
@@ -275,8 +284,8 @@ func TestNetworkCompactMockPCI(t *testing.T) {
 	}
 	cxLines := strings.Split(cx, "\n")
 	for _, line := range cxLines {
-		if visibleWidth(line) > 140 {
-			t.Errorf("mock CX network table wider than 140 columns: %s", line)
+		if visibleWidth(line) > 200 {
+			t.Errorf("mock CX network table wider than 200 columns: %s", line)
 		}
 	}
 }

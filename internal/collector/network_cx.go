@@ -139,6 +139,44 @@ func parseMLXConfig(out string) (p1, p2 contract.Measurement) {
 	return makeMeasurement("LINK_TYPE_P1"), makeMeasurement("LINK_TYPE_P2")
 }
 
+func parseMLXLinkOperational(out string) (speed, width contract.Measurement) {
+	speed = unknownMeasurement("mlxlink 未返回 Speed")
+	width = unknownMeasurement("mlxlink 未返回 Width")
+	inOperational := false
+	for _, raw := range strings.Split(out, "\n") {
+		line := strings.TrimSpace(raw)
+		if line == "" {
+			continue
+		}
+		if strings.HasPrefix(line, "Operational Info") {
+			inOperational = true
+			continue
+		}
+		if !inOperational {
+			continue
+		}
+		if strings.HasPrefix(line, "Supported Info") || strings.HasPrefix(line, "Troubleshooting Info") || strings.HasPrefix(line, "Tool Information") || strings.HasPrefix(line, "Physical Info") {
+			break
+		}
+		key, val, ok := strings.Cut(line, ":")
+		if !ok {
+			continue
+		}
+		key = strings.TrimSpace(key)
+		val = strings.TrimSpace(val)
+		if val == "" {
+			continue
+		}
+		switch {
+		case strings.EqualFold(key, "Speed"):
+			speed = networkValue(val)
+		case strings.EqualFold(key, "Width"):
+			width = networkValue(val)
+		}
+	}
+	return speed, width
+}
+
 var mstBDFRe = regexp.MustCompile(`^(?:[0-9a-fA-F]{4}:)?[0-9a-fA-F]{2}:[0-9a-fA-F]{2}\.[0-9a-fA-F]+$`)
 
 func parseMSTDevices(out string) map[string]string {

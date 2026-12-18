@@ -664,7 +664,7 @@ func networkCXFirmware(card contract.Record) string {
 	return strings.Join(all, " / ")
 }
 
-func networkCXRDMA(funcs []string, byAddr map[string]string) string {
+func networkCXRDMADevices(funcs []string, byAddr map[string]string) []string {
 	var devices []string
 	seen := make(map[string]bool)
 	for _, fn := range funcs {
@@ -675,10 +675,57 @@ func networkCXRDMA(funcs []string, byAddr map[string]string) string {
 		seen[dev] = true
 		devices = append(devices, dev)
 	}
+	return devices
+}
+
+func networkCXRDMA(funcs []string, byAddr map[string]string) string {
+	devices := networkCXRDMADevices(funcs, byAddr)
 	if len(devices) == 0 {
 		return "-"
 	}
 	return strings.Join(devices, ", ")
+}
+
+func networkCXPortMetric(devices []string, ports []contract.Record, field string) string {
+	if len(devices) == 0 {
+		return "-"
+	}
+	deviceSet := make(map[string]bool, len(devices))
+	for _, dev := range devices {
+		deviceSet[dev] = true
+	}
+	type item struct {
+		device string
+		port   string
+		value  string
+	}
+	var items []item
+	for _, rec := range ports {
+		device := recordCell(rec, "rdma_device")
+		if !deviceSet[device] {
+			continue
+		}
+		port := recordCell(rec, "port")
+		if port == "-" {
+			continue
+		}
+		items = append(items, item{device: device, port: port, value: recordCell(rec, field)})
+	}
+	if len(items) == 0 {
+		return "-"
+	}
+	if len(items) == 1 {
+		return items[0].value
+	}
+	parts := make([]string, len(items))
+	for i, it := range items {
+		label := "端口" + it.port
+		if len(devices) > 1 {
+			label = it.device + " " + label
+		}
+		parts[i] = label + ": " + it.value
+	}
+	return strings.Join(parts, "；")
 }
 
 func networkCXNextBoot(funcs []string, configs []contract.Record) string {
@@ -722,21 +769,29 @@ func renderNetworkCX(w io.Writer, data map[string]any) {
 		}
 	}
 	configs := dataRecordSlice(data, "port_configs")
+	ports := dataRecordSlice(data, "rdma_ports")
 	rows := make([][]string, len(cards))
 	for i, card := range cards {
 		addr := recordCell(card, "pci_address")
 		funcs := cxFunctions(card, addr)
+		devices := networkCXRDMADevices(funcs, rdmaByAddr)
+		rdmaCell := "-"
+		if len(devices) > 0 {
+			rdmaCell = strings.Join(devices, ", ")
+		}
 		rows[i] = []string{
 			addr,
 			recordCell(card, "device_type"),
 			recordCell(card, "serial_number"),
 			recordCell(card, "part_number"),
 			networkCXFirmware(card),
-			networkCXRDMA(funcs, rdmaByAddr),
+			rdmaCell,
+			networkCXPortMetric(devices, ports, "speed"),
+			networkCXPortMetric(devices, ports, "width"),
 			networkCXNextBoot(funcs, configs),
 		}
 	}
-	writeTable(w, []string{"PCI 地址", "设备类型", "序列号", "部件号", "固件 / PXE / UEFI", "RDMA 设备", "下次启动协议"}, rows)
+	writeTable(w, []string{"PCI 地址", "设备类型", "序列号", "部件号", "固件 / PXE / UEFI", "RDMA 设备", "网络速率", "通道宽度", "下次启动协议"}, rows)
 }
 
 // renderGPUSection 只输出 GPU 的某一个数据分区（info|nvlink|topo|p2p|ecc）。

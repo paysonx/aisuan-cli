@@ -245,6 +245,34 @@ func collectNetwork(ctx context.Context, deps networkDeps) (*contract.Module, er
 		}
 	}
 
+	cxRDMA := map[string]bool{}
+	for _, dev := range cxDevices {
+		for _, name := range rdmaByAddr[dev.Address] {
+			cxRDMA[name] = true
+		}
+	}
+	for _, port := range rdmaPorts {
+		device := measurementString(port["rdma_device"])
+		if !cxRDMA[device] {
+			continue
+		}
+		speed := unknownMeasurement("mlxlink 未返回 Speed")
+		width := unknownMeasurement("mlxlink 未返回 Width")
+		portNum := measurementString(port["port"])
+		if portNum == "" {
+			speed = unknownMeasurement("mlxlink 未返回端口")
+			width = speed
+		} else if out, err := deps.run(ctx, "mlxlink", "-d", device, "-p", portNum); err != nil {
+			addWarning("mlxlink 不可用: " + err.Error())
+			speed = unknownMeasurement("mlxlink 不可用: " + err.Error())
+			width = speed
+		} else {
+			speed, width = parseMLXLinkOperational(out)
+		}
+		port["speed"] = speed
+		port["width"] = width
+	}
+
 	portConfigs := []contract.Record{}
 	for _, dev := range cxDevices {
 		cfg := contract.Record{
@@ -359,6 +387,8 @@ func mockNetworkModule() *contract.Module {
 				"link_layer":     mockNetworkMeasurement("Ethernet"),
 				"state":          mockNetworkMeasurement("Active"),
 				"physical_state": mockNetworkMeasurement("LinkUp"),
+				"speed":          mockNetworkMeasurement("400G"),
+				"width":          mockNetworkMeasurement("4x"),
 			},
 			{
 				"rdma_device":    mockNetworkMeasurement("mlx5_0"),
@@ -367,6 +397,8 @@ func mockNetworkModule() *contract.Module {
 				"link_layer":     mockNetworkMeasurement("Ethernet"),
 				"state":          mockNetworkMeasurement("Down"),
 				"physical_state": mockNetworkMeasurement("Polling"),
+				"speed":          mockNetworkMeasurement("200G"),
+				"width":          mockNetworkMeasurement("2x"),
 			},
 		},
 		"port_configs": []contract.Record{

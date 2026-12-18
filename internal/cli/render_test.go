@@ -127,13 +127,15 @@ func TestRenderDiskHumanSize(t *testing.T) {
 func TestRenderNetworkEmptySections(t *testing.T) {
 	for _, status := range []contract.ModuleStatus{contract.ModuleOK, contract.ModuleMissing} {
 		out := renderOne(t, "network", &contract.Module{Status: status})
-		hasInOrder(t, out, "网卡列表（PCI）", "网卡基本信息", "网卡资产信息", "PCIe 链路信息", "ConnectX 板卡资产", "ConnectX 网卡统计", "RDMA 端口", "端口协议配置（下次启动）")
-		if strings.Contains(out, "光模块") || strings.Count(out, "┌") != 8 {
-			t.Error("expected eight offline tables")
+		hasInOrder(t, out,
+			"基础网卡", "PCI 地址", "厂商", "型号", "网络接口", "永久 MAC", "PCIe 链路",
+			"CX 网卡", "设备类型", "序列号", "部件号", "固件 / PXE / UEFI", "RDMA 设备", "下次启动协议")
+		if strings.Contains(out, "光模块") || strings.Count(out, "┌") != 2 {
+			t.Error("expected two network tables")
 		}
 	}
-	if out := renderOne(t, "network", &contract.Module{Status: contract.ModuleError}); strings.Contains(out, "ConnectX 网卡统计") {
-		t.Fatal("enumeration failure should not render counts")
+	if out := renderOne(t, "network", &contract.Module{Status: contract.ModuleError}); strings.Contains(out, "CX 网卡") {
+		t.Fatal("enumeration failure should not render network tables")
 	}
 }
 
@@ -211,25 +213,45 @@ func TestRenderNetworkCXCards(t *testing.T) {
 	if err != nil || !bytes.Equal(before, after) {
 		t.Fatal("rendering changed network JSON")
 	}
-	pci, _, _ := strings.Cut(out, "ConnectX 板卡资产")
-	hasInOrder(t, pci, "网卡列表（PCI）", "网卡基本信息", "PCI 地址", "厂商", "型号", "PCI ID", "网络接口", "RDMA 设备",
-		"0000:01:00.0", "Mellanox", "ConnectX-5 Ex", "15b3:1019", "enp6s0", "mlx5_0", "0001:01:00.0", "Other Inc.", "Custom [Rev B]",
-		"网卡资产信息", "PCI 地址", "永久 MAC", "部件号", "序列号", "修订版本", "0000:01:00.0", "48:5f:08:4d:1f:0d", "PN-1", "SN-1", "R1", "0001:01:00.0",
-		"PCIe 链路信息", "PCI 地址", "设备类别", "PCIe 最大", "PCIe 当前", "0000:01:00.0", "Ethernet", "Gen5 x16", "Gen3 x1 (downgraded)", "0001:01:00.0", "InfiniBand", "Speed 99GT/s, Width x8")
-	for _, raw := range []string{"Mellanox Technologies", "MT28800 Family", " controller", "-:-", "光模块"} {
-		if strings.Contains(out, raw) {
-			t.Errorf("unexpected %q in compact display", raw)
+	basic, cx, ok := strings.Cut(out, "CX 网卡")
+	if !ok {
+		t.Fatal("missing CX 网卡 section")
+	}
+	hasInOrder(t, basic, "基础网卡", "PCI 地址", "厂商", "型号", "网络接口", "永久 MAC", "PCIe 链路",
+		"0000:01:00.0", "Mellanox", "ConnectX-5 Ex", "enp6s0", "48:5f:08:4d:1f:0d", "Gen5 x16 / Gen3 x1 (downgraded)",
+		"0001:01:00.0", "Other Inc.", "Custom [Rev B]", "- / Speed 99GT/s, Width x8")
+	hasInOrder(t, cx, "PCI 地址", "设备类型", "序列号", "部件号", "固件 / PXE / UEFI", "RDMA 设备", "下次启动协议",
+		"0000:01:00.0", "ConnectX-5 Ex", "SN-1", "MCX515A-CCAT", "16.32.1000 / 3.6.0600 / 14.22.0000", "mlx5_0", "端口1: IB(1) / 端口2: ETH(2)")
+	for _, hidden := range []string{"PCI ID", "VPD 部件号", "PSID", "基准 GUID", "基准 MAC", "PCI 设备名称", "ConnectX 网卡统计", "RDMA 端口", "端口协议配置", "光模块", "Mellanox Technologies", "MT28800 Family", "PN-1", "R1", "15b3:1019", "mt_test_pciconf0"} {
+		if strings.Contains(out, hidden) {
+			t.Errorf("unexpected %q in simplified network display", hidden)
 		}
 	}
-	hasInOrder(t, out, "ConnectX 板卡资产", "PCI 功能", "设备类型", "部件号", "描述", "PSID", "基准 GUID", "基准 MAC", "固件版本", "PXE 版本", "UEFI 版本",
-		"0000:01:00.0, 0000:01:00.1", "ConnectX-5 Ex", "MCX515A-CCAT", "ConnectX-5 Ex EN adapter card", "MT_0000000019", "0c42a10300d7e4b8", "0c42a103d7e4", "16.32.1000", "3.6.0600", "14.22.0000")
-	hasInOrder(t, out, "网卡列表（PCI）", "RDMA 设备", "mlx5_0", "ConnectX 板卡资产")
-	hasInOrder(t, out, "PCI 设备名称", "/dev/mst/mt_test_pciconf0")
-	hasInOrder(t, out, "ConnectX 网卡统计", "ConnectX 网卡数", "ConnectX PCI 功能数", "1", "2")
-	hasInOrder(t, out, "RDMA 端口", "RDMA 设备", "端口数", "Node GUID", "mlx5_0", "0x0c42a10300d7e4b8", "端口", "Port GUID", "Link layer", "State", "Physical state", "Ethernet", "Active", "LinkUp")
-	hasInOrder(t, out, "端口协议配置（下次启动）", "端口 1 下次启动协议", "端口 2 下次启动协议", "IB(1)", "ETH(2)")
 	if strings.Contains(out, "链路速率") || strings.Contains(out, "link_speed") {
 		t.Errorf("network output must not contain link_speed:\n%s", out)
+	}
+}
+
+func TestRenderNetworkCXMissingDetails(t *testing.T) {
+	m := func(v any) contract.Measurement {
+		return contract.NewMeasurement(v, "", "real", contract.StatusOK, "")
+	}
+	mod := &contract.Module{
+		Status: contract.ModuleOK,
+		Data: map[string]any{
+			"cx_cards": []contract.Record{{
+				"pci_address":   m("0000:02:00.0"),
+				"device_type":   m("ConnectX-7"),
+				"serial_number": m("SN-9"),
+				"part_number":   m("MCX700"),
+			}},
+		},
+	}
+	out := renderOne(t, "network", mod)
+	hasInOrder(t, out, "CX 网卡", "PCI 地址", "设备类型", "序列号", "部件号", "固件 / PXE / UEFI", "RDMA 设备", "下次启动协议",
+		"0000:02:00.0", "ConnectX-7", "SN-9", "MCX700")
+	if !strings.Contains(out, "MCX700 │ -") || strings.Contains(out, "端口1:") {
+		t.Errorf("missing firmware, RDMA, or next-boot placeholders:\n%s", out)
 	}
 }
 
@@ -238,11 +260,23 @@ func TestNetworkCompactMockPCI(t *testing.T) {
 	if code != contract.ExitOK {
 		t.Fatal(code)
 	}
-	pci, _, _ := strings.Cut(stripANSI(out), "ConnectX 板卡资产")
-	hasInOrder(t, pci, "网卡基本信息", "ConnectX-7", "15b3:1021", "AQC107", "网卡资产信息", "PCIe 链路信息", "Gen3 x4", "Gen3 x1 (downgraded)")
-	for _, line := range strings.Split(pci, "\n") {
-		if visibleWidth(line) > 100 {
-			t.Errorf("mock PCI wider than 100 columns: %s", line)
+	out = stripANSI(out)
+	basic, cx, ok := strings.Cut(out, "CX 网卡")
+	if !ok {
+		t.Fatal("mock output missing CX 网卡 section")
+	}
+	hasInOrder(t, basic, "基础网卡", "ConnectX-7", "enp6s0", "Gen3 x4 / Gen3 x1 (downgraded)", "AQC107", "Gen3 x4 / Gen3 x1")
+	hasInOrder(t, cx, "ConnectX-7", "SN-CARD1", "MCX75310AAS-NEAT", "28.42.1000 / 3.6.0600 / 14.22.0000", "mlx5_0", "端口1: IB(1) / 端口2: ETH(2)")
+	basicLines := strings.Split(basic, "\n")
+	for _, line := range basicLines {
+		if visibleWidth(line) > 110 {
+			t.Errorf("mock basic network table wider than 110 columns: %s", line)
+		}
+	}
+	cxLines := strings.Split(cx, "\n")
+	for _, line := range cxLines {
+		if visibleWidth(line) > 140 {
+			t.Errorf("mock CX network table wider than 140 columns: %s", line)
 		}
 	}
 }

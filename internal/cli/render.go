@@ -557,51 +557,11 @@ func renderDisk(w io.Writer, data map[string]any) {
 }
 
 func renderNetwork(w io.Writer, data map[string]any) {
-	// 字段与列名成对定义，空分区保留表头。
-	type column struct{ key, label string }
-	table := func(key string, cols ...column) {
-		headers := make([]string, len(cols))
-		for i, col := range cols {
-			headers[i] = col.label
-		}
-		records := dataRecordSlice(data, key)
-		rows := make([][]string, len(records))
-		for i, rec := range records {
-			row := make([]string, len(cols))
-			for j, col := range cols {
-				row[j] = recordCell(rec, col.key)
-			}
-			rows[i] = row
-		}
-		writeTable(w, headers, rows)
-	}
-	writeSection(w, "网卡列表（PCI）")
-	renderNetworkPCI(w, dataRecordSlice(data, "pci_nics"))
+	writeSection(w, "基础网卡")
+	renderNetworkBasic(w, dataRecordSlice(data, "pci_nics"))
 	fmt.Fprintln(w)
-	writeSection(w, "ConnectX 板卡资产")
-	table("cx_cards",
-		column{"pci_address", "PCI 地址"}, column{"pci_functions", "PCI 功能"},
-		column{"vpd_part_number", "VPD 部件号"}, column{"serial_number", "序列号"}, column{"revision", "VPD 修订版本"},
-		column{"device_type", "设备类型"}, column{"part_number", "部件号"}, column{"description", "描述"},
-		column{"psid", "PSID"}, column{"pci_device_name", "PCI 设备名称"},
-		column{"base_guid", "基准 GUID"}, column{"base_mac", "基准 MAC"},
-		column{"firmware_version", "固件版本"}, column{"pxe_version", "PXE 版本"}, column{"uefi_version", "UEFI 版本"},
-	)
-	fmt.Fprintln(w)
-	writeSection(w, "ConnectX 网卡统计")
-	writeTable(w, []string{"ConnectX 网卡数", "ConnectX PCI 功能数"},
-		[][]string{{dataCell(data, "cx_count"), dataCell(data, "cx_function_count")}})
-	fmt.Fprintln(w)
-	writeSection(w, "RDMA 端口")
-	table("rdma_devices", column{"rdma_device", "RDMA 设备"}, column{"port_count", "端口数"}, column{"node_guid", "Node GUID"})
-	fmt.Fprintln(w)
-	table("rdma_ports",
-		column{"rdma_device", "RDMA 设备"}, column{"port", "端口"}, column{"port_guid", "Port GUID"},
-		column{"link_layer", "Link layer"}, column{"state", "State"}, column{"physical_state", "Physical state"},
-	)
-	fmt.Fprintln(w)
-	writeSection(w, "端口协议配置（下次启动）")
-	table("port_configs", column{"pci_address", "PCI 地址"}, column{"link_type_p1", "端口 1 下次启动协议"}, column{"link_type_p2", "端口 2 下次启动协议"})
+	writeSection(w, "CX 网卡")
+	renderNetworkCX(w, data)
 }
 
 var nicVendorNames = map[string]string{
@@ -642,32 +602,141 @@ func compactNICLink(raw string) string {
 	return link
 }
 
-// 三表复用同一行序及完整 PCI 地址，不因缺少接口或 VPD 跳过设备。
-func renderNetworkPCI(w io.Writer, nics []contract.Record) {
-	basic := make([][]string, len(nics))
-	assets := make([][]string, len(nics))
-	links := make([][]string, len(nics))
+func compactNICLinkPair(capRaw, staRaw string) string {
+	cap, sta := compactNICLink(capRaw), compactNICLink(staRaw)
+	if cap == "-" && sta == "-" {
+		return "-"
+	}
+	if cap == "-" {
+		return "- / " + sta
+	}
+	if sta == "-" {
+		return cap + " / -"
+	}
+	return cap + " / " + sta
+}
+
+func renderNetworkBasic(w io.Writer, nics []contract.Record) {
+	rows := make([][]string, len(nics))
 	for i, nic := range nics {
-		get := func(key string) string { return recordCell(nic, key) }
-		addr, vendor := get("pci_address"), get("vendor")
+		vendor := recordCell(nic, "vendor")
 		if short, ok := nicVendorNames[vendor]; ok {
 			vendor = short
 		}
-		id := "-"
-		if v, d := get("vendor_id"), get("device_id"); v != "-" && d != "-" {
-			id = v + ":" + d
+		rows[i] = []string{
+			recordCell(nic, "pci_address"),
+			vendor,
+			compactNICModel(recordCell(nic, "model")),
+			recordCell(nic, "interface"),
+			recordCell(nic, "permanent_mac"),
+			compactNICLinkPair(recordCell(nic, "pcie_link_cap"), recordCell(nic, "pcie_link_sta")),
 		}
-		basic[i] = []string{addr, vendor, compactNICModel(get("model")), id, get("interface"), get("rdma_device")}
-		assets[i] = []string{addr, get("permanent_mac"), get("vpd_part_number"), get("serial_number"), get("revision")}
-		class := strings.TrimSuffix(get("device_class"), " controller")
-		links[i] = []string{addr, class, compactNICLink(get("pcie_link_cap")), compactNICLink(get("pcie_link_sta"))}
 	}
-	fmt.Fprintln(w, "网卡基本信息")
-	writeTable(w, []string{"PCI 地址", "厂商", "型号", "PCI ID", "网络接口", "RDMA 设备"}, basic)
-	fmt.Fprintln(w, "\n网卡资产信息")
-	writeTable(w, []string{"PCI 地址", "永久 MAC", "部件号", "序列号", "修订版本"}, assets)
-	fmt.Fprintln(w, "\nPCIe 链路信息")
-	writeTable(w, []string{"PCI 地址", "设备类别", "PCIe 最大", "PCIe 当前"}, links)
+	writeTable(w, []string{"PCI 地址", "厂商", "型号", "网络接口", "永久 MAC", "PCIe 链路"}, rows)
+}
+
+func cxFunctions(card contract.Record, addr string) []string {
+	raw := recordCell(card, "pci_functions")
+	funcs := make([]string, 0)
+	seen := make(map[string]bool)
+	add := func(s string) {
+		s = strings.TrimSpace(s)
+		if s == "" || s == "-" || seen[s] {
+			return
+		}
+		seen[s] = true
+		funcs = append(funcs, s)
+	}
+	if raw != "-" {
+		for _, part := range strings.Split(raw, ",") {
+			add(part)
+		}
+	}
+	add(addr)
+	return funcs
+}
+
+func networkCXFirmware(card contract.Record) string {
+	all := []string{recordCell(card, "firmware_version"), recordCell(card, "pxe_version"), recordCell(card, "uefi_version")}
+	if all[0] == "-" && all[1] == "-" && all[2] == "-" {
+		return "-"
+	}
+	return strings.Join(all, " / ")
+}
+
+func networkCXRDMA(funcs []string, byAddr map[string]string) string {
+	var devices []string
+	seen := make(map[string]bool)
+	for _, fn := range funcs {
+		dev := byAddr[fn]
+		if dev == "" || dev == "-" || seen[dev] {
+			continue
+		}
+		seen[dev] = true
+		devices = append(devices, dev)
+	}
+	if len(devices) == 0 {
+		return "-"
+	}
+	return strings.Join(devices, ", ")
+}
+
+func networkCXNextBoot(funcs []string, configs []contract.Record) string {
+	funcSet := make(map[string]bool, len(funcs))
+	for _, fn := range funcs {
+		funcSet[fn] = true
+	}
+	var matched []contract.Record
+	for _, cfg := range configs {
+		if funcSet[recordCell(cfg, "pci_address")] {
+			matched = append(matched, cfg)
+		}
+	}
+	if len(matched) == 0 {
+		return "-"
+	}
+	format := func(cfg contract.Record) string {
+		p1, p2 := recordCell(cfg, "link_type_p1"), recordCell(cfg, "link_type_p2")
+		if p1 == "-" && p2 == "-" {
+			return "-"
+		}
+		return "端口1: " + p1 + " / 端口2: " + p2
+	}
+	if len(matched) == 1 {
+		return format(matched[0])
+	}
+	parts := make([]string, len(matched))
+	for i, cfg := range matched {
+		parts[i] = recordCell(cfg, "pci_address") + " " + format(cfg)
+	}
+	return strings.Join(parts, "; ")
+}
+
+func renderNetworkCX(w io.Writer, data map[string]any) {
+	cards := dataRecordSlice(data, "cx_cards")
+	rdmaByAddr := make(map[string]string)
+	for _, nic := range dataRecordSlice(data, "pci_nics") {
+		addr, dev := recordCell(nic, "pci_address"), recordCell(nic, "rdma_device")
+		if addr != "-" && dev != "-" {
+			rdmaByAddr[addr] = dev
+		}
+	}
+	configs := dataRecordSlice(data, "port_configs")
+	rows := make([][]string, len(cards))
+	for i, card := range cards {
+		addr := recordCell(card, "pci_address")
+		funcs := cxFunctions(card, addr)
+		rows[i] = []string{
+			addr,
+			recordCell(card, "device_type"),
+			recordCell(card, "serial_number"),
+			recordCell(card, "part_number"),
+			networkCXFirmware(card),
+			networkCXRDMA(funcs, rdmaByAddr),
+			networkCXNextBoot(funcs, configs),
+		}
+	}
+	writeTable(w, []string{"PCI 地址", "设备类型", "序列号", "部件号", "固件 / PXE / UEFI", "RDMA 设备", "下次启动协议"}, rows)
 }
 
 // renderGPUSection 只输出 GPU 的某一个数据分区（info|nvlink|topo|p2p|ecc）。

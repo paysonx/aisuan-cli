@@ -168,23 +168,22 @@ aisuan/
 
 ##### 网卡离线验收（`--network`）
 
-以 `lspci -Dnn` 的网络类设备（`02xx`）为准，保留完整 `domain:bus:device.function`。没有驱动或 Linux 接口也保留设备。文本共五个分区、八张表，JSON 路径为 `modules.network.data`。
+以 `lspci -Dnn` 的网络类设备（`02xx`）为准，保留完整 `domain:bus:device.function`。没有驱动或 Linux 接口也保留设备。文本共两个分区、两张表，JSON 路径为 `modules.network.data`；JSON 保留完整原始采集数据与字段。
 
-网卡列表（PCI）按相同顺序列出三张表，用完整 PCI 地址逐行核对。仅文本精简厂商、型号和类别，JSON 保留原始值。
+- **基础网卡**：列出所有 PCI 网卡（含 ConnectX），列顺序为 PCI 地址、厂商、型号、网络接口、永久 MAC、PCIe 链路。合并原网卡基本信息、网卡资产信息、PCIe 链路信息三张表。PCIe 链路显示 `最大 / 当前`（如 `Gen5 x16 / Gen3 x1 (downgraded)`）；速率或宽度无法识别时保持原文，缺失显示 `-`。仅文本精简已识别的厂商、型号和 PCIe 代际；PCI ID、VPD 部件号、序列号、修订版本保留在 JSON，不在基础表默认展示。
+- **CX 网卡**：只展示 ConnectX 物理卡，列顺序为 PCI 地址、设备类型、序列号、部件号、固件 / PXE / UEFI、RDMA 设备、下次启动协议。固件、PXE、UEFI 取 Current 值合并显示；RDMA 设备按同一物理卡下的 PCI 功能关联；下次启动协议来自 `mlxconfig` 的 Next Boot（`link_type_p1`/`link_type_p2`）。统计、PSID、基准 GUID/MAC、PCI 设备名称、VPD 修订版本和 RDMA 端口明细保留在 JSON，不再单独占表格。
 
-- **网卡基本信息**：厂商、型号、PCI ID（厂商 ID:设备 ID，如 `15b3:1021`）、网络接口、RDMA 设备。
-- **网卡资产信息**：永久 MAC、VPD 部件号、序列号、修订版本。
-- **PCIe 链路信息**：设备类别、PCIe 最大、PCIe 当前。已知速率按代际和宽度显示（如 `Gen5 x16`），保留 `(downgraded)`；未知格式按原文显示。
+下表列出 JSON 中保留的字段与命令。
 
-| 分区 | JSON 字段 | 本机只读来源 |
+| JSON 数据 | JSON 字段 | 本机只读来源 |
 | :--- | :--- | :--- |
-| 网卡列表（PCI） | `pci_nics[]`：`pci_address`、`device_class`、`vendor_id`、`device_id`、`vendor`、`model`、`interface`、`rdma_device`、`permanent_mac`、`pcie_link_cap`、`pcie_link_sta`、`vpd_part_number`、`serial_number`、`revision` | `lspci -Dnn` 的地址、类别、ID 和描述；`/sys/class/net/*/device` 关联接口；`ethtool -P <接口>` 取 Permanent address；一次 `lspci -Dvv` 按地址分段读取 LnkCap、LnkSta、VPD [PN]/[SN]/[EC]。 |
+| 基础网卡 | `pci_nics[]`：`pci_address`、`device_class`、`vendor_id`、`device_id`、`vendor`、`model`、`interface`、`rdma_device`、`permanent_mac`、`pcie_link_cap`、`pcie_link_sta`、`vpd_part_number`、`serial_number`、`revision` | `lspci -Dnn` 的地址、类别、ID 和描述；`/sys/class/net/*/device` 关联接口；`ethtool -P <接口>` 取 Permanent address；一次 `lspci -Dvv` 按地址分段读取 LnkCap、LnkSta、VPD [PN]/[SN]/[EC]。 |
 | ConnectX 板卡资产 | `cx_cards[]`：`pci_address`、`pci_functions`、`vpd_part_number`、`serial_number`、`revision`、`device_type`、`part_number`、`description`、`psid`、`pci_device_name`、`base_guid`、`base_mac`、`firmware_version`、`pxe_version`、`uefi_version` | `mlxfwmanager --query` 按 PCI Device Name（BDF 或 `mst status -v` 对应的 MST 路径）绑定，FW/PXE/UEFI 只取 Current。板卡序列号来自 VPD。 |
 | ConnectX 统计 | `cx_count`、`cx_function_count` | 分别统计物理卡、网络类 PF；排除 VF、BlueField 和桥。按有效 Base GUID、Base MAC、VPD 序列号识别跨总线同卡；标识缺失时用含域号的 PCI 总线和设备号归并，此时物理卡数是估计值。 |
 | RDMA 端口 | `rdma_devices[]`：`rdma_device`、`port_count`、`node_guid`；`rdma_ports[]`：`rdma_device`、`port`、`port_guid`、`link_layer`、`state`、`physical_state` | `ibstat` 的 CA 与 Port 段，`/sys/class/infiniband/<设备>/device` 关联 PCI。Down/Polling 为正常离线状态。 |
 | 端口协议配置（下次启动） | `port_configs[]`：`pci_address`、`link_type_p1`、`link_type_p2` | `mlxconfig -d <MST> q` 的 LINK_TYPE_P1/P2 仅取 Next Boot，保留 `IB(1)`、`ETH(2)` 等原值；当前协议看 `link_layer`。 |
 
-**迁移**：旧 `interfaces` 表合入 `pci_nics`，`name` 改为 `interface`，`serial` 改为 `permanent_mac`，`pcie_bandwidth` / `pcie_speed` 改为 `pcie_link_cap` / `pcie_link_sta`。删除协商速率 `link_speed`。不联网、不写配置、不升级固件。
+**迁移**：旧 `interfaces` 表合入 `pci_nics`，`name` 改为 `interface`，`serial` 改为 `permanent_mac`，`pcie_bandwidth` / `pcie_speed` 改为 `pcie_link_cap` / `pcie_link_sta`。删除协商速率 `link_speed` 与光模块 `optics`（不再返回空数组）。不联网、不写配置、不升级固件。
 
 **依赖与状态**：基础工具清单保留 `ip`、`lspci`。主枚举失败记 `error`，不报零卡；未发现网络设备记 `missing`。可选工具缺失时保留 PCI 信息，字段为 `unknown` 并记录警告。未接网线或没有接口不判故障。
 

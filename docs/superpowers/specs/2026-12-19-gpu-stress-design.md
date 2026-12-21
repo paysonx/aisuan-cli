@@ -54,9 +54,9 @@ aisuan task cancel <id>
 
 约束：
 
-- `gpuburn` 的位置参数单位为分钟，默认 30；内部换算为秒传给 `gpu_burn`。`--mem-percent` 取值范围 1-100，缺省使用 gpu_burn 默认值（90%）。
+- `gpuburn` 的位置参数单位为分钟，默认 30；内部换算为秒传给 `gpu_burn`。`--mem-percent` 取值范围 1-100，缺省使用 gpu_burn 默认值（90%）。执行时工作目录取解析到的 `gpu_burn` 可执行文件所在目录（默认 `/opt/aisuan/tools/gpu-burn`；配置改路径时随之改变，不写死）。启动前自动做显卡架构预检（见「工具版本、硬件适配与固定参数」）。
 - `dcgm` 的位置参数为级别 1-4，默认 4（正式流程按 Level 4）。
-- `nccl-test` 使用 `all_reduce_perf`，`-g` 为参与 GPU 数：指定 `--gpu-ids` 时取个数，否则启动前用 `nvidia-smi` 探测卡数（探测失败视为预检失败）。
+- `nccl-test` 使用无 MPI 单进程版本（`MPI=0` 编译，不使用 `mpirun`）的 `all_reduce_perf`；`-g` 为参与 GPU 数：指定 `--gpu-ids` 时取个数，否则启动前用 `nvidia-smi` 探测可见 GPU 数（探测失败或为 0 视为预检失败）。固定参数与显存档位见「工具版本、硬件适配与固定参数」。
 - 任何 `stress gpu ...` 都是「创建任务并返回」，不在前台等待；返回文本/JSON 包含任务 ID、日志路径和查看/取消命令。
 
 `task` 命令：
@@ -134,10 +134,10 @@ aisuan task cancel <id>
 
 | 工具 | 必需工具 | 命令 | 参数/默认值 | 输出与摘要 |
 | :--- | :--- | :--- | :--- | :--- |
-| `gpuburn` | `nvidia-smi`、`gpu_burn` | `gpu_burn [-m N%] <秒>` | 位置参数分钟，默认 30；`--mem-percent` 1-100 可选；`CUDA_VISIBLE_DEVICES` | 退出码；可选统计日志中的 `GPU <n>: OK` 行数 |
-| `nvbandwidth` | `nvidia-smi`、`nvbandwidth` | `nvbandwidth --format json` | 无位置参数；`CUDA_VISIBLE_DEVICES` | 日志即 JSON；解析 `testcases` 的 `name/status/sum` 组成摘要 |
+| `gpuburn` | `nvidia-smi`、`gpu_burn` | `gpu_burn [-m N%] <秒>`，cwd = `gpu_burn` 所在目录 | 位置参数分钟，默认 30；`--mem-percent` 1-100 可选；`CUDA_VISIBLE_DEVICES` | 退出码；可选统计日志中的 `GPU <n>: OK` 行数 |
+| `nvbandwidth` | `nvidia-smi`、`nvbandwidth` | `nvbandwidth --format json` | 无位置参数；`CUDA_VISIBLE_DEVICES`；不传筛选/变体参数，跑全部 48 个单机用例 | 日志即 JSON；解析 `testcases` 的 `name/status/sum` 组成摘要；`Waived` 不算失败 |
 | `dcgm` | `nvidia-smi`、`dcgmi` | `dcgmi diag -r <级别> -j`（指定 GPU 时加 `-i <ids>`） | 位置参数级别 1-4，默认 4 | 日志即 JSON；解析各 test 的 `test_summary.status`，汇总整体 Pass/Fail |
-| `nccl-test` | `nvidia-smi`、`all_reduce_perf` | `all_reduce_perf -g <GPU数>` | `-g` 取 `--gpu-ids` 个数或启动前探测到的 GPU 总数；`CUDA_VISIBLE_DEVICES` | 文本日志；解析 `Out of bounds values : 0 OK` 与 `Avg bus bandwidth` 写摘要 |
+| `nccl-test` | `nvidia-smi`、`all_reduce_perf` | `all_reduce_perf -b 8 -e <档位> -f 2 -n 20 -w 5 -c 1 -d float -o sum -a 1 -g <GPU数>` | 档位：所选 GPU 每卡总显存 ≥ 32 GiB 用 `-e 8G`，否则 `-e 1G`；`-g` 取 `--gpu-ids` 个数或启动前探测到的可见 GPU 总数；`-t` 默认 1；`CUDA_VISIBLE_DEVICES` | 文本日志；解析 `Out of bounds values : 0 OK` 与 `Avg bus bandwidth` 写摘要 |
 
 补充：
 
@@ -149,6 +149,24 @@ aisuan task cancel <id>
 - 工具路径解析顺序：`--config` 指定的配置（默认 `/etc/aisuan/config.json`）中的 `tools.<工具名>` → 上述固定路径 → `exec.LookPath(<工具名>)`。配置为只读 JSON，最小内容示例：`{"tools": {"gpu_burn": "/opt/aisuan/tools/gpu-burn/gpu_burn", "nvbandwidth": "/opt/aisuan/tools/nvbandwidth/nvbandwidth", "dcgmi": "/usr/bin/dcgmi", "all_reduce_perf": "/opt/aisuan/tools/nccl-tests/build/all_reduce_perf"}}`。显式 `--config` 文件不存在或格式错误报错；默认配置不存在则忽略。
 - 必需工具缺失时 `stress` 拒绝启动（退出 1），错误信息列出缺失工具名。
 - `nvidia-smi` 是所有 GPU 压测的必需工具（持久模式开启/验证）；持久模式不自动关闭，任务结束后保持开启。
+
+### 工具版本、硬件适配与固定参数
+
+- `gpu_burn`（wilicc/gpu-burn，CUDA 13.5 工具链构建）：单一多架构 `compare.fatbin` 内置 native cubin `sm_89`、`sm_90`、`sm_100`、`sm_103`、`sm_120`，运行时由 CUDA 按当前 GPU 的 compute capability 自动匹配；不按架构分发多个可执行文件，也不向用户暴露架构选择。它按相对路径加载同目录的 `compare.fatbin`，因此适配器必须把子进程工作目录设为解析到的 `gpu_burn` 所在目录（默认 `/opt/aisuan/tools/gpu-burn`；`tools.gpu_burn` 指向其他目录时 cwd 随之改变，不硬编码默认目录）。二进制链接 `libcudart.so.13`，目标机需有 CUDA 13.5 兼容的驱动与运行时库；驱动/运行时过旧导致启动失败时按普通任务失败处理。
+- `gpu_burn` 支持架构与代表 GPU 型号（唯一来源：gpuburn 适配器包中的 Go 常量表；`aisuan stress gpu gpuburn --help` 与预检失败错误信息由该表生成；重建 fatbin 增删架构时同步更新此表）：
+
+  | 架构 | 代表 GPU 型号 |
+  | :--- | :--- |
+  | `sm_89`（Ada） | L4、L40、L40S、RTX 4090、RTX 6000 Ada |
+  | `sm_90`（Hopper） | H100、H200、H800、GH200 |
+  | `sm_100`（Blackwell） | B100、B200、GB200 |
+  | `sm_103`（Blackwell Ultra） | B300、GB300（HGX B300、DGX GB300） |
+  | `sm_120`（Blackwell） | RTX 5090、RTX 5080、RTX PRO 6000 Blackwell |
+
+  不在支持范围：`sm_121`（DGX Spark / GB10）以及 `sm_89` 之前的架构（如 A100 `sm_80`、T4 `sm_75`）。
+- `gpuburn` 启动前预检：对参与测试的 GPU 执行 `nvidia-smi [-i <ids>] --query-gpu=compute_cap --format=csv,noheader`，把 `major.minor` 映射为 `sm_<major><minor>`；全部 GPU 都在支持集合 `{sm_89, sm_90, sm_100, sm_103, sm_120}` 内才继续，否则预检失败（退出 1），错误信息列出当前架构与受支持的架构/代表型号。
+- `nvbandwidth` 固定为 v1.0.0 单机版本（CUDA 13.5 构建，不使用多节点/IMEX 构建）；命令 `nvbandwidth --format json` 不传 `-t`、`-p`、`-b`、`-i`、`--force-le-variant` 等筛选/变体参数，运行全部 48 个单机用例。单卡或无可测试对端时工具会把相关用例标为 `Waived`（退出码 0，不算失败）。运行时打印的 CUDA Runtime/Driver 版本保留在日志中便于审计。
+- `nccl-test` 固定使用 `nccl-tests` 的 `MPI=0` 单进程构建（不依赖 MPI，不使用 `mpirun`）；`-g N` 是单进程使用的 GPU 数，`-t` 保持默认 1。参数固定为 `-b 8 -e <档位> -f 2 -n 20 -w 5 -c 1 -d float -o sum -a 1`：8 B 到最大档位逐倍扫描，20 次计时迭代、5 次预热、1 次正确性检查、float 求和、报告各 rank 平均值。档位：所选 GPU 每卡总显存（取 `nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits`，指定 `--gpu-ids` 时只查这些 GPU）≥ 32 GiB 用 `-e 8G`（约需每卡 24 GiB 可用显存：收/发/校验各 8 GiB），否则用 `-e 1G` 低显存档；实际档位写入任务 `command`/日志。`-g` 自动探测：指定 `--gpu-ids` 时取个数，否则用 `nvidia-smi --query-gpu=index --format=csv,noheader` 数可见 GPU，探测失败或为 0 视为预检失败，保证与实际参与 GPU 数一致。摘要解析 `Out of bounds values : 0 OK` 与 `Avg bus bandwidth`。
 
 ## 错误处理与边界
 
@@ -162,9 +180,9 @@ aisuan task cancel <id>
 
 - 单元测试（不依赖真实 systemd/GPU）：
   - 任务存储：状态读写、原子替换、锁冲突、终态保护、取消/超时/中断迁移；
-  - 适配器：4 个工具的命令构造（含 `--gpu-ids`、`--mem-percent`、dcgm level、nccl `-g`）与输出解析（真实样例 fixture：nvbandwidth JSON、dcgm diag JSON、nccl/gpuburn 文本）；
+  - 适配器：4 个工具的命令构造（含 `--gpu-ids`、`--mem-percent`、dcgm level、nccl 显存档位与 `-g` 自动探测、gpuburn 的 cwd=工具目录）与输出解析（真实样例 fixture：nvbandwidth JSON、dcgm diag JSON、nccl/gpuburn 文本）；gpuburn 架构预检（compute_cap 映射、不支持架构报错、支持型号表输出）与 nccl 显存档位/GPU 数探测用假 `nvidia-smi` 输出测试；
   - 生命周期：注入假的命令执行器/systemd 控制接口，覆盖启动→完成、失败、超时、取消、unit 消失→interrupted、不自动重跑；
-  - CLI：`stress gpu`/`task` 文本与 `--json` 输出、退出码、`--mock` 报错、`--config` 工具路径覆盖。
-- 真实验收（本机 systemd + GPU）：`stress gpu dcgm 1`（或 gpuburn）启动后立即返回；SSH 断开后任务继续；`task show/logs/list` 可查；`task cancel` 生效；运行中再次 `stress gpu` 被锁拒绝；日志包含 `nvidia-smi -pm 1` 记录；杀 worker/unit 后查询标为 `interrupted`。
+  - CLI：`stress gpu`/`task` 文本与 `--json` 输出、退出码、`--mock` 报错、`--config` 工具路径覆盖（含 gpuburn cwd 跟随配置路径）。
+- 真实验收（本机 systemd + GPU）：`stress gpu dcgm 1`（或 gpuburn）启动后立即返回；SSH 断开后任务继续；`task show/logs/list` 可查；`task cancel` 生效；运行中再次 `stress gpu` 被锁拒绝；日志包含 `nvidia-smi -pm 1` 记录；杀 worker/unit 后查询标为 `interrupted`。本机 RTX 5060 Ti（`sm_120`，16 GiB 显存）上 `nccl-test` 按显存档位自动使用 `-e 1G`；`gpuburn` 应通过 `sm_120` 预检。
 - `go test ./...`、`go vet ./...`、`go build ./...` 全绿。
 - 同步更新 `AISUAN_项目开发说明书.md` 的命令树/示例/退出码表（把 `stress gpu --gpuburn N` 更新为 `stress gpu <工具>` 形式，并补充 4 个工具与 `task` 命令）。不修改既有采集与查询行为。

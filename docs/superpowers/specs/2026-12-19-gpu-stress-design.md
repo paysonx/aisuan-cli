@@ -141,7 +141,12 @@ aisuan task cancel <id>
 
 补充：
 
-- 工具路径解析顺序：`--config` 指定的配置（默认 `/etc/aisuan/config.json`）中的 `tools.<工具名>` → `exec.LookPath(<工具名>)`。配置为只读 JSON，最小内容示例：`{"tools": {"gpu_burn": "/root/gpu-burn/gpu_burn", "nvbandwidth": "...", "dcgmi": "/usr/bin/dcgmi", "all_reduce_perf": "..."}}`。显式 `--config` 文件不存在或格式错误报错；默认配置不存在则忽略。
+- GPU 工具统一存放在源码目录 `/opt/aisuan/tools/`，保留完整原始源码与构建产物，不使用任何软链接：
+  - `gpu_burn`：`/opt/aisuan/tools/gpu-burn/gpu_burn`
+  - `nvbandwidth`：`/opt/aisuan/tools/nvbandwidth/nvbandwidth`
+  - `all_reduce_perf`：`/opt/aisuan/tools/nccl-tests/build/all_reduce_perf`
+- `nvidia-smi`、`dcgmi` 由系统驱动/软件包管理，通过 PATH 查找（`/usr/bin`），不复制、不建软链。
+- 工具路径解析顺序：`--config` 指定的配置（默认 `/etc/aisuan/config.json`）中的 `tools.<工具名>` → 上述固定路径 → `exec.LookPath(<工具名>)`。配置为只读 JSON，最小内容示例：`{"tools": {"gpu_burn": "/opt/aisuan/tools/gpu-burn/gpu_burn", "nvbandwidth": "/opt/aisuan/tools/nvbandwidth/nvbandwidth", "dcgmi": "/usr/bin/dcgmi", "all_reduce_perf": "/opt/aisuan/tools/nccl-tests/build/all_reduce_perf"}}`。显式 `--config` 文件不存在或格式错误报错；默认配置不存在则忽略。
 - 必需工具缺失时 `stress` 拒绝启动（退出 1），错误信息列出缺失工具名。
 - `nvidia-smi` 是所有 GPU 压测的必需工具（持久模式开启/验证）；持久模式不自动关闭，任务结束后保持开启。
 

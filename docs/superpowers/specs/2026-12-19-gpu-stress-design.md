@@ -56,7 +56,7 @@ aisuan task cancel <id>
 
 - `gpuburn` 的位置参数单位为分钟，默认 30；内部换算为秒传给 `gpu_burn`。`--mem-percent` 取值范围 1-100，缺省使用 gpu_burn 默认值（90%）。执行时工作目录取解析到的 `gpu_burn` 可执行文件所在目录（默认 `/opt/aisuan/tools/gpu-burn`；配置改路径时随之改变，不写死）。启动前自动做显卡架构预检（见「工具版本、硬件适配与固定参数」）。
 - `dcgm` 的位置参数为级别 1-4，默认 4（正式流程按 Level 4）。
-- `nccl-test` 使用无 MPI 单进程版本（`MPI=0` 编译，不使用 `mpirun`）的 `all_reduce_perf`；`-g` 为参与 GPU 数：指定 `--gpu-ids` 时取个数，否则启动前用 `nvidia-smi` 探测可见 GPU 数（探测失败或为 0 视为预检失败）。固定参数与显存档位见「工具版本、硬件适配与固定参数」。
+- `nccl-test` 使用无 MPI 单进程版本（`MPI=0` 编译，不使用 `mpirun`）的 `all_reduce_perf`；命令固定为 `-b 256 -e <档位> -f 2 -g <GPU数>`，其余参数全部沿用工具默认（`-n 20 -w 1 -c 1 -d float -o sum -a 1`，`-t 1`）；`-g` 为参与 GPU 数：指定 `--gpu-ids` 时取个数，否则启动前用 `nvidia-smi` 探测可见 GPU 数（探测失败或为 0 视为预检失败）。档位见「工具版本、硬件适配与固定参数」。
 - 任何 `stress gpu ...` 都是「创建任务并返回」，不在前台等待；返回文本/JSON 包含任务 ID、日志路径和查看/取消命令。
 
 `task` 命令：
@@ -135,9 +135,9 @@ aisuan task cancel <id>
 | 工具 | 必需工具 | 命令 | 参数/默认值 | 输出与摘要 |
 | :--- | :--- | :--- | :--- | :--- |
 | `gpuburn` | `nvidia-smi`、`gpu_burn` | `gpu_burn [-m N%] <秒>`，cwd = `gpu_burn` 所在目录 | 位置参数分钟，默认 30；`--mem-percent` 1-100 可选；`CUDA_VISIBLE_DEVICES` | 退出码；可选统计日志中的 `GPU <n>: OK` 行数 |
-| `nvbandwidth` | `nvidia-smi`、`nvbandwidth` | `nvbandwidth --format json` | 无位置参数；`CUDA_VISIBLE_DEVICES`；不传筛选/变体参数，跑全部 48 个单机用例 | 日志即 JSON；解析 `testcases` 的 `name/status/sum` 组成摘要；`Waived` 不算失败 |
+| `nvbandwidth` | `nvidia-smi`、`nvbandwidth` | `nvbandwidth --format json -p host_to_device_memcpy -p host_to_device_bidirectional_memcpy -p device_to_host_memcpy -p device_to_host_bidirectional_memcpy -p device_to_device_memcpy -p device_to_device_bidirectional_memcpy` | 无位置参数；`CUDA_VISIBLE_DEVICES`；只采集 H2D/D2H/D2D 三方向 22 个用例（CE/SM/TMA 全部保留），不传其它筛选/变体参数 | 日志即 JSON；解析 `testcases` 按 `h2d`/`d2h`/`d2d` 分组，每用例保留 `status` 及 `min/avg/max/min_gpu`（D2D 排除对角线，记 `min_pair`）；`Waived` 不算失败 |
 | `dcgm` | `nvidia-smi`、`dcgmi` | `dcgmi diag -r <级别> -j`（指定 GPU 时加 `-i <ids>`） | 位置参数级别 1-4，默认 4 | 日志即 JSON；解析各 test 的 `test_summary.status`，汇总整体 Pass/Fail |
-| `nccl-test` | `nvidia-smi`、`all_reduce_perf` | `all_reduce_perf -b 8 -e <档位> -f 2 -n 20 -w 5 -c 1 -d float -o sum -a 1 -g <GPU数>` | 档位：所选 GPU 每卡总显存 ≥ 32 GiB 用 `-e 8G`，否则 `-e 1G`；`-g` 取 `--gpu-ids` 个数或启动前探测到的可见 GPU 总数；`-t` 默认 1；`CUDA_VISIBLE_DEVICES` | 文本日志；解析 `Out of bounds values : 0 OK` 与 `Avg bus bandwidth` 写摘要 |
+| `nccl-test` | `nvidia-smi`、`all_reduce_perf` | `all_reduce_perf -b 256 -e <档位> -f 2 -g <GPU数>`（其余参数全部沿用工具默认：`-n 20 -w 1 -c 1 -d float -o sum -a 1`，`-t 1`） | 档位：每卡总显存 ≥ 68 GiB 用 `-e 20G`（H200/B300 等大显存卡统一 20G），≥ 32 GiB 用 `-e 8G`，否则 `-e 1G`；`-g` 取 `--gpu-ids` 个数或启动前探测到的可见 GPU 总数；`CUDA_VISIBLE_DEVICES` | 文本日志；解析 `Out of bounds values : 0 OK` 与 `Avg bus bandwidth` 写摘要 |
 
 补充：
 
@@ -165,8 +165,8 @@ aisuan task cancel <id>
 
   不在支持范围：`sm_121`（DGX Spark / GB10）以及 `sm_89` 之前的架构（如 A100 `sm_80`、T4 `sm_75`）。
 - `gpuburn` 启动前预检：对参与测试的 GPU 执行 `nvidia-smi [-i <ids>] --query-gpu=compute_cap --format=csv,noheader`，把 `major.minor` 映射为 `sm_<major><minor>`；全部 GPU 都在支持集合 `{sm_89, sm_90, sm_100, sm_103, sm_120}` 内才继续，否则预检失败（退出 1），错误信息列出当前架构与受支持的架构/代表型号。
-- `nvbandwidth` 固定为 v1.0.0 单机版本（CUDA 13.5 构建，不使用多节点/IMEX 构建）；命令 `nvbandwidth --format json` 不传 `-t`、`-p`、`-b`、`-i`、`--force-le-variant` 等筛选/变体参数，运行全部 48 个单机用例。单卡或无可测试对端时工具会把相关用例标为 `Waived`（退出码 0，不算失败）。运行时打印的 CUDA Runtime/Driver 版本保留在日志中便于审计。
-- `nccl-test` 固定使用 `nccl-tests` 的 `MPI=0` 单进程构建（不依赖 MPI，不使用 `mpirun`）；`-g N` 是单进程使用的 GPU 数，`-t` 保持默认 1。参数固定为 `-b 8 -e <档位> -f 2 -n 20 -w 5 -c 1 -d float -o sum -a 1`：8 B 到最大档位逐倍扫描，20 次计时迭代、5 次预热、1 次正确性检查、float 求和、报告各 rank 平均值。档位：所选 GPU 每卡总显存（取 `nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits`，指定 `--gpu-ids` 时只查这些 GPU）≥ 32 GiB 用 `-e 8G`（约需每卡 24 GiB 可用显存：收/发/校验各 8 GiB），否则用 `-e 1G` 低显存档；实际档位写入任务 `command`/日志。`-g` 自动探测：指定 `--gpu-ids` 时取个数，否则用 `nvidia-smi --query-gpu=index --format=csv,noheader` 数可见 GPU，探测失败或为 0 视为预检失败，保证与实际参与 GPU 数一致。摘要解析 `Out of bounds values : 0 OK` 与 `Avg bus bandwidth`。
+- `nvbandwidth` 固定为 v1.0.0 单机版本（CUDA 13.5 构建，不使用多节点/IMEX 构建）。交付工程师只关注 H2D/D2H/D2D 三个方向，默认命令为 `nvbandwidth --format json -p host_to_device_memcpy -p host_to_device_bidirectional_memcpy -p device_to_host_memcpy -p device_to_host_bidirectional_memcpy -p device_to_device_memcpy -p device_to_device_bidirectional_memcpy`，运行三方向共 22 个用例：H2D 5（`host_to_device_memcpy_{ce,sm,tma}`、`host_to_device_bidirectional_memcpy_{ce,sm}`）、D2H 5（`device_to_host_memcpy_{ce,sm,tma}`、`device_to_host_bidirectional_memcpy_{ce,sm}`）、D2D 12（`device_to_device_memcpy_{read,write}_{ce,sm,tma}`、`device_to_device_bidirectional_memcpy_{read,write}_{ce,sm,tma}`）。保留 CE（memcpy API / Copy Engine）、SM（kernel copy）、TMA（Hopper 及以后的 TMA 路径）三种搬运方式，不在摘要中合并；不传 `-t`、`-b`、`-i`、`--force-le-variant` 等其它筛选/变体参数。TMA 用例要求 compute capability ≥ 9.0，更老架构会自动 `Waived`；单卡或无可测试对端时相关用例也会标为 `Waived`（退出码 0，不算失败）。原始 JSON 完整保留在日志中。摘要按 `h2d`/`d2h`/`d2d` 分组，组内以用例名为 key，保留 `status` 并计算 H2D/D2H 的 `min/avg/max/min_gpu`、D2D 排除对角线后的 `min/avg/max/min_pair`；`Waived` 或无数据用例只记录状态。运行时打印的 CUDA Runtime/Driver 版本保留在日志中便于审计。
+- `nccl-test` 固定使用 `nccl-tests` 的 `MPI=0` 单进程构建（不依赖 MPI，不使用 `mpirun`）；`-g N` 是单进程使用的 GPU 数，`-t` 保持默认 1。参数固定为 `-b 256 -e <档位> -f 2 -g <GPU数>`，其余参数全部沿用工具默认（`-n 20 -w 1 -c 1 -d float -o sum -a 1`，不显式传）：从 256 B 开始逐倍扫描到最大档位（`-e 20G` 因再翻倍为 32 GiB 超过上限，实际最大测试档位为 16 GiB；`20G` 同时是缓冲区分配大小），20 次计时迭代、1 次预热、1 次正确性检查、float 求和、报告各 rank 平均值。档位：所选 GPU 每卡总显存（取 `nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits`，指定 `--gpu-ids` 时只查这些 GPU）≥ 68 GiB 用 `-e 20G`（H200 141GB、B300 288GB 等大显存卡统一 20G；约需每卡 60 GiB 缓冲：收/发/校验各 20 GiB），≥ 32 GiB 用 `-e 8G`，否则用 `-e 1G` 低显存档；实际档位写入任务 `command`/日志。`-g` 自动探测：指定 `--gpu-ids` 时取个数，否则用 `nvidia-smi --query-gpu=index --format=csv,noheader` 数可见 GPU，探测失败或为 0 视为预检失败，保证与实际参与 GPU 数一致。摘要解析 `Out of bounds values : 0 OK` 与 `Avg bus bandwidth`。
 
 ## 错误处理与边界
 
@@ -180,9 +180,9 @@ aisuan task cancel <id>
 
 - 单元测试（不依赖真实 systemd/GPU）：
   - 任务存储：状态读写、原子替换、锁冲突、终态保护、取消/超时/中断迁移；
-  - 适配器：4 个工具的命令构造（含 `--gpu-ids`、`--mem-percent`、dcgm level、nccl 显存档位与 `-g` 自动探测、gpuburn 的 cwd=工具目录）与输出解析（真实样例 fixture：nvbandwidth JSON、dcgm diag JSON、nccl/gpuburn 文本）；gpuburn 架构预检（compute_cap 映射、不支持架构报错、支持型号表输出）与 nccl 显存档位/GPU 数探测用假 `nvidia-smi` 输出测试；
+  - 适配器：4 个工具的命令构造（含 `--gpu-ids`、`--mem-percent`、dcgm level、nccl 显存档位（20G/8G/1G）与 `-g` 自动探测、nvbandwidth 三方向命令与方向摘要解析、gpuburn 的 cwd=工具目录）与输出解析（真实样例 fixture：nvbandwidth JSON、dcgm diag JSON、nccl/gpuburn 文本）；gpuburn 架构预检（compute_cap 映射、不支持架构报错、支持型号表输出）与 nccl 显存档位/GPU 数探测用假 `nvidia-smi` 输出测试；
   - 生命周期：注入假的命令执行器/systemd 控制接口，覆盖启动→完成、失败、超时、取消、unit 消失→interrupted、不自动重跑；
   - CLI：`stress gpu`/`task` 文本与 `--json` 输出、退出码、`--mock` 报错、`--config` 工具路径覆盖（含 gpuburn cwd 跟随配置路径）。
-- 真实验收（本机 systemd + GPU）：`stress gpu dcgm 1`（或 gpuburn）启动后立即返回；SSH 断开后任务继续；`task show/logs/list` 可查；`task cancel` 生效；运行中再次 `stress gpu` 被锁拒绝；日志包含 `nvidia-smi -pm 1` 记录；杀 worker/unit 后查询标为 `interrupted`。本机 RTX 5060 Ti（`sm_120`，16 GiB 显存）上 `nccl-test` 按显存档位自动使用 `-e 1G`；`gpuburn` 应通过 `sm_120` 预检。
+- 真实验收（本机 systemd + GPU）：`stress gpu dcgm 1`（或 gpuburn）启动后立即返回；SSH 断开后任务继续；`task show/logs/list` 可查；`task cancel` 生效；运行中再次 `stress gpu` 被锁拒绝；日志包含 `nvidia-smi -pm 1` 记录；杀 worker/unit 后查询标为 `interrupted`。本机 RTX 5060 Ti（`sm_120`，16 GiB 显存）上 `nccl-test` 按显存档位自动使用 `-e 1G`；`nvbandwidth` 三方向用例中 D2D 相关用例因无对端 GPU 应为 `Waived`、退出码 0；`gpuburn` 应通过 `sm_120` 预检。
 - `go test ./...`、`go vet ./...`、`go build ./...` 全绿。
 - 同步更新 `AISUAN_项目开发说明书.md` 的命令树/示例/退出码表（把 `stress gpu --gpuburn N` 更新为 `stress gpu <工具>` 形式，并补充 4 个工具与 `task` 命令）。不修改既有采集与查询行为。

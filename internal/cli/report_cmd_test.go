@@ -476,6 +476,9 @@ func TestReportLoadStressCleansTaskIDs(t *testing.T) {
 	if len(art.Tools) != 1 {
 		t.Fatalf("art.Tools 长度 = %d，期望 1", len(art.Tools))
 	}
+	if art.Tools[0].Params != "默认参数" {
+		t.Errorf("art.Tools[0].Params = %q，期望默认参数（时长单独展示）", art.Tools[0].Params)
+	}
 	joined := strings.Join(append(append([]string{}, art.LogSummaries...), art.XidSummary), "\n")
 	if strings.Contains(joined, "task-") {
 		t.Errorf("展示摘要不应包含任务 ID: %s", joined)
@@ -488,29 +491,51 @@ func TestReportLoadStressCleansTaskIDs(t *testing.T) {
 func TestReportLoadStressSanitizesLegacyTaskDetail(t *testing.T) {
 	run := t.TempDir()
 	reportDir(t, run, delivery.StressDirName)
-	state := &contract.DeliveryState{
-		Phases: map[contract.Phase]contract.PhaseRecord{
-			contract.PhaseStress: {
-				TaskID: "task-61bce9af-1703-4786-832b-3b3865848db5",
-				Detail: "计划 验收短压测 工具 1/1：任务 task-61bce9af-1703-4786-832b-3b3865848db5（已完成）",
-			},
-		},
-	}
 	plan := &delivery.StressPlan{
 		Profile: contract.StressProfile{
 			Name:  "验收短压测",
 			Tools: []contract.StressTool{{Name: "gpu_burn", Duration: 90}},
 		},
 	}
-	art, err := reportLoadStress(run, state, plan)
-	if err != nil {
-		t.Fatalf("reportLoadStress error = %v", err)
+	cases := []struct {
+		name   string
+		detail string
+		want   string
+	}{
+		{
+			name:   "旧格式含任务ID",
+			detail: "计划 验收短压测 工具 1/1：任务 task-61bce9af-1703-4786-832b-3b3865848db5（已完成）",
+			want:   "计划 验收短压测；压测执行记录详见证据包",
+		},
+		{
+			name:   "计划名含任务字样不误替换",
+			detail: "计划 压测任务 A；压测执行记录详见证据包",
+			want:   "计划 压测任务 A；压测执行记录详见证据包",
+		},
+		{
+			name:   "空详情回退不含内部日志提示",
+			detail: "",
+			want:   "压测任务已记录（详见证据包）",
+		},
 	}
-	if strings.Contains(art.TaskDetail, "task-") {
-		t.Errorf("旧版详情中的任务 ID 不得进入展示文本: %q", art.TaskDetail)
-	}
-	if !strings.Contains(art.TaskDetail, "计划 验收短压测") {
-		t.Errorf("TaskDetail 应保留计划名: %q", art.TaskDetail)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			state := &contract.DeliveryState{
+				Phases: map[contract.Phase]contract.PhaseRecord{
+					contract.PhaseStress: {
+						TaskID: "task-61bce9af-1703-4786-832b-3b3865848db5",
+						Detail: tc.detail,
+					},
+				},
+			}
+			art, err := reportLoadStress(run, state, plan)
+			if err != nil {
+				t.Fatalf("reportLoadStress error = %v", err)
+			}
+			if art.TaskDetail != tc.want {
+				t.Errorf("TaskDetail = %q, want %q", art.TaskDetail, tc.want)
+			}
+		})
 	}
 }
 
@@ -549,5 +574,8 @@ func TestStressProgressDetail(t *testing.T) {
 	want := "计划 P；gpu_burn（已完成）、gpuburn（已完成）"
 	if got != want {
 		t.Fatalf("stressProgressDetail = %q, want %q", got, want)
+	}
+	if got := stressProgressDetail("P", nil); got != "计划 P" {
+		t.Errorf("空进度 = %q, want %q", got, "计划 P")
 	}
 }

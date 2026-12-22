@@ -474,3 +474,41 @@ func TestLegacyGPUStressWritesMonitorAndState(t *testing.T) {
 		t.Errorf("Z4 分区 = %+v, want done & TaskID=%s", rec, tsk.ID)
 	}
 }
+
+// TestMarkStressPhaseDonePersistsWithoutFinalTask 回归：任务中断/失败时 finishStressTask
+// 可能返回 nil 任务，但 Z4 分区详情仍须落盘（不能因为 final==nil 而丢失进度）。
+func TestMarkStressPhaseDonePersistsWithoutFinalTask(t *testing.T) {
+	rt := testRuntime(t)
+	opts := &rootOpts{machineID: "node-plan"}
+	if err := markStressPhaseDone(rt, opts, "", "计划 X；gpu_burn（已取消）"); err != nil {
+		t.Fatalf("markStressPhaseDone error = %v", err)
+	}
+	state, err := loadDeliveryState(opts, rt)
+	if err != nil {
+		t.Fatalf("loadDeliveryState error = %v", err)
+	}
+	rec, ok := state.Phases[contract.PhaseStress]
+	if !ok {
+		t.Fatal("PhaseStress 未写入")
+	}
+	if rec.Status != contract.PhaseDone {
+		t.Errorf("rec.Status = %q, want done", rec.Status)
+	}
+	if rec.TaskID != "" {
+		t.Errorf("rec.TaskID = %q，中断时任务对象可能为 nil，不应写 ID", rec.TaskID)
+	}
+	if rec.Detail != "计划 X；gpu_burn（已取消）" {
+		t.Errorf("rec.Detail = %q", rec.Detail)
+	}
+	// 再次调用带上任务 ID：TaskID 应落盘
+	if err := markStressPhaseDone(rt, opts, "task-z", "计划 X；gpu_burn（已完成）"); err != nil {
+		t.Fatalf("第二次 markStressPhaseDone error = %v", err)
+	}
+	state, err = loadDeliveryState(opts, rt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec := state.Phases[contract.PhaseStress]; rec.TaskID != "task-z" {
+		t.Errorf("rec.TaskID = %q, want task-z", rec.TaskID)
+	}
+}

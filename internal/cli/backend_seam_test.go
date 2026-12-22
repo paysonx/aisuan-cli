@@ -89,13 +89,23 @@ func TestBackendReviewValidates(t *testing.T) {
 	cfg := SeamConfig{Root: t.TempDir(), MachineID: "m1"}
 	var out strings.Builder
 
-	if err := BackendReview(&out, cfg, contract.Verdict("非法"), "张三", ""); err == nil ||
+	if err := BackendReview(&out, cfg, contract.Verdict("非法"), ""); err == nil ||
 		!strings.Contains(err.Error(), "复核结论无效") {
 		t.Fatalf("非法结论应报错，实际 %v", err)
 	}
-	if err := BackendReview(&out, cfg, contract.VerdictPass, "  ", ""); err == nil ||
-		!strings.Contains(err.Error(), "经办人不能为空") {
-		t.Fatalf("空经办人应报错，实际 %v", err)
+
+	// 经办人不再由调用方提供：成功写入后固定为交付实施部。
+	rt := seamRuntime(cfg)
+	opts := seamOpts(cfg)
+	if err := BackendReview(&out, cfg, contract.VerdictPass, "复测通过"); err != nil {
+		t.Fatalf("BackendReview error = %v", err)
+	}
+	state, lerr := loadDeliveryState(opts, rt)
+	if lerr != nil {
+		t.Fatalf("loadDeliveryState error = %v", lerr)
+	}
+	if state.Review == nil || state.Review.Reviewer != reviewerDept {
+		t.Errorf("Review.Reviewer = %v，期望固定为 %q", state.Review, reviewerDept)
 	}
 }
 

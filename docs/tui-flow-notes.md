@@ -18,14 +18,14 @@
 | Z1 环境预检 | 预检执行成功，输出展示在页面 | `PhasePrecheck=done`，detail=预检摘要 |
 | Z2 硬件采集 | 九模块勾选后采集成功，写 `collect-1` | `PhaseCollect=done`，detail 含采集模块数与产物目录 |
 | Z3 压测准备 | 预设/工具/时长/TempGuard 校验通过并保存 `stress-plan.json` | `PhaseStressPrep=done`，detail 含计划文件路径 |
-| Z4 压测 | 启动 systemd 托管任务，状态跟踪至 `TaskCompleted` | `PhaseStress=done`，`TaskID` 记录任务 ID，detail 含任务 ID；超限只停测，不自动判合格 |
-| Z5 复核 | 先完成 GPU 二次采集（写 `collect-2`），人工选择结论并填写非空经办人（理由可选）后提交 | `Review` 写入 `verdict/reviewer/reason/reviewed_at`；`PhaseReview=done`。结论绝不自动生成 |
+| Z4 压测 | 启动 systemd 托管任务，状态跟踪至 `TaskCompleted` | `PhaseStress=done`，`TaskID` 记录任务 ID（追踪用），detail 只含计划名与各工具状态、不含任务 ID；超限只停测，不自动判合格 |
+| Z5 复核 | 先完成 GPU 二次采集（写 `collect-2`），人工选择结论并填写理由（可选）后提交（经办人统一记为交付实施部） | `Review` 写入 `verdict/reason/reviewed_at`（reviewer 固定为交付实施部）；`PhaseReview=done`。结论绝不自动生成 |
 | Z6 报告 | 报告生成返回 ConfigSheet、PDF、证据包三项产物路径 | `PhaseReport=done`，detail 含产物路径；缺任一产物不算完成 |
 
 补充：
 - Z4 的 TaskID 通过 `phaseCompleteMsg.taskID` 在 `MarkPhase` 后写入 `Phases[z4_stress].TaskID`，再随同一次 `SaveState` 落盘，不依赖状态机是否保留该字段。
-- 页面在以下情况不会写状态：Z1/Z2/Z3 的 Backend 返回错误；Z4 任务未完成（非 `TaskCompleted`）或启动失败；Z5 未二次采集、未选结论或经办人为空；Z6 生成失败或三项产物不完整。
-- 当前 Track A 的 `internal/report` 与 `internal/pdf` 尚未合入时，`defaultBackend.GenerateReport` 明确返回错误，不写入占位或 mock 报告；集成时替换 Backend 注入点即可，Z6 页面与状态语义不变。
+- 页面在以下情况不会写状态：Z1/Z2/Z3 的 Backend 返回错误；Z4 任务未完成（非 `TaskCompleted`）或启动失败；Z5 未二次采集或未选结论；Z6 生成失败或三项产物不完整。
+- 报告由 Track A 的 `internal/report` 与 `internal/pdf` 管线生成；`defaultBackend.GenerateReport` 失败时明确返回错误，不写入占位或 mock 报告，Z6 页面与状态语义不变。
 
 ## 重进、恢复与 CLI 一致性
 

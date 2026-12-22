@@ -246,3 +246,22 @@ func TestRenderHardwareTableSmoke(t *testing.T) {
 		t.Errorf("缺失模块报告异常: info=%v err=%v", info, err)
 	}
 }
+
+// TestTableHeaderNotOrphanedAtPageBottom 回归：表头必须先检查剩余空间，
+// 不能画在底部页边距之外的空白区。
+func TestTableHeaderNotOrphanedAtPageBottom(t *testing.T) {
+	d, err := newPageDoc()
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.y = d.pageH - 60 // 剩余空间不足表头+首行，旧实现会把表头画到页底空白区外
+	d.table([]string{"字段", "值", "状态"}, []float64{0.30, 0.50, 0.20}, [][]string{
+		{"CPU 型号", "Xeon 8592+", "正常"},
+	}, 9.5)
+	if d.err != nil {
+		t.Fatalf("table error = %v", d.err)
+	}
+	if d.lastHeaderY+24.7 > d.pageH-50 {
+		t.Errorf("表头孤悬页底: lastHeaderY=%.1f", d.lastHeaderY)
+	}
+}

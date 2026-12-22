@@ -304,7 +304,7 @@ func runGPUStress(cmd *cobra.Command, out io.Writer, opts *rootOpts, rt *runtime
 	if interrupted {
 		return nil
 	}
-	if err := markStressPhaseDone(rt, opts, final, fmt.Sprintf("任务 %s（%s）", final.ID, final.Status.Label())); err != nil {
+	if err := markStressPhaseDone(rt, opts, final.ID, fmt.Sprintf("任务 %s（%s）", final.ID, final.Status.Label())); err != nil {
 		return taskCommandError(err)
 	}
 	if final.Status == contract.TaskCompleted {

@@ -29,6 +29,7 @@ type pageDoc struct {
 	y            float64
 	pageW, pageH float64
 	margin       float64
+	lastHeaderY  float64
 	err          error
 }
 
@@ -293,6 +294,7 @@ func (d *pageDoc) table(cols []string, widths []float64, rows [][]string, size f
 	lineH := size * 1.55
 	headerH := lineH + 10
 	drawHeader := func() {
+		d.lastHeaderY = d.y
 		d.gp.SetFillColor(238, 241, 246)
 		d.gp.RectFromUpperLeftWithStyle(d.margin, d.y, total, headerH, "F")
 		d.gp.SetFillColor(255, 255, 255)
@@ -306,6 +308,8 @@ func (d *pageDoc) table(cols []string, widths []float64, rows [][]string, size f
 		}
 		d.y = d.y + headerH - (5 + size*0.35)
 	}
+	// 表头与首行必须先检查剩余空间，避免表头孤悬页底空白区。
+	d.ensure(headerH + lineH + 10)
 	drawHeader()
 	for _, row := range rows {
 		cells := make([][]string, len(cols))
@@ -526,7 +530,9 @@ func (d *pageDoc) renderStress(in ReportInput) {
 		d.line(in.XidSummary, 10.5, colBody)
 	}
 	if len(in.XidLines) == 0 {
-		d.line("未捕获到 NVRM Xid 记录。", 10.5, colMuted)
+		if strings.TrimSpace(in.XidSummary) == "" {
+			d.line("未捕获到 NVRM Xid 记录。", 10.5, colMuted)
+		}
 	} else {
 		limit := len(in.XidLines)
 		const maxLines = 60

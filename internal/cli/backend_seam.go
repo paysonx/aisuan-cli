@@ -240,18 +240,16 @@ func BackendSecondCollect(ctx context.Context, out io.Writer, cfg SeamConfig) er
 }
 
 // BackendReview 记录人工复核结论并标记 Z5 完成（与 `aisuan review` 的落盘部分同逻辑）。
-func BackendReview(out io.Writer, cfg SeamConfig, verdict contract.Verdict, reviewer, reason string) error {
+// 经办人固定为部门（reviewerDept），外部界面不再收集个人姓名。
+func BackendReview(out io.Writer, cfg SeamConfig, verdict contract.Verdict, reason string) error {
 	if !verdict.Valid() {
 		return fmt.Errorf("复核结论无效: %q", verdict)
-	}
-	if strings.TrimSpace(reviewer) == "" {
-		return fmt.Errorf("经办人不能为空")
 	}
 	rt := seamRuntime(cfg)
 	opts := seamOpts(cfg)
 	rec := contract.ReviewRecord{
 		Verdict:    verdict,
-		Reviewer:   strings.TrimSpace(reviewer),
+		Reviewer:   reviewerDept,
 		Reason:     strings.TrimSpace(reason),
 		ReviewedAt: currentTime(rt).Format(time.RFC3339),
 	}

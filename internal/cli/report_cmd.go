@@ -222,12 +222,9 @@ func reportLoadStress(runDir string, state *contract.DeliveryState, plan *delive
 			art.Threshold = float64(plan.TempGuard.MaxCelsius)
 		}
 		for _, tool := range plan.Profile.Tools {
-			params := "默认时长"
-			if tool.Duration > 0 {
-				params = fmt.Sprintf("时长 %d 秒", tool.Duration)
-			}
+			params := "默认参数"
 			if len(tool.Args) > 0 {
-				params += "，参数 " + strings.Join(tool.Args, " ")
+				params = "参数 " + strings.Join(tool.Args, " ")
 			}
 			art.Tools = append(art.Tools, pdf.StressToolInfo{Name: tool.Name, DurationSec: tool.Duration, Params: params})
 		}
@@ -248,8 +245,8 @@ func reportLoadStress(runDir string, state *contract.DeliveryState, plan *delive
 				art.TaskID = rec.TaskID
 				detail := strings.TrimSpace(rec.Detail)
 				// 旧版本会把任务 ID 写进分区详情；正文不允许出现任务 ID，
-				// 检测到旧格式时改用干净描述（原始记录仍完整保留在证据包）。
-				if strings.Contains(detail, "任务 ") {
+				// 检测到旧格式（含 "task-" 前缀）时改用干净描述（原始记录仍完整保留在证据包）。
+				if strings.Contains(detail, "task-") {
 					if plan != nil && plan.Profile.Name != "" {
 						detail = "计划 " + plan.Profile.Name + "；压测执行记录详见证据包"
 					} else {
@@ -257,7 +254,7 @@ func reportLoadStress(runDir string, state *contract.DeliveryState, plan *delive
 					}
 				}
 				if detail == "" {
-					detail = "压测任务已记录（详见 task 日志）"
+					detail = "压测任务已记录（详见证据包）"
 				}
 				art.TaskDetail = detail
 			}

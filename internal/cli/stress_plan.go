@@ -134,8 +134,9 @@ func finishStressTask(ctx context.Context, out io.Writer, rt *runtime, m *task.M
 }
 
 // markStressPhaseDone 把任务 ID 写入 Z4 压测分区的 TaskID 并标记为已完成。
-func markStressPhaseDone(rt *runtime, opts *rootOpts, final *task.Task, detail string) error {
-	if rt == nil || rt.Store == nil || final == nil {
+// taskID 为空时（例如任务被中断、final 为 nil）不写 ID，但详情必须落盘。
+func markStressPhaseDone(rt *runtime, opts *rootOpts, taskID string, detail string) error {
+	if rt == nil || rt.Store == nil {
 		return nil
 	}
 	state, err := loadDeliveryState(opts, rt)
@@ -143,7 +144,9 @@ func markStressPhaseDone(rt *runtime, opts *rootOpts, final *task.Task, detail s
 		return err
 	}
 	if rec, ok := state.Phases[contract.PhaseStress]; ok {
-		rec.TaskID = final.ID
+		if taskID != "" {
+			rec.TaskID = taskID
+		}
 		state.Phases[contract.PhaseStress] = rec
 	}
 	flow.MarkPhase(state, contract.PhaseStress, contract.PhaseDone, detail)
@@ -152,6 +155,9 @@ func markStressPhaseDone(rt *runtime, opts *rootOpts, final *task.Task, detail s
 
 // stressProgressDetail 生成压测分区 detail：只含计划名与各工具状态，不含任务 ID。
 func stressProgressDetail(planName string, done []string) string {
+	if len(done) == 0 {
+		return fmt.Sprintf("计划 %s", planName)
+	}
 	return fmt.Sprintf("计划 %s；%s", planName, strings.Join(done, "、"))
 }
 
@@ -272,17 +278,17 @@ func runGPUStressPlan(cmd *cobra.Command, out io.Writer, opts *rootOpts, rt *run
 		writeStressTaskStarted(out, t)
 		final, interrupted, ferr := finishStressTask(ctx, out, rt, m, t, runDir, guard, tools["nvidia-smi"])
 		if ferr != nil {
-			_ = markStressPhaseDone(rt, opts, final, stressProgressDetail(plan.Profile.Name, done))
+			_ = markStressPhaseDone(rt, opts, t.ID, stressProgressDetail(plan.Profile.Name, done))
 			return taskCommandError(ferr)
 		}
 		if interrupted {
-			_ = markStressPhaseDone(rt, opts, final, stressProgressDetail(plan.Profile.Name, done))
+			_ = markStressPhaseDone(rt, opts, t.ID, stressProgressDetail(plan.Profile.Name, done))
 			return nil
 		}
 		if final != nil {
 			done = append(done, fmt.Sprintf("%s（%s）", name, final.Status.Label()))
 		}
-		if err := markStressPhaseDone(rt, opts, final, stressProgressDetail(plan.Profile.Name, done)); err != nil {
+		if err := markStressPhaseDone(rt, opts, final.ID, stressProgressDetail(plan.Profile.Name, done)); err != nil {
 			return taskCommandError(err)
 		}
 		if final.Status != contract.TaskCompleted {

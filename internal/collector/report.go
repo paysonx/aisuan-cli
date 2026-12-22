@@ -30,7 +30,7 @@ func CollectReport(ctx context.Context, mode contract.Mode, names []string) (*co
 
 	modules := make(map[string]*contract.Module, len(cs))
 	for _, c := range cs {
-		m, err := c.Collect(ctx, mode)
+		m, err := c.Collect(withModule(ctx, c.Name()), mode)
 		if err != nil {
 			modules[c.Name()] = &contract.Module{
 				Status:   contract.ModuleError,

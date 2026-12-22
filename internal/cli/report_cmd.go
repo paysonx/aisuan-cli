@@ -1,0 +1,464 @@
+package cli
+
+import (
+	"encoding/csv"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"aisuan/internal/contract"
+	"aisuan/internal/delivery"
+	"aisuan/internal/flow"
+	"aisuan/internal/pdf"
+	"aisuan/internal/report"
+)
+
+// newReportCmd 构建 `aisuan report` 子命令：Z6 生成实测配置单、六章 PDF、证据包清单并打包。
+func newReportCmd(out io.Writer, opts *rootOpts, rt *runtime) *cobra.Command {
+	return &cobra.Command{
+		Use:   "report",
+		Short: "生成正式交付报告：配置单、六章 PDF 与证据包",
+		Long: "读取最近一次运行目录的 collect-1/report.json（仅接受 real 模式采集报告，拒绝 mock），\n" +
+			"按规则表提取实测配置单 config-sheet.json，归集异常与未实机验证声明，渲染六章中文 PDF（report.pdf），\n" +
+			"写出 evidence-package.json 并打包 evidence-package.tar.gz，最后把 Z6 生成报告分区标记为已完成。",
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return runReport(out, opts, rt)
+		},
+	}
+}
+
+// reportStressArtifacts 汇总压测计划与压测产物（plan、温度 CSV、Xid、日志摘要）。
+type reportStressArtifacts struct {
+	TaskID       string
+	TaskDetail   string
+	Tools        []pdf.StressToolInfo
+	Samples      []pdf.TempSample
+	Threshold    float64
+	XidLines     []string
+	XidSummary   string
+	LogSummaries []string
+}
+
+func runReport(out io.Writer, opts *rootOpts, rt *runtime) error {
+	if opts == nil {
+		opts = &rootOpts{}
+	}
+	if rt == nil {
+		rt = defaultRuntime()
+	}
+	root := rt.Store.Root()
+	id := machineID(opts)
+	runDir, err := delivery.LatestRun(root, id)
+	if err != nil {
+		if errors.Is(err, delivery.ErrNoRun) {
+			return &exitError{code: contract.ExitError, msg: "未找到交付运行目录，请先运行 `aisuan collect` 或 `aisuan precheck`"}
+		}
+		return &exitError{code: contract.ExitError, msg: fmt.Sprintf("定位最近运行目录失败: %v", err)}
+	}
+	collect1 := delivery.CollectDir(runDir, delivery.StageCollect1)
+	firstPath := filepath.Join(collect1, "report.json")
+	rep := &contract.Report{}
+	if err := delivery.ReadJSON(firstPath, rep); err != nil {
+		return &exitError{code: contract.ExitError, msg: fmt.Sprintf("未找到首次采集报告 %s，请先运行 `aisuan collect`：%v", firstPath, err)}
+	}
+	if rep.Mode == contract.ModeMock {
+		return &exitError{
+			code: contract.ExitError,
+			msg:  "拒绝生成正式报告：collect-1/report.json 为模拟数据（mode=mock），mock 数据不得进入正式报告；请使用真实采集重新运行 `aisuan collect`",
+		}
+	}
+	if rep.Mode != contract.ModeReal {
+		return &exitError{
+			code: contract.ExitError,
+			msg:  fmt.Sprintf("拒绝生成正式报告：仅接受 real 模式采集数据（当前 mode=%q）", rep.Mode),
+		}
+	}
+
+	now := time.Now()
+	if rt.Now != nil {
+		now = rt.Now()
+	}
+	sheet, err := report.BuildConfigSheet(rep, now)
+	if err != nil {
+		return &exitError{code: contract.ExitError, msg: fmt.Sprintf("提取实测配置单失败: %v", err)}
+	}
+	anomalies := report.CollectAnomalies(rep)
+	unverified := report.DefaultUnverified()
+
+	state, err := flow.LoadState(root, id)
+	if err != nil {
+		return &exitError{code: contract.ExitError, msg: fmt.Sprintf("加载交付状态失败: %v", err)}
+	}
+
+	var plan *delivery.StressPlan
+	planPath := delivery.StressPlanPath(runDir)
+	if _, statErr := os.Stat(planPath); statErr == nil {
+		p, perr := delivery.ReadStressPlan(planPath)
+		if perr != nil {
+			return &exitError{code: contract.ExitError, msg: fmt.Sprintf("读取压测计划 %s 失败: %v", planPath, perr)}
+		}
+		plan = &p
+	}
+
+	stress, err := reportLoadStress(runDir, state, plan)
+	if err != nil {
+		return &exitError{code: contract.ExitError, msg: err.Error()}
+	}
+	compareRows, compareNote, err := reportCompareRuns(runDir, rep)
+	if err != nil {
+		return &exitError{code: contract.ExitError, msg: err.Error()}
+	}
+
+	verdict, reviewer, reason, reviewedAt := "未复核", "（未填写）", "", ""
+	if state != nil && state.Review != nil {
+		verdict = state.Review.Verdict.Label()
+		reviewer = state.Review.Reviewer
+		reason = state.Review.Reason
+		reviewedAt = state.Review.ReviewedAt
+	}
+
+	input := pdf.ReportInput{
+		Device:           rep.Device,
+		ModuleStatuses:   reportModuleStatuses(rep),
+		Sheet:            sheet,
+		Anomalies:        anomalies,
+		Unverified:       unverified,
+		Verdict:          verdict,
+		Reviewer:         reviewer,
+		ReviewReason:     reason,
+		ReviewedAt:       reviewedAt,
+		GeneratedAt:      now.Format(time.RFC3339),
+		StressTools:      stress.Tools,
+		StressTaskID:     stress.TaskID,
+		StressTaskDetail: stress.TaskDetail,
+		TempSamples:      stress.Samples,
+		TempThreshold:    stress.Threshold,
+		XidLines:         stress.XidLines,
+		XidSummary:       stress.XidSummary,
+		LogSummaries:     stress.LogSummaries,
+		CompareRows:      compareRows,
+		CompareNote:      compareNote,
+	}
+
+	sheetPath := filepath.Join(runDir, "config-sheet.json")
+	pdfPath := filepath.Join(runDir, "report.pdf")
+	evidencePath := filepath.Join(runDir, "evidence-package.json")
+	if err := delivery.WriteJSON(sheetPath, sheet); err != nil {
+		return &exitError{code: contract.ExitError, msg: fmt.Sprintf("写入配置单失败: %v", err)}
+	}
+	if err := pdf.Render(pdfPath, input); err != nil {
+		return &exitError{code: contract.ExitError, msg: fmt.Sprintf("生成 PDF 报告失败: %v", err)}
+	}
+	evidence := report.BuildEvidencePackage(report.EvidenceInput{
+		RunDir:      runDir,
+		Sheet:       sheet,
+		Anomalies:   anomalies,
+		Unverified:  unverified,
+		PDF:         "report.pdf",
+		RawLogs:     delivery.RawDirName,
+		ConfigSheet: "config-sheet.json",
+	})
+	if err := delivery.WriteJSON(evidencePath, evidence); err != nil {
+		return &exitError{code: contract.ExitError, msg: fmt.Sprintf("写入证据包清单失败: %v", err)}
+	}
+	archive, err := delivery.PackageEvidence(runDir)
+	if err != nil {
+		return &exitError{code: contract.ExitError, msg: fmt.Sprintf("打包证据包失败: %v", err)}
+	}
+
+	detail := fmt.Sprintf("配置单 %d 项，异常 %d 条，未验证声明 %d 条，证据包 %s",
+		len(sheet.Items), len(anomalies), len(unverified), filepath.Base(archive))
+	flow.MarkPhase(state, contract.PhaseReport, contract.PhaseDone, detail)
+	if err := saveDeliveryState(rt, state); err != nil {
+		return &exitError{code: contract.ExitError, msg: fmt.Sprintf("保存交付状态失败: %v", err)}
+	}
+
+	fmt.Fprintln(out, "正式报告已生成（仅使用 real 模式实测数据）")
+	fmt.Fprintf(out, "运行目录: %s\n", runDir)
+	fmt.Fprintf(out, "实测配置单: %s（%d 项）\n", sheetPath, len(sheet.Items))
+	fmt.Fprintf(out, "PDF 报告: %s（六章：封面/硬件清单/压测结果/对比/异常/附注）\n", pdfPath)
+	fmt.Fprintf(out, "证据包清单: %s（异常 %d 条，未实机验证声明 %d 条）\n", evidencePath, len(anomalies), len(unverified))
+	fmt.Fprintf(out, "证据包归档: %s\n", archive)
+	fmt.Fprintf(out, "分区状态: Z6 %s 已完成。下一步：`aisuan agent --server <url>` 上报节点心跳\n", contract.PhaseReport.Label())
+	return nil
+}
+
+// reportModuleStatuses 从采集报告提取模块状态映射，供 PDF 硬件清单章使用。
+func reportModuleStatuses(rep *contract.Report) map[string]contract.ModuleStatus {
+	out := make(map[string]contract.ModuleStatus)
+	if rep == nil {
+		return out
+	}
+	for name, mod := range rep.Modules {
+		if mod == nil {
+			continue
+		}
+		out[name] = mod.Status
+	}
+	return out
+}
+
+// reportLoadStress 汇总 stress-plan.json、温度采样 CSV 与 Xid 文件，构建压测章节输入。
+func reportLoadStress(runDir string, state *contract.DeliveryState, plan *delivery.StressPlan) (reportStressArtifacts, error) {
+	var art reportStressArtifacts
+	art.Threshold = 85
+	art.TaskDetail = "尚未执行压测任务"
+	if plan != nil {
+		if plan.TempGuard.MaxCelsius > 0 {
+			art.Threshold = float64(plan.TempGuard.MaxCelsius)
+		}
+		for _, tool := range plan.Profile.Tools {
+			params := "默认时长"
+			if tool.Duration > 0 {
+				params = fmt.Sprintf("时长 %d 秒", tool.Duration)
+			}
+			if len(tool.Args) > 0 {
+				params += "，参数 " + strings.Join(tool.Args, " ")
+			}
+			art.Tools = append(art.Tools, pdf.StressToolInfo{Name: tool.Name, DurationSec: tool.Duration, Params: params})
+		}
+		summary := fmt.Sprintf("压测预设: %s", plan.Profile.Name)
+		if len(plan.Profile.Tools) > 0 {
+			names := make([]string, 0, len(plan.Profile.Tools))
+			for _, tool := range plan.Profile.Tools {
+				names = append(names, tool.Name)
+			}
+			summary += "；工具: " + strings.Join(names, ", ")
+		}
+		art.LogSummaries = append(art.LogSummaries, summary)
+	}
+
+	if state != nil {
+		if rec, ok := state.Phases[contract.PhaseStress]; ok {
+			if rec.TaskID != "" {
+				art.TaskID = rec.TaskID
+				art.TaskDetail = strings.TrimSpace(rec.Detail)
+				if art.TaskDetail == "" {
+					art.TaskDetail = "压测任务已记录（详见 task 日志）"
+				}
+			}
+		}
+	}
+
+	stressDir := delivery.StressDir(runDir)
+	tempPath := ""
+	if art.TaskID != "" {
+		p := delivery.TempCSVPath(runDir, art.TaskID)
+		if _, err := os.Stat(p); err == nil {
+			tempPath = p
+		}
+	}
+	if tempPath == "" {
+		if p, ok := reportLatestFile(stressDir, "temp-", ".csv"); ok {
+			tempPath = p
+			if art.TaskID == "" {
+				art.TaskID = reportTaskIDFromName(filepath.Base(p), "temp-", ".csv")
+			}
+		}
+	}
+	if tempPath != "" {
+		samples, err := reportReadTempCSV(tempPath)
+		if err != nil {
+			return art, fmt.Errorf("读取温度采样 CSV %s 失败: %w", tempPath, err)
+		}
+		art.Samples = samples
+		art.LogSummaries = append(art.LogSummaries,
+			fmt.Sprintf("温度/功耗采样 %d 条（stress/%s）", len(samples), filepath.Base(tempPath)))
+	} else {
+		art.LogSummaries = append(art.LogSummaries, "未找到温度采样 CSV（压测可能尚未执行）")
+	}
+
+	xidPath := ""
+	if art.TaskID != "" {
+		p := delivery.XidPath(runDir, art.TaskID)
+		if _, err := os.Stat(p); err == nil {
+			xidPath = p
+		}
+	}
+	if xidPath == "" {
+		if p, ok := reportLatestFile(stressDir, "xid-", ".txt"); ok {
+			xidPath = p
+			if art.TaskID == "" {
+				art.TaskID = reportTaskIDFromName(filepath.Base(p), "xid-", ".txt")
+			}
+		}
+	}
+	if xidPath != "" {
+		lines, count, err := reportReadXidFile(xidPath)
+		if err != nil {
+			return art, fmt.Errorf("读取 Xid 记录 %s 失败: %w", xidPath, err)
+		}
+		art.XidLines = lines
+		if count > 0 {
+			art.XidSummary = fmt.Sprintf("发现 NVRM Xid 记录 %d 条（详见 stress/%s）。", count, filepath.Base(xidPath))
+		} else {
+			art.XidSummary = fmt.Sprintf("未发现 NVRM Xid 记录（stress/%s）。", filepath.Base(xidPath))
+		}
+		art.LogSummaries = append(art.LogSummaries, fmt.Sprintf("NVRM Xid 记录 %d 条（stress/%s）", count, filepath.Base(xidPath)))
+	} else {
+		art.XidSummary = "未找到 Xid 记录文件（压测可能尚未执行）。"
+		art.LogSummaries = append(art.LogSummaries, "未找到 Xid 记录文件")
+	}
+	return art, nil
+}
+
+// reportReadTempCSV 解析 A6 生成的温度/功耗采样 CSV（timestamp,gpu,temp_c,power_w）。
+func reportReadTempCSV(path string) ([]pdf.TempSample, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	r := csv.NewReader(f)
+	r.FieldsPerRecord = -1
+	var samples []pdf.TempSample
+	row := 0
+	for {
+		rec, err := r.Read()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		row++
+		if row == 1 {
+			continue // 表头
+		}
+		if len(rec) < 3 {
+			continue
+		}
+		gpu, gerr := strconv.Atoi(strings.TrimSpace(rec[1]))
+		if gerr != nil {
+			continue
+		}
+		s := pdf.TempSample{Timestamp: strings.TrimSpace(rec[0]), GPU: gpu}
+		if v, perr := strconv.ParseFloat(strings.TrimSpace(rec[2]), 64); perr == nil && !isNaNOrInf(v) {
+			s.TempC = v
+			s.HasTemp = true
+		}
+		if len(rec) >= 4 {
+			if p, perr := strconv.ParseFloat(strings.TrimSpace(rec[3]), 64); perr == nil && !isNaNOrInf(p) {
+				s.PowerW = p
+			}
+		}
+		samples = append(samples, s)
+	}
+	return samples, nil
+}
+
+func isNaNOrInf(v float64) bool {
+	return v != v || v > 1e308 || v < -1e308
+}
+
+// reportReadXidFile 解析 A6 生成的 Xid 摘要文件，返回 NVRM Xid 行与条数。
+func reportReadXidFile(path string) ([]string, int, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, 0, err
+	}
+	var lines []string
+	count := -1
+	for _, raw := range strings.Split(string(data), "\n") {
+		line := strings.TrimSpace(strings.TrimRight(raw, "\r"))
+		if line == "" {
+			continue
+		}
+		if strings.HasPrefix(line, "#") {
+			if idx := strings.Index(line, "NVRM Xid 条数:"); idx >= 0 {
+				numText := strings.TrimSpace(line[idx+len("NVRM Xid 条数:"):])
+				if n, perr := strconv.Atoi(numText); perr == nil {
+					count = n
+				}
+			}
+			continue
+		}
+		if strings.Contains(line, "未发现 NVRM Xid") {
+			continue
+		}
+		lines = append(lines, line)
+	}
+	if count < 0 {
+		count = len(lines)
+	}
+	return lines, count, nil
+}
+
+// reportLatestFile 在目录中按文件名排序取最后一个匹配 prefix/suffix 的普通文件。
+func reportLatestFile(dir, prefix, suffix string) (string, bool) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return "", false
+	}
+	var names []string
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		name := e.Name()
+		if strings.HasPrefix(name, prefix) && strings.HasSuffix(name, suffix) {
+			names = append(names, name)
+		}
+	}
+	if len(names) == 0 {
+		return "", false
+	}
+	sort.Strings(names)
+	return filepath.Join(dir, names[len(names)-1]), true
+}
+
+// reportTaskIDFromName 从 temp-<taskid>.csv / xid-<taskid>.txt 文件名提取任务 ID。
+func reportTaskIDFromName(name, prefix, suffix string) string {
+	id := strings.TrimPrefix(name, prefix)
+	id = strings.TrimSuffix(id, suffix)
+	return id
+}
+
+// reportCompareRuns 读取 collect-2/report.json 生成 GPU 前后对比行；mock 的二次采集不进入正式报告。
+func reportCompareRuns(runDir string, first *contract.Report) ([]pdf.CompareRow, string, error) {
+	secondPath := filepath.Join(delivery.CollectDir(runDir, delivery.StageCollect2), "report.json")
+	if _, err := os.Stat(secondPath); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, "未找到 collect-2/report.json（尚未执行二次采集）。", nil
+		}
+		return nil, "", fmt.Errorf("检查二次采集报告失败: %w", err)
+	}
+	second := &contract.Report{}
+	if err := delivery.ReadJSON(secondPath, second); err != nil {
+		return nil, "", fmt.Errorf("读取二次采集报告失败: %w", err)
+	}
+	if second.Mode == contract.ModeMock {
+		return nil, "collect-2 为模拟数据（mode=mock），已忽略，不纳入正式报告对比。", nil
+	}
+	if second.Mode != contract.ModeReal {
+		return nil, fmt.Sprintf("collect-2 模式为 %q，非 real，已忽略对比。", second.Mode), nil
+	}
+	var firstMod, secondMod *contract.Module
+	if first != nil {
+		firstMod = first.Modules["gpu"]
+	}
+	secondMod = second.Modules["gpu"]
+	gpuRows := CompareGPUModules(firstMod, secondMod)
+	rows := make([]pdf.CompareRow, 0, len(gpuRows))
+	diffs := 0
+	for _, r := range gpuRows {
+		if r.Diff {
+			diffs++
+		}
+		rows = append(rows, pdf.CompareRow{Field: r.Field, First: r.First, Second: r.Second, Diff: r.Diff})
+	}
+	note := "二次采集 GPU 数据与首次一致，无差异标记。"
+	if diffs > 0 {
+		note = fmt.Sprintf("共 %d 项字段差异（已标红标注“差异”）。", diffs)
+	}
+	return rows, note, nil
+}

@@ -25,6 +25,11 @@ type exitError struct {
 
 func (e *exitError) Error() string { return e.msg }
 
+// NewExitError 构造一个携带退出码的错误，供其他包（如 tui）通过 RunCommand 返回。
+func NewExitError(code int, msg string) error {
+	return &exitError{code: code, msg: msg}
+}
+
 // rootOpts 汇总根命令的全部 flag。
 type rootOpts struct {
 	mock, json, verbose, noPager bool
@@ -44,7 +49,11 @@ func execute(args []string, out io.Writer) int {
 }
 
 func executeWithIO(args []string, out io.Writer, in io.Reader) int {
-	root := newRootCmd(out, in)
+	return RunCommand(NewRootCmd(out, in), args, out)
+}
+
+// RunCommand 执行一个已构建好的命令树，并把 exitError 统一映射成进程退出码。
+func RunCommand(root *cobra.Command, args []string, out io.Writer) int {
 	root.SetArgs(args)
 	root.SetOut(out)
 	root.SetErr(out)
@@ -65,8 +74,9 @@ func executeWithIO(args []string, out io.Writer, in io.Reader) int {
 	return contract.ExitOK
 }
 
-// newRootCmd 构建命令树并注入输出/输入。
-func newRootCmd(out io.Writer, in io.Reader) *cobra.Command {
+// NewRootCmd 构建命令树并注入输出/输入。
+// tui 子命令不在此处注册（避免 cli 反向依赖 tui），由入口按需挂载。
+func NewRootCmd(out io.Writer, in io.Reader) *cobra.Command {
 	var opts rootOpts
 
 	root := &cobra.Command{

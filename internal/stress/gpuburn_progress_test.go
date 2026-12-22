@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"errors"
 	"io"
-	"strings"
 	"testing"
 )
 
@@ -157,9 +156,14 @@ func TestProgressNormalCloseFillsLastUnwritten(t *testing.T) {
 			want:  "0.0%\n25.0%\n50.0%\n75.0%\n90.0%\n",
 		},
 		{
-			name:  "last_unwritten_line_is_filled",
+			name:  "last_line_already_sampled_no_backfill",
 			input: "0.0%\r10.0%\r25.0%\r",
-			want:  "0.0%\n25.0%\n10.0%\n",
+			want:  "0.0%\n25.0%\n",
+		},
+		{
+			name:  "final_unwritten_line_after_earlier_sample",
+			input: "0.0%\r10.0%\r25.0%\r40.0%\r",
+			want:  "0.0%\n25.0%\n40.0%\n",
 		},
 	}
 	for _, tc := range cases {
@@ -167,9 +171,6 @@ func TestProgressNormalCloseFillsLastUnwritten(t *testing.T) {
 			got := runProgress(t, tc.input, true)
 			if got != tc.want {
 				t.Errorf("输出 = %q, want %q", got, tc.want)
-			}
-			if got != tc.want && strings.Contains(got, "100") {
-				t.Errorf("不应伪造 100%% 数字: %q", got)
 			}
 		})
 	}

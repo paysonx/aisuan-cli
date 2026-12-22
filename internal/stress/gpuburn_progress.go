@@ -25,7 +25,8 @@ type progressWriter struct {
 	started  bool
 	pending  []float64 // 尚未达到的阈值（25/50/75/100）
 	wrote100 bool
-	// lastUnwritten 是最近一条尚未作为采样点写出的实际进度行。
+	// lastUnwritten 是最近一条尚未作为采样点写出的实际进度行；
+	// 任何实际进度行被写出后即清空，保证 Close 只补“最后一条实际进度行”。
 	lastUnwritten []byte
 
 	// 处理 \r\n：上一分隔符是 \r 且对应进度行时，紧跟的空 \n 不再重复输出换行。
@@ -70,8 +71,9 @@ func (w *progressWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// Close 冲刷残留片段；normal 为 true 且尚未写出 100 点时，把最后一条尚未写出的
-// 实际进度行原样作为 100 点补写。非正常结束绝不补造。Close 幂等。
+// Close 冲刷残留片段；normal 为 true 且尚未写出 100 点时，仅当最后一条实际进度行
+// 本身未被采样写出，才把它原样作为 100 点补写（若最后一条已被写出则不回填更早的行）。
+// 非正常结束绝不补造。Close 幂等。
 func (w *progressWriter) Close(normal bool) error {
 	if w.closed {
 		return nil
@@ -133,6 +135,7 @@ func progressPercent(line []byte) (float64, bool) {
 
 // handleProgress 按阈值规则决定是否写出该进度行：首条进度行作为 0 点写一次并推进
 // 所有已满足阈值；后续首个达到任一待采样阈值的行原样写出一次并推进所有已满足阈值。
+// 每次写出进度行即清空 lastUnwritten，因此 Close 只会补写最后一条实际进度行。
 func (w *progressWriter) handleProgress(line []byte, pct float64) error {
 	shouldWrite := false
 	if !w.started {
@@ -150,7 +153,12 @@ func (w *progressWriter) handleProgress(line []byte, pct float64) error {
 	if err := w.writeBytes(line); err != nil {
 		return err
 	}
-	return w.writeBytes([]byte{'\n'})
+	if err := w.writeBytes([]byte{'\n'}); err != nil {
+		return err
+	}
+	// 该实际进度行已写出，不能再把更早的未采样行当作最后一条补写。
+	w.lastUnwritten = nil
+	return nil
 }
 
 func (w *progressWriter) hasPendingAtOrBelow(pct float64) bool {

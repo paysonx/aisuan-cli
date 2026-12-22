@@ -30,7 +30,22 @@ func (p placeholderPage) View(width, height int) string {
 	return sectionStyle.Render(p.Title()) + "\n\n" + dimStyle.Render("分区页面待实现（B2）。按 Esc 返回主菜单。") + "\n"
 }
 
-// newPageFor 按分区构造页面（B2 起返回各分区真实模型）。
+// newPageFor 按分区构造页面（B2 各分区真实模型）。
 func newPageFor(p contract.Phase, cfg Config) page {
-	return placeholderPage{phase: p}
+	switch p {
+	case contract.PhasePrecheck:
+		return newPrecheckPage(cfg)
+	case contract.PhaseCollect:
+		return newCollectPage(cfg)
+	case contract.PhaseStressPrep:
+		return newStressPrepPage(cfg)
+	case contract.PhaseStress:
+		return newStressPage(cfg)
+	case contract.PhaseReview:
+		return newReviewPage(cfg)
+	case contract.PhaseReport:
+		return newReportPage(cfg)
+	default:
+		return placeholderPage{phase: p}
+	}
 }

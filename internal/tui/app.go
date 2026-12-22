@@ -80,6 +80,7 @@ const (
 type phaseCompleteMsg struct {
 	phase  contract.Phase
 	detail string
+	taskID string
 	review *contract.ReviewRecord
 }
 
@@ -222,6 +223,12 @@ func (m appModel) completePhase(msg phaseCompleteMsg) (tea.Model, tea.Cmd) {
 	cp := cloneState(m.state, m.cfg)
 	if msg.review != nil {
 		flow.SetReview(cp, *msg.review)
+	}
+	if msg.taskID != "" {
+		// MarkPhase 会保留记录中的 TaskID 字段，先写入供 CLI 追踪 systemd 任务。
+		rec := cp.Phases[msg.phase]
+		rec.TaskID = msg.taskID
+		cp.Phases[msg.phase] = rec
 	}
 	flow.MarkPhase(cp, msg.phase, contract.PhaseDone, msg.detail)
 	if err := flow.SaveState(m.cfg.Root, cp); err != nil {

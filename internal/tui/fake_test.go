@@ -42,11 +42,12 @@ type fakeBackend struct {
 	cancelCalls int
 	cancelErr   error
 
-	reports     map[string]*contract.Report
-	reportErr   map[string]error
-	secondArt   string
-	secondErr   error
-	secondCalls int
+	reports      map[string]*contract.Report
+	reportErr    map[string]error
+	secondArt    string
+	secondErr    error
+	secondCalls  int
+	secondReport *contract.Report
 
 	artifacts     ReportArtifacts
 	generateErr   error
@@ -163,6 +164,12 @@ func (f *fakeBackend) SecondCollect(ctx context.Context) (string, error) {
 	f.secondCalls++
 	if f.secondErr != nil {
 		return "", f.secondErr
+	}
+	if f.secondReport != nil {
+		if f.reports == nil {
+			f.reports = map[string]*contract.Report{}
+		}
+		f.reports["collect-2"] = f.secondReport
 	}
 	if f.secondArt == "" {
 		return "/tmp/collect-2", nil

@@ -34,6 +34,7 @@ func NewExitError(code int, msg string) error {
 type rootOpts struct {
 	mock, json, verbose, noPager bool
 	output, config               string
+	machineID                    string
 
 	cpu, memory, disk, network, gpu, bmc, raid, oem, psu, all bool
 }
@@ -112,6 +113,7 @@ func newRootCmdWithRuntime(out io.Writer, in io.Reader, rt *runtime) *cobra.Comm
 	root.PersistentFlags().StringVar(&opts.output, "output", "", "报告输出路径（M2 预留）")
 	root.PersistentFlags().StringVar(&opts.config, "config", "", "配置文件路径（M2 预留）")
 	root.PersistentFlags().BoolVar(&opts.noPager, "no-pager", false, "关闭终端分页（默认 TTY 下自动分页）")
+	root.PersistentFlags().StringVar(&opts.machineID, "machine-id", "", "交付流程使用的机器标识（默认取主机名）")
 
 	// 查询 flag（互斥，恰好一个）。
 	root.Flags().BoolVar(&opts.cpu, "cpu", false, "采集 CPU 模块")
@@ -125,7 +127,7 @@ func newRootCmdWithRuntime(out io.Writer, in io.Reader, rt *runtime) *cobra.Comm
 	root.Flags().BoolVar(&opts.psu, "psu", false, "采集电源（PSU）模块")
 	root.Flags().BoolVar(&opts.all, "all", false, "采集全部模块")
 
-	root.AddCommand(newCheckToolsCmd(out), newGPUCmd(out, in, &opts, rt), newTaskCmd(out, in, &opts, rt))
+	root.AddCommand(newCheckToolsCmd(out), newGPUCmd(out, in, &opts, rt), newTaskCmd(out, in, &opts, rt), newFlowCmd(out, &opts, rt))
 	return root
 }
 

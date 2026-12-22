@@ -29,6 +29,9 @@ func DefaultStore() *Store {
 	return NewStore(defaultRoot)
 }
 
+// Root 返回状态根目录（交付流程等共享状态文件也位于其下）。
+func (s *Store) Root() string { return s.root }
+
 func (s *Store) StateDir() string    { return filepath.Join(s.root, "state") }
 func (s *Store) EvidenceDir() string { return filepath.Join(s.root, "evidence") }
 func (s *Store) LockPath() string    { return filepath.Join(s.StateDir(), ".lock") }

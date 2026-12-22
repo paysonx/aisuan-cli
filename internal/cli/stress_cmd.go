@@ -1,0 +1,345 @@
+package cli
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"strconv"
+
+	"github.com/spf13/cobra"
+
+	"aisuan/internal/contract"
+	"aisuan/internal/stress"
+	"aisuan/internal/task"
+)
+
+const stressMockMessage = "gpu stress 命令不支持 --mock（压测任务只能在真实环境运行）"
+
+// stressOpts 汇总 gpu stress 父命令的公共 flag。
+type stressOpts struct {
+	gpuIDs  string
+	timeout int
+	detach  bool
+}
+
+// newGPUStressCmd 构建 `aisuan gpu stress` 命令树：gpuburn/nvbandwidth/dcgm/nccl-test/fieldiag。
+func newGPUStressCmd(out io.Writer, in io.Reader, opts *rootOpts, rt *runtime) *cobra.Command {
+	so := &stressOpts{}
+	cmd := &cobra.Command{
+		Use:   "stress",
+		Short: "运行 GPU 压测与诊断任务",
+		Long: "运行 GPU 压测与诊断任务（通过 systemd 后台执行，默认实时跟随任务日志）。\n\n" +
+			"可用工具:\n" +
+			"  gpuburn      GPU 浮点/显存压力测试（gpu_burn）\n" +
+			"  nvbandwidth  GPU 带宽测试（H2D/D2H/D2D）\n" +
+			"  dcgm         GPU 诊断（dcgmi diag）\n" +
+			"  nccl-test    NCCL all_reduce 性能测试（all_reduce_perf）\n" +
+			"  fieldiag     Hopper HGX 8-GPU 现场诊断（fieldiag）",
+		PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
+			if opts != nil && opts.mock {
+				return &exitError{code: contract.ExitError, msg: stressMockMessage}
+			}
+			return nil
+		},
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if len(args) > 0 {
+				return &exitError{code: contract.ExitError, msg: fmt.Sprintf("未知 stress 子命令 %q", args[0])}
+			}
+			return cmd.Help()
+		},
+	}
+	cmd.PersistentFlags().StringVar(&so.gpuIDs, "gpu-ids", "", "GPU 编号列表（逗号分隔，例如 0,1）")
+	cmd.PersistentFlags().IntVar(&so.timeout, "timeout", 0, "任务超时时间（分钟，0 表示不限制）")
+	cmd.PersistentFlags().BoolVar(&so.detach, "detach", false, "仅启动任务并返回，不跟随日志")
+	cmd.AddCommand(
+		newStressGPUBurnCmd(out, opts, rt, so),
+		newStressNVBandwidthCmd(out, opts, rt, so),
+		newStressDCGMCmd(out, opts, rt, so),
+		newStressNCCLCmd(out, opts, rt, so),
+		newStressFieldDiagCmd(out, opts, rt, so),
+	)
+	return cmd
+}
+
+func newStressGPUBurnCmd(out io.Writer, opts *rootOpts, rt *runtime, so *stressOpts) *cobra.Command {
+	var doubles, tensorCores bool
+	cmd := &cobra.Command{
+		Use:   "gpuburn [时长秒]",
+		Short: "GPU 浮点/显存压力测试（gpu_burn）",
+		Long: "运行 gpu_burn 进行 GPU 浮点/显存压力测试。\n\n" +
+			"时长参数为正整数秒，省略时使用 gpu_burn 默认时长。\n" +
+			"支持 -d/--d（双精度 FP64）与 -tc/--tc（Tensor Core）开关。\n\n" +
+			"支持的 GPU 架构及代表型号（预检不通过将拒绝启动）:\n  " + stress.SupportedModelsText(),
+		Args: func(cmd *cobra.Command, args []string) error {
+			if len(args) > 1 {
+				return fmt.Errorf("gpuburn 最多接受 1 个时长参数（秒）")
+			}
+			if len(args) == 1 {
+				if _, err := parsePositiveSeconds(args[0]); err != nil {
+					return err
+				}
+			}
+			return nil
+		},
+		RunE: func(cmd *cobra.Command, args []string) error {
+			params := task.Params{"doubles": doubles, "tensor_cores": tensorCores}
+			if len(args) == 1 {
+				seconds, err := parsePositiveSeconds(args[0])
+				if err != nil {
+					return taskCommandError(err)
+				}
+				params["duration_sec"] = seconds
+			}
+			return runGPUStress(cmd, out, opts, rt, so, "gpuburn", params)
+		},
+	}
+	cmd.Flags().BoolVar(&doubles, "d", false, "启用双精度浮点测试（gpu_burn -d）")
+	cmd.Flags().BoolVar(&tensorCores, "tc", false, "启用 Tensor Core 测试（gpu_burn -tc）")
+	return cmd
+}
+
+func newStressNVBandwidthCmd(out io.Writer, opts *rootOpts, rt *runtime, so *stressOpts) *cobra.Command {
+	return &cobra.Command{
+		Use:   "nvbandwidth",
+		Short: "GPU 带宽测试（nvbandwidth，H2D/D2H/D2D）",
+		Long:  "运行 nvbandwidth 测试 GPU 带宽：H2D/D2H/D2D 三个方向的 memcpy 与 bidirectional_memcpy 用例。",
+		Args:  stressNoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return runGPUStress(cmd, out, opts, rt, so, "nvbandwidth", task.Params{})
+		},
+	}
+}
+
+func newStressDCGMCmd(out io.Writer, opts *rootOpts, rt *runtime, so *stressOpts) *cobra.Command {
+	return &cobra.Command{
+		Use:   "dcgm [级别]",
+		Short: "GPU 诊断（dcgmi diag）",
+		Long:  "运行 dcgmi diag 进行 GPU 诊断。级别为 1-4，默认 4；指定 --gpu-ids 时追加 -i。",
+		Args: func(cmd *cobra.Command, args []string) error {
+			if len(args) > 1 {
+				return fmt.Errorf("dcgm 最多接受 1 个诊断级别参数（1-4）")
+			}
+			return nil
+		},
+		RunE: func(cmd *cobra.Command, args []string) error {
+			level := 4
+			if len(args) == 1 {
+				parsed, err := parseDCGMLevel(args[0])
+				if err != nil {
+					return taskCommandError(err)
+				}
+				level = parsed
+			}
+			return runGPUStress(cmd, out, opts, rt, so, "dcgm", task.Params{"level": level})
+		},
+	}
+}
+
+func newStressNCCLCmd(out io.Writer, opts *rootOpts, rt *runtime, so *stressOpts) *cobra.Command {
+	return &cobra.Command{
+		Use:   "nccl-test",
+		Short: "NCCL all_reduce 性能测试（all_reduce_perf）",
+		Long: "运行 all_reduce_perf 进行 NCCL 性能测试。\n\n" +
+			"固定参数 -b 256 -e 20G -f 2；GPU 数优先取 --gpu-ids 个数，否则通过 nvidia-smi 探测。",
+		Args: stressNoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return runGPUStress(cmd, out, opts, rt, so, "nccl-test", task.Params{})
+		},
+	}
+}
+
+func newStressFieldDiagCmd(out io.Writer, opts *rootOpts, rt *runtime, so *stressOpts) *cobra.Command {
+	return &cobra.Command{
+		Use:   "fieldiag",
+		Short: "Hopper HGX 8-GPU 现场诊断（fieldiag）",
+		Long: "运行 NVIDIA Hopper HGX 8-GPU Field Diagnostics 现场诊断（固定 ./fieldiag.sh --level2 --no_bmc）。\n\n" +
+			"仅支持 sm_90×8 平台，作用于整机全部 GPU，不接受 --gpu-ids。",
+		Args: stressNoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return runGPUStress(cmd, out, opts, rt, so, "fieldiag", task.Params{})
+		},
+	}
+}
+
+func stressNoArgs(cmd *cobra.Command, args []string) error {
+	if len(args) > 0 {
+		return fmt.Errorf("该命令不接受位置参数")
+	}
+	return nil
+}
+
+func parsePositiveSeconds(s string) (int, error) {
+	if s == "" {
+		return 0, fmt.Errorf("时长必须为正整数（秒）: %q", s)
+	}
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return 0, fmt.Errorf("时长必须为正整数（秒）: %q", s)
+		}
+	}
+	n, err := strconv.Atoi(s)
+	if err != nil || n <= 0 {
+		return 0, fmt.Errorf("时长必须为正整数（秒）: %q", s)
+	}
+	return n, nil
+}
+
+func parseDCGMLevel(s string) (int, error) {
+	n, err := parsePositiveSeconds(s)
+	if err != nil || n > 4 {
+		return 0, fmt.Errorf("诊断级别必须为 1-4 的整数: %q", s)
+	}
+	return n, nil
+}
+
+// runGPUStress 校验参数、解析工具、执行预检并启动任务，随后按 --json/--detach 处理输出与跟随。
+func runGPUStress(cmd *cobra.Command, out io.Writer, opts *rootOpts, rt *runtime, so *stressOpts, typ string, params task.Params) error {
+	ctx := cmd.Context()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if opts != nil && opts.mock {
+		return &exitError{code: contract.ExitError, msg: stressMockMessage}
+	}
+	ids, err := stress.ParseGPUIDs(so.gpuIDs)
+	if err != nil {
+		return taskCommandError(err)
+	}
+	if ids == nil {
+		ids = []int{}
+	}
+	if so.timeout < 0 {
+		return &exitError{code: contract.ExitError, msg: "超时时间不能为负数"}
+	}
+
+	adapter, ok := rt.adapters()[typ]
+	if !ok || adapter == nil {
+		adapter, ok = stress.ByName(typ)
+	}
+	if !ok || adapter == nil {
+		return &exitError{code: contract.ExitError, msg: fmt.Sprintf("没有类型为 %q 的压测适配器", typ)}
+	}
+	if params == nil {
+		params = task.Params{}
+	}
+	params["gpu_ids"] = ids
+	params["timeout_min"] = so.timeout
+	if err := adapter.Validate(params); err != nil {
+		return taskCommandError(err)
+	}
+
+	configPath := stress.DefaultConfigPath
+	explicit := false
+	asJSON := false
+	if opts != nil {
+		if opts.config != "" {
+			configPath = opts.config
+			explicit = true
+		}
+		asJSON = opts.json
+	}
+	cfg, err := stress.LoadConfig(configPath, explicit)
+	if err != nil {
+		return taskCommandError(err)
+	}
+
+	tools, err := stress.NewToolResolver(cfg).Resolve(adapter.RequiredTools())
+	if err != nil {
+		return taskCommandError(err)
+	}
+	build, err := adapter.Build(ctx, task.BuildInput{
+		Tools:    tools,
+		Params:   params,
+		GPUIds:   ids,
+		Executor: rt.Exec,
+	})
+	if err != nil {
+		return taskCommandError(err)
+	}
+
+	m := rt.manager()
+	t, err := m.Start(ctx, task.StartSpec{
+		Type:        typ,
+		Params:      params,
+		Command:     build.Command,
+		Tool:        build.Tool,
+		ToolVersion: build.ToolVersion,
+	})
+	if err != nil {
+		return taskCommandError(err)
+	}
+
+	if asJSON {
+		return writeTaskJSON(out, t)
+	}
+	writeStressTaskStarted(out, t)
+	if so.detach {
+		return nil
+	}
+
+	if err := followTaskLogs(ctx, out, false, rt, m, t.ID); err != nil {
+		return taskCommandError(err)
+	}
+	if ctx.Err() != nil {
+		return nil
+	}
+	final, err := m.Show(ctx, t.ID)
+	if err != nil {
+		return taskCommandError(err)
+	}
+	if final.Status == contract.TaskCompleted {
+		return nil
+	}
+	return &exitError{
+		code: contract.ExitError,
+		msg:  fmt.Sprintf("任务 %s 未成功完成（状态：%s）", final.ID, final.Status.Label()),
+	}
+}
+
+// writeStressTaskStarted 输出任务启动信息与后续查看/取消命令。
+func writeStressTaskStarted(out io.Writer, t *task.Task) {
+	fmt.Fprintf(out, "任务 ID: %s\n", t.ID)
+	fmt.Fprintf(out, "日志路径: %s\n", t.LogPath)
+	fmt.Fprintf(out, "查看日志: aisuan task logs %s -f\n", t.ID)
+	fmt.Fprintf(out, "取消任务: aisuan task cancel %s\n", t.ID)
+}
+
+// normalizeStressArgs 把 `gpu stress gpuburn` 之后的 `-d`/`-tc` 归一化为 pflag 可识别的长 flag，
+// 以兼容 gpu_burn 习惯用法，同时不影响其它命令与参数（遇到 `--` 即停止）。
+func normalizeStressArgs(args []string) []string {
+	const (
+		stateSearchGPU = iota
+		stateSearchStress
+		stateSearchGPUBurn
+		stateInGPUBurn
+	)
+	out := append([]string(nil), args...)
+	state := stateSearchGPU
+	for i, arg := range out {
+		if arg == "--" {
+			break
+		}
+		switch state {
+		case stateSearchGPU:
+			if arg == "gpu" {
+				state = stateSearchStress
+			}
+		case stateSearchStress:
+			if arg == "stress" {
+				state = stateSearchGPUBurn
+			}
+		case stateSearchGPUBurn:
+			if arg == "gpuburn" {
+				state = stateInGPUBurn
+			}
+		case stateInGPUBurn:
+			switch arg {
+			case "-d":
+				out[i] = "--d"
+			case "-tc":
+				out[i] = "--tc"
+			}
+		}
+	}
+	return out
+}

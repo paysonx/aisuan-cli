@@ -1,0 +1,55 @@
+nvbandwidth Version: v1.0.0
+Built from Git version: v1.0.0
+
+NOTE: You have chosen a buffer size that is smaller than the default buffer size. It is suggested to use the default buffer size (512MB) to achieve maximal peak bandwidth.
+CUDA Runtime Version: 13.5 (13050)
+CUDA Driver Version (API): 13.5 (13050)
+Driver Version: 620.70.06
+
+aisuan
+Device 0: NVIDIA H100 80GB HBM3 (00000000:01:00)
+Device 1: NVIDIA H100 80GB HBM3 (00000000:02:00)
+
+Running host_to_device_memcpy_ce.
+memcpy CE CPU(row) -> GPU(column) bandwidth (GB/s)
+           0         1
+ 0     25.50     26.50
+
+SUM host_to_device_memcpy_ce 52.00
+
+Running host_to_device_memcpy_sm.
+memcpy SM CPU(row) -> GPU(column) bandwidth (GB/s)
+           0         1
+ 0     22.00     20.00
+
+SUM host_to_device_memcpy_sm 42.00
+
+Running host_to_device_memcpy_tma.
+memcpy TMA CPU(row) -> GPU(column) bandwidth (GB/s)
+           0         1
+ 0     18.50     19.50
+
+SUM host_to_device_memcpy_tma 38.00
+
+Running device_to_host_memcpy_ce.
+memcpy CE CPU(row) <- GPU(column) bandwidth (GB/s)
+           0         1
+ 0     25.75     24.25
+
+SUM device_to_host_memcpy_ce 50.00
+
+Running device_to_device_memcpy_read_ce.
+memcpy CE GPU(row) -> GPU(column) bandwidth (GB/s)
+           0         1
+ 0      0.00    240.50
+ 1    250.25      0.00
+
+SUM device_to_device_memcpy_read_ce 490.75
+
+Waived device_to_device_memcpy_write_ce: no accessible peer GPU pairs (P2P not supported between any devices)
+
+Running host_to_device_bidirectional_memcpy_ce.
+
+SUITE_EXECUTION_TIME 0.26 s
+NOTE: The reported results may not reflect the full capabilities of the platform.
+Performance can vary with software drivers, hardware clocks, and system topology.

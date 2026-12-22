@@ -49,7 +49,7 @@
 ### 3. 核心共享模块
 业务层只做真正需要共用的东西，不提前过度设计：
 - **硬件采集与基础诊断**（`internal/collector`）：调用系统或厂商工具读硬件参数，保留原始输出、数据来源和报错信息。
-- **任务与压测管理**（`internal/task` + `internal/gpu`）：负责 GPU 压测的启动、停止、进度查询、日志留存和本地防重互斥。
+- **任务与压测管理**（`internal/task` + `internal/stress`）：`internal/task` 负责任务生命周期、本地锁、状态文件、systemd 托管与日志留存；`internal/stress` 负责工具解析、GPU 预检、持久模式开启与五个压测/诊断工具适配。
 - **配置单与报告生成**（`internal/report`）：统一生成结构化 JSON 和给人看的交付报告。
 
 ### 4. Go 项目结构（monorepo）
@@ -62,7 +62,7 @@ aisuan/
 ├── internal/
 │   ├── contract/         # 单一事实来源：JSON schema、状态机、退出码、字段状态枚举
 │   ├── collector/        # 硬件采集：cpu / memory / disk / network / gpu / bmc / raid / oem / psu
-│   ├── gpu/              # gpu-burn 压测、预检、基线快照对比
+│   ├── stress/           # GPU 压测工具适配、预检、持久模式与进度采样
 │   ├── task/             # 任务管理、本地锁、状态文件、systemd 托管
 │   ├── report/           # 配置单与报告生成（JSON + Markdown）
 │   ├── store/            # 存储层接口 + SQLite 实现（后续可换 PostgreSQL）
@@ -193,7 +193,7 @@ aisuan/
 
 #### 2.1 任务执行状态
 
-状态集合：`待执行` `运行中` `已完成` `失败` `已取消` `超时` `中断` `待核实`。
+状态集合：`待执行`（`pending`） `运行中`（`running`） `已完成`（`completed`） `失败`（`failed`） `已取消`（`canceled`） `超时`（`timeout`） `中断`（`interrupted`） `待核实`（`needs_review`）。CLI 文本输出使用中文标签，状态文件与 `--json` 使用英文枚举值。
 
 合法迁移表（未列出的迁移一律禁止）：
 
@@ -245,26 +245,29 @@ aisuan/
 | `--cpu` 等单项查询 | 该模块 `ok` | 参数冲突 / 未知 flag / 致命错误 | 该模块 `partial/missing/error` |
 | `--all` | 所有模块 `ok` | 参数错误 | 至少一个模块非 `ok` |
 | `--check-tools` | 所有依赖工具就绪 | 参数错误 | 有工具缺失 |
-| `stress gpu start` | 任务启动成功 | 参数错误 / 预检失败 / 锁冲突 / 工具缺失 | 保留（暂不用） |
-| `task list/show/logs` | 查询成功 | 参数错误 / 记录不存在 | — |
+| `gpu stress <工具>`（默认跟随） | 任务 `completed` | 参数错误 / 预检失败 / 工具缺失 / 锁冲突 / 启动失败；或任务终态为 `failed`/`timeout`/`canceled`/`interrupted` | — |
+| `gpu stress ... --detach` 或 `--json` | 任务启动成功 | 参数错误 / 预检失败 / 工具缺失 / 锁冲突 / 启动失败 | — |
+| `task list/show/logs` | 查询/读取成功（目标任务失败时 `task logs` 仍返回 0） | 参数错误 / 记录不存在 | — |
 | `task cancel` | 取消成功 | 参数错误 / 任务不在可取消态 | — |
 
-> 约定：`stress` 因预检失败/工具缺失拒绝启动，属于"目标没达成"，返回 `1`，与 `--check-tools` 的"工具缺失返回 `2`"区分开——后者是**查询类**命令的"结果不完整"。
+> 约定：`gpu stress` 因预检失败/工具缺失拒绝启动，属于"目标没达成"，返回 `1`，与 `--check-tools` 的"工具缺失返回 `2`"区分开——后者是**查询类**命令的"结果不完整"。`gpu stress` 与 `task` 命令遇到 `--mock` 时明确报错并返回 `1`，不创建假任务、不写假状态。
 
 ### 4. 文件 / 目录布局
 
 ```
 /usr/local/bin/aisuan            # 可执行文件
-/etc/aisuan/                     # 配置：阈值模板、默认参数（只读配置）
+/etc/aisuan/config.json          # 可选只读配置（默认路径；tools 字段可覆盖压测工具路径）
 /var/lib/aisuan/                 # 运行时数据（root 权限）
-├── state/                       # 任务状态文件 task-<id>.json + 全局锁 .lock
-├── evidence/                    # 原始证据：命令原始输出、内核日志
+├── state/                       # 任务状态文件 task-<uuid>.json + 全局锁 .lock
+├── evidence/                    # 原始证据：task-<uuid>/run.log（任务日志）
 ├── reports/                     # 生成的正式报告（JSON + Markdown）
 └── mock/                        # 模拟数据（仅 mock 模式，物理隔离）
 ```
 
-- **模拟隔离**：mock 数据只写 `/var/lib/aisuan/mock/`，`evidence/` 与 `reports/` 永远不写 mock 数据；报告生成器拒绝把 `mode == mock` 的记录写进正式报告。
-- **锁**：`/var/lib/aisuan/state/.lock` 单一互斥锁，保证同一机器同一时间不并发跑两个冲突压测任务。
+- **模拟隔离**：mock 数据只写 `/var/lib/aisuan/mock/`，`evidence/` 与 `reports/` 永远不写 mock 数据；报告生成器拒绝把 `mode == mock` 的记录写进正式报告。本次 GPU 压测与 `task` 命令不支持 `--mock`，遇到即报错退出 1。
+- **自动创建**：`state/`、`evidence/` 目录按 `0755` 创建；`state/task-<uuid>.json` 以临时文件 + rename 原子写入；`evidence/task-<uuid>/run.log` 以 `O_CREATE|O_APPEND`（`0644`）创建并实时 flush；任一创建失败明确报错退出 1，不自动提权。`task list` 在状态目录不存在时先创建目录并返回空列表；已知任务的 `task show`/`task logs` 会确保其证据目录与空 `run.log` 存在。
+- **配置**：默认读取 `/etc/aisuan/config.json`（不存在则忽略，视为未配置覆盖）；显式传入 `--config` 但文件不存在或 JSON 非法时，命令报错退出 1。
+- **锁**：`/var/lib/aisuan/state/.lock` 单一互斥锁（`flock(LOCK_EX)`，仅在创建任务的临界区持有），保证同一机器同一时间不并发跑两个压测任务。
 
 ### 5. 任务持久化格式（`task-<id>.json`）
 
@@ -273,21 +276,25 @@ aisuan/
 ```json
 {
   "id": "task-<uuid>",
-  "type": "gpu_burn",
-  "params": {"duration_min": 30, "gpu_ids": [0,1], "mem_percent": 85},
+  "type": "gpuburn",
+  "params": {"duration_sec": 60, "doubles": false, "tensor_cores": false, "gpu_ids": [0,1], "timeout_min": 30},
   "status": "running",
-  "started_at": "RFC3339",
+  "started_at": "2026-12-22T12:00:00+08:00",
   "finished_at": null,
   "exit_code": null,
-  "tool_version": "gpu_burn 1.0",
-  "baseline_before": {"ecc": {}, "remapped_rows": {}},
-  "baseline_after":  {"ecc": {}, "remapped_rows": {}},
-  "log_path": "/var/lib/aisuan/evidence/task-<uuid>.log",
-  "evidence_path": "/var/lib/aisuan/evidence/task-<uuid>/"
+  "tool": "/opt/aisuan/tools/gpu-burn/gpu_burn",
+  "tool_version": "",
+  "command": ["/opt/aisuan/tools/gpu-burn/gpu_burn", "60"],
+  "log_path": "/var/lib/aisuan/evidence/task-<uuid>/run.log",
+  "evidence_path": "/var/lib/aisuan/evidence/task-<uuid>",
+  "error": "",
+  "summary": {}
 }
 ```
 
-**重启识别规则**：节点重启后首次启动/查询时，若发现状态文件存在且为 `running` 但 systemd 里已无对应进程，直接把任务标为 `中断` 或 `待核实`，**绝不自动重跑**。
+- `params` 中 `gpu_ids` 始终是数组（未指定为空数组），`timeout_min` 为 0 表示不限制；工具参数见下表：`gpuburn` 使用 `duration_sec`（省略时不写）、`doubles`、`tensor_cores`；`dcgm` 使用 `level`（1-4）；其余工具只使用公共参数。
+- `finished_at`、`exit_code` 在任务结束前为 `null`；`tool_version` 当前无法从工具取得时为空字符串 `""`；`error` 无错误时为空字符串；`summary` 未解析或解析失败时为 `{}`，不是 `null`。任务创建时状态即为 `running`。
+- **重启识别规则**：节点重启或异常退出后首次启动/查询时，若发现状态文件存在且为 `running` 但对应 systemd unit 已不存在或不活跃，直接把任务标为 `中断`（`interrupted`），写入完成时间与错误原因，**绝不自动重跑**。取消只对运行中的任务生效；worker 结束时不会覆盖已被取消的终态。
 
 ---
 
@@ -305,38 +312,133 @@ aisuan [全局 flag] <查询 | 子命令>
   模块匹配 flag:  --gpu              # GPU 查询（全量，含 ECC 详情）
 
 【子命令】
-  gpu <section>                     # 仅看 GPU 某个分区：info | nvlink | topo | p2p | ecc
-  check-tools                       # 探测本机依赖工具是否齐全
-  stress gpu [--gpuburn N] [--mem-percent P] [--gpu-ids 0,1]
-  task list | show <id> | cancel <id> | logs <id>
-  review set <结论>                  # 录入人工验收结论（待复核/通过/不通过/暂缓）
-  report export [--format md|json]  # 导出报告
-  tui                               # 交互界面
-  agent                             # 节点 Agent（M4）
+  gpu <section>                        # 仅看 GPU 某个分区：info | nvlink | topo | p2p | ecc
+  gpu stress <工具> [参数] [flags]      # 提交 GPU 压测/诊断后台任务，默认实时跟随日志
+    gpuburn [-d] [-tc] [时长秒]          # GPU 浮点/显存压力测试（gpu_burn）
+    nvbandwidth                          # H2D/D2H/D2D 带宽测试（nvbandwidth）
+    dcgm [级别]                          # GPU 诊断，级别 1-4，默认 4（dcgmi diag -r）
+    nccl-test                            # NCCL all_reduce 性能测试（all_reduce_perf）
+    fieldiag                             # Hopper HGX 8-GPU 现场诊断（fieldiag.sh）
+    # gpu stress 公共 flags：
+    #   --gpu-ids 0,1   # 限制 GPU（fieldiag 为整机诊断，不支持）
+    #   --timeout N     # 超时上限（分钟，0 表示不限制）
+    #   --detach        # 仅启动并返回，不跟随日志
+  check-tools                          # 探测本机依赖工具是否齐全
+  task list                            # 列出任务（文本表或 --json）
+  task show <id>                       # 查看任务详情（参数/状态/命令/日志路径/摘要）
+  task logs <id> [-f|--follow]         # 输出任务日志原文；-f 持续跟随直到任务终态
+  task cancel <id>                     # 取消运行中的任务
+  task __worker <id>                   # 隐藏内部子命令：由 systemd unit 执行单个任务
+  review set <结论>                     # 录入人工验收结论（待复核/通过/不通过/暂缓）
+  report export [--format md|json]     # 导出报告
+  tui                                  # 交互界面
+  agent                                # 节点 Agent（M4）
 ```
 
 - **简单查询用参数，复杂动作走子命令**；参数冲突直接报错（如 `--cpu --memory` 同时给、`--json` 与 `--output` 语义冲突时给出明确提示）。
 - `gpu <section>` 分区：`info`（query-gpu 与 -q：基础信息表含 SERIAL/MAX_PWR/VBIOS/IMAGE，PCIe 表按 MAX/CUR 分列展示代数与链路宽度）、`nvlink`（nvlink --status）、`topo`（topo -m）、`p2p`（topo -p2p p/n）、`ecc`（ECC 树表）。`--json` 同样只输出所选分区的数据（info/ecc 裁剪每卡字段，nvlink/topo/p2p 只含对应原始输出字段）。
 - 流控制器：文本输出在真实 TTY 下自动分页（Enter 下一页 / q 退出），`--json`、重定向/管道自动禁用，`--no-pager` 可显式关闭。
-- `--gpuburn N` 的 `N` 单位是**分钟**，程序内部换算成秒传给 `gpu_burn`。
+- `gpu stress` 与 `task` 命令不支持 `--mock`：遇到即报中文错误并退出 `1`，不创建假任务或假状态；`--mock` 只用于硬件采集查询。
+- `gpu stress` 默认跟随日志：先输出任务 ID、日志路径、查看命令、取消命令，再把 `run.log` 实时输出到终端直到任务进入终态（`completed` 返回 `0`，`failed`/`timeout`/`canceled`/`interrupted` 返回 `1`）。`--detach` 只输出上述中文启动信息并立即返回 `0`；`--json`（可与 `--detach` 同用）只输出任务 JSON 并返回 `0`，不跟随日志。跟随过程中 Ctrl-C 或 SSH 断开只结束本地跟随，systemd 后台任务继续运行；重连后用 `aisuan task logs <id> -f` 继续查看（不要依赖 Ctrl-C 的退出码）。
+- `--gpu-ids`：`gpuburn`/`nvbandwidth`/`dcgm`/`nccl-test` 可传，写入参数并通过 `CUDA_VISIBLE_DEVICES` 限制工具可见 GPU（`dcgm` 另外追加 `-i <ids>`；`gpuburn` 的预检与持久模式仅作用于这些 GPU；`nccl-test` 的 `-g` 取个数）；`fieldiag` 是整机诊断，传入非空 `--gpu-ids` 直接报错退出 `1`。未指定时作用于全部可见 GPU。
+- `--timeout N` 的 `N` 单位是**分钟**（`0` 表示不限制）；到时 worker 终止整个进程组并把任务标为 `timeout`，退出码返回 `1`。`gpuburn` 的位置参数时长单位是**秒**（正整数，省略时不带 `TIME`，由 `gpu_burn` 使用其默认时长）。
 
 ### 2. 命令示例
 
 ```bash
-aisuan --gpu                      # GPU 查询（全量，含 ECC 详情表）
-aisuan gpu nvlink                 # 仅看 NVLink 链路状态
-aisuan gpu p2p                    # 仅看 PCIe/NVLink P2P 矩阵
-aisuan --all                      # 全量采集
-aisuan --gpu --json               # 机器可读 JSON
-aisuan --check-tools              # 依赖工具探测
-aisuan stress gpu --gpuburn 30    # GPU 压测 30 分钟
-aisuan task list                  # 查看后台任务
-aisuan tui                        # 交互界面
+aisuan --gpu                            # GPU 查询（全量，含 ECC 详情表）
+aisuan gpu nvlink                       # 仅看 NVLink 链路状态
+aisuan gpu p2p                          # 仅看 PCIe/NVLink P2P 矩阵
+aisuan --all                            # 全量采集
+aisuan --gpu --json                     # 机器可读 JSON
+aisuan --check-tools                    # 依赖工具探测
+aisuan gpu stress gpuburn 300           # GPU 压测 300 秒，默认实时跟随日志
+aisuan gpu stress gpuburn -d -tc 60 --gpu-ids 0,1 --timeout 30
+aisuan gpu stress nvbandwidth --detach  # 只启动带宽测试并立即返回任务信息
+aisuan gpu stress dcgm 1 --gpu-ids 0    # 仅对 GPU 0 做级别 1 诊断
+aisuan gpu stress nccl-test --gpu-ids 0,1
+aisuan gpu stress fieldiag              # 仅支持 Hopper HGX 8-GPU
+aisuan gpu stress gpuburn 60 --json     # 只输出任务 JSON，不跟随
+aisuan --config /path/to/config.json gpu stress gpuburn 60  # 用配置覆盖工具路径
+aisuan task list                        # 查看后台任务
+aisuan task show task-<uuid>            # 查看单个任务详情（--json 返回任务对象）
+aisuan task logs task-<uuid>            # 查看日志原文（--json 返回 {"content": "..."}）
+aisuan task logs task-<uuid> -f         # 实时跟随日志直到任务结束
+aisuan task cancel task-<uuid>          # 取消运行中的任务
 ```
+
+> 注意：`-d` 是 `gpuburn` 的双精度 FP64 开关，与 `--detach` 无关；`--detach` 输出中文启动信息，只有 `--json` 输出任务 JSON。`--json` 与 `--detach` 同时使用时同样只输出任务 JSON 并返回。
 
 ### 3. TUI 与 CLI 一致性
 
 TUI 是 CLI 的另一张脸，不是另一套逻辑：TUI 的每一个动作最终都调用 `internal/collector` / `internal/task` / `internal/report` 的同一套函数，读到同一套 `contract` 数据结构。**验收时以"同一台机器上 CLI 与 TUI 输出完全一致"为准**。
+
+### 4. GPU 压测任务（`gpu stress` 与 `task`）
+
+#### 4.1 工具、固定参数与摘要
+
+| 工具 | 必需工具 | 实际命令 | 参数与预检 | 摘要（写入状态文件 `summary`） |
+| :--- | :--- | :--- | :--- | :--- |
+| `gpuburn` | `nvidia-smi`、`gpu_burn` | `gpu_burn [-d] [-tc] [<秒>]`；cwd 为 `gpu_burn` 所在目录 | 位置参数秒可选（正整数，省略则命令不带 `TIME`，使用 `gpu_burn` 默认时长）；`-d`（FP64）与 `-tc`（Tensor Core）可单选/组合透传，不附加 `-m`/`-stts`/`-i` 等；启动前对参与 GPU 用 `compute_cap` 做架构预检 | `ok_gpus`、`faulty_gpus`（统计日志中的 `GPU <n>: OK`/`FAULTY` 行）；解析失败不影响状态 |
+| `nvbandwidth` | `nvidia-smi`、`nvbandwidth` | `nvbandwidth -p host_to_device_memcpy -p host_to_device_bidirectional_memcpy -p device_to_host_memcpy -p device_to_host_bidirectional_memcpy -p device_to_device_memcpy -p device_to_device_bidirectional_memcpy` | 无位置参数；只采集 H2D/D2H/D2D 三方向 22 个用例；不传 `--format`（保留工具默认文本输出），也不传 `-t`/`-b`/`-i`/`--force-le-variant` 等其它参数 | 按 `h2d`/`d2h`/`d2d` 分组、以用例名为 key；保留各引擎结果，不合并 CE/SM/TMA；每用例记录 `min`/`avg`/`max`，H2D/D2H 带 `min_gpu`，D2D 排除对角线后带 `min_pair`；`Waived`/无数据只记录 `status`；解析失败可省略摘要 |
+| `dcgm` | `nvidia-smi`、`dcgmi` | `dcgmi diag -r <级别>`；指定 `--gpu-ids` 时追加 `-i <ids>` | 位置参数级别 1-4，默认 4；不传 `-j` | 整体 `Pass`/`Fail` → `result`；解析失败不影响状态 |
+| `nccl-test` | `nvidia-smi`、`all_reduce_perf` | `all_reduce_perf -b 256 -e 20G -f 2 -g <GPU数>` | 无位置参数；`MPI=0` 单进程构建，不使用 `mpirun`；其余参数沿用工具默认（`-n 20 -w 1 -c 1 -d float -o sum -a 1`、`-t 1`，不显式传）；`-g` 取 `--gpu-ids` 个数，否则启动前探测可见 GPU 数；固定 `-e 20G` 不自动降档 | 解析 `Out of bounds values : 0 OK`（`out_of_bounds_ok`）与 `Avg bus bandwidth`（`avg_bus_bandwidth`） |
+| `fieldiag` | `nvidia-smi`、`fieldiag.sh`（同目录 `partnerdiag`） | `./fieldiag.sh --level2 --no_bmc`；cwd 为 `fieldiag.sh` 所在包目录 | 无其它参数；不支持 `--gpu-ids`；仅支持 Hopper HGX 8-GPU（H100/H200/H800/H20），启动前做平台与执行权限预检 | 可选解析输出中的 `PASS`/`FAIL`/`RETEST` → `result`；解析失败不影响状态 |
+
+**`nvbandwidth` 三方向 22 个用例**（CE=memcpy API/Copy Engine，SM=kernel copy，TMA=Hopper 及以后的 TMA 路径）：
+
+- H2D 5 个：`host_to_device_memcpy_{ce,sm,tma}`、`host_to_device_bidirectional_memcpy_{ce,sm}`。
+- D2H 5 个：`device_to_host_memcpy_{ce,sm,tma}`、`device_to_host_bidirectional_memcpy_{ce,sm}`。
+- D2D 12 个：`device_to_device_memcpy_{read,write}_{ce,sm,tma}`、`device_to_device_bidirectional_memcpy_{read,write}_{ce,sm,tma}`。
+- TMA 用例要求 compute capability ≥ 9.0，更老架构会自动 `Waived`；单卡或无可测试对端时相关用例也会标为 `Waived`（退出码 0，不算失败）。
+
+**`gpuburn` 支持的 GPU 架构**（启动前对参与 GPU 执行 `nvidia-smi [-i <ids>] --query-gpu=compute_cap --format=csv,noheader`，把 `major.minor` 映射为 `sm_<major><minor>`；全部在集合 `{sm_89, sm_90, sm_100, sm_103, sm_120}` 内才继续，否则预检失败退出 `1`，错误信息列出当前架构与受支持的架构/代表型号）：
+
+| 架构 | 代表型号 |
+| :--- | :--- |
+| `sm_89`（Ada） | L4、L40、L40S、RTX 4090、RTX 6000 Ada |
+| `sm_90`（Hopper） | H100、H200、H800、GH200 |
+| `sm_100`（Blackwell） | B100、B200、GB200 |
+| `sm_103`（Blackwell Ultra） | B300、GB300 |
+| `sm_120`（Blackwell） | RTX 5090、RTX 5080、RTX PRO 6000 Blackwell |
+
+- 不支持 `sm_121`（DGX Spark / GB10）以及 `sm_89` 之前的架构（如 A100 `sm_80`、T4 `sm_75`）。
+- `gpu_burn` 使用单一多架构 `compare.fatbin`，内置上述五种架构的 cubin，由 CUDA 运行时自动匹配；不提供架构切换参数。它按相对路径加载同目录的 `compare.fatbin`，所以适配器必须把子进程工作目录设为解析到的 `gpu_burn` 所在目录；`tools.gpu_burn` 指向其它目录时 cwd 随之改变，不写死默认目录。二进制链接 `libcudart.so.13`，驱动/运行时过旧导致启动失败时按普通任务失败处理。
+
+**`nccl-test` 的 GPU 数探测与资源要求**：
+
+- 指定 `--gpu-ids` 时，`-g` 取列表长度，不再探测；未指定时用 `nvidia-smi --query-gpu=index --format=csv,noheader` 统计可见 GPU 数，探测失败或为 0 视为预检失败（退出 `1`）。
+- `-e 20G` 为缓冲区分配上限（因按 2 倍扫描，最大实际测试尺寸约 16 GiB；约需每卡 60 GiB 缓冲：收/发/校验各 20 GiB），不按显存自动降档。16 GiB 卡（如 RTX 5060 Ti）不实际运行该档，只做命令构造/解析与假 `nvidia-smi` 的 `-g` 测试；大显存目标卡（H200/B300 等）直接运行。
+
+**`fieldiag` 平台限制与预检**：
+
+- 使用 NVIDIA Hopper HGX 8-GPU Field Diagnostics 包 `629-24287-XXXX-FLD-40946`（Field Diag Version 24.03.1-25-40946，主要入口 `fieldiag.sh`、`partnerdiag`）；固定执行 `./fieldiag.sh --level2 --no_bmc`。
+- 预检要求 `fieldiag.sh` 与同目录 `partnerdiag` 存在且可执行（缺执行位时提示先执行 `chmod +x fieldiag.sh partnerdiag`），且全部可见 GPU 的 compute capability 必须为 `sm_90`、数量必须为 8，否则预检失败退出 `1`。本包不支持 B200/B300 或 RTX 5060 Ti 等非 HGX 8-GPU 平台。
+- 工作目录必须为 `fieldiag.sh` 所在包目录（脚本通过 `$PWD/partnerdiag` 调用并在当前目录解包/生成日志）；工具自身生成的 `logs_<timestamp>.tgz` 属于工具产物，不自动纳入 `run.log`。
+
+#### 4.2 工具路径、配置与工作目录
+
+- **工具路径解析顺序**：`--config` 指定的配置（默认 `/etc/aisuan/config.json`）中的 `tools.<工具名>` → 固定默认路径（存在且可执行时） → `exec.LookPath(<工具名>)`。`nvidia-smi` 是所有 GPU 压测的必需工具（持久模式开启/验证），按配置或 `PATH` 解析。
+- **固定默认路径**：
+  - `gpu_burn`：`/opt/aisuan/tools/gpu-burn/gpu_burn`
+  - `nvbandwidth`：`/opt/aisuan/tools/nvbandwidth/nvbandwidth`
+  - `dcgmi`：`/usr/bin/dcgmi`
+  - `all_reduce_perf`：`/opt/aisuan/tools/nccl-tests/build/all_reduce_perf`
+  - `fieldiag`：`/opt/aisuan/tools/fieldiag/629-24287-XXXX-FLD-40946/fieldiag.sh`
+- **配置**为只读 JSON，最小内容示例：`{"tools": {"gpu_burn": "/opt/aisuan/tools/gpu-burn/gpu_burn", "nvbandwidth": "/opt/aisuan/tools/nvbandwidth/nvbandwidth", "dcgmi": "/usr/bin/dcgmi", "all_reduce_perf": "/opt/aisuan/tools/nccl-tests/build/all_reduce_perf", "fieldiag": "/opt/aisuan/tools/fieldiag/629-24287-XXXX-FLD-40946/fieldiag.sh"}}`。显式 `--config` 文件不存在或格式错误报错退出 `1`；默认配置不存在则忽略。配置中显式指定的工具路径不存在/不可执行时直接报错，不静默回退到默认路径；缺失工具汇总为 `缺少必需工具: ...` 并退出 `1`。
+- **工作目录**：`gpuburn` 与 `fieldiag` 的 cwd 跟随解析到的工具路径所在目录（不硬编码默认目录）；其余工具继承 worker 的当前目录。`run.log` 开头会记录实际工作目录。
+- **工具版本**：状态文件 `tool_version` 当前无法从工具取得时为空字符串 `""`；摘要解析失败不影响由退出码决定的终态与完整日志。
+
+#### 4.3 任务生命周期、互斥、持久模式与日志
+
+1. **提交**：`gpu stress` 先校验参数并拒绝 `--mock`，加载配置、解析工具并执行适配器预检，然后构造命令/环境。通过后确保状态/证据目录存在、在 `state/.lock` 锁内核对历史任务并创建状态为 `running` 的任务（`task-<uuid>`；`params` 至少含 `gpu_ids` 与 `timeout_min`，`summary` 初始为 `{}`）。若已有活跃的运行中任务，报锁冲突并退出 `1`，同一时间只允许一个压测任务。
+2. **systemd 托管**：以 transient unit 启动 `aisuan-task-<uuid>`：`systemd-run --unit=aisuan-task-<uuid> --collect --quiet -- <aisuan 可执行文件> task __worker <id>`。启动失败则清理刚写入的状态文件并报错退出 `1`；之后释放锁。
+3. **worker 流程**（隐藏命令 `aisuan task __worker <id>`）：读取任务（仅 `running` 状态执行），确保证据目录存在并以 `O_CREATE|O_APPEND`（`0644`）打开/创建 `run.log`；写入任务头（任务 ID、工具说明、原始命令、工作目录、开始时间，纯文本）；自动开启并验证 GPU 持久模式；执行适配器命令，stdout/stderr 实时写入并 flush；退出后按退出码映射终态（`0` → `completed`，非 `0` → `failed`），调用适配器最小解析写 `summary`（解析失败不影响终态与日志），写入 `finished_at`/`exit_code`/`error`。worker 结束写终态时在锁内重读状态，仅当任务仍为 `running` 才写入，不覆盖已被取消的终态。
+4. **GPU 持久模式**：每次 GPU 压测在运行工具前自动执行 `nvidia-smi -i <ids> -pm 1`（未指定 `--gpu-ids` 时为 `nvidia-smi -pm 1`），把命令、输出、退出码写入日志；随后执行对应的 `nvidia-smi [ -i <ids> ] --query-gpu=persistence_mode --format=csv,noheader` 验证，要求每条输出均为 `Enabled`。开启失败或仍有 GPU 未处于 `Enabled` 时任务失败并写 `error`，不自动提权。持久模式任务结束后保持开启，不自动关闭。
+5. **日志格式**：`run.log` 为纯文本，开头由 worker 追加 aisuan 任务头（`===== aisuan task =====`、任务 ID、工具说明、原始命令、工作目录、开始时间），随后是持久模式的命令/输出/退出码与验证记录，再之后是工具原始输出。除 `gpuburn` 的进度采样外，`nvbandwidth`、`dcgm`、`nccl-test`、`fieldiag` 的 stdout/stderr **原样完整保留**，不裁剪、不过滤、不重编码、不做 JSON 结构包装；`nvbandwidth` 保持工具默认文本输出（不传 `--format json`），`dcgmi` 不传 `-j`。日志由 worker 边运行边追加并 flush；`task logs` 直接输出该日志文本，`--json` 返回 `{"content": "..."}`（不修改日志文件）。摘要只写状态文件 `summary`，不写进日志。
+6. **`gpuburn` 进度采样**：实时解析 `gpu_burn` 的 `\r` 进度流，按压测进度 0%、25%、50%、75%、100% 采集：0% 采首条进度行；25%/50%/75% 分别采首个百分比 ≥ 阈值的原始进度行；100% 采首个 ≥100% 的进度行。正常结束前若未出现 100.0%，读到 EOF 时把最后一条尚未写出的实际进度行原样作为 100% 采样点；提前退出、取消或超时未到达的阈值不补造。每个采样点把原始进度行转为独立行写入（仅去掉 `\r` 并补换行，不改数字/文字）；非进度输出（启动信息、错误、`Summary at`、结束时的 `Tested .../GPU x: OK|FAULTY` 等）原样保留。
+7. **超时、取消与中断**：`--timeout N` 分钟到时由 worker 终止整个进程组并标为 `timeout`；`task cancel <id>` 仅对运行中任务生效，调用 `systemctl stop` 后标为 `canceled`，非运行态任务取消返回 `1`。节点重启或 worker/unit 异常消失后，任何 `task` 查询/取消或 `gpu stress` 启动在发现状态为 `running` 但对应 systemd unit 不存在或不活跃时，把任务标为 `interrupted` 并写入 `finished_at` 与 `error`，**绝不自动重跑**。
+8. **实时跟随**：默认跟随与 `task logs -f/--follow` 都先输出当前已有内容，再持续追加直到任务进入终态并输出完剩余内容后退出。`--detach` 立即返回任务信息；`gpu stress --json` 只返回任务对象、不跟随；`task logs --json` 返回 `{"content": "..."}`，不加 `-f` 时返回当前已有日志，与 `-f` 同用时等任务结束后返回最终完整文本 JSON。跟随进程收到 Ctrl-C 或 SSH 断开只结束本地跟随，systemd 任务继续运行；SSH 重连后用 `aisuan task logs <id> -f` 继续查看。
 
 ---
 
@@ -355,10 +457,11 @@ TUI 是 CLI 的另一张脸，不是另一套逻辑：TUI 的每一个动作最�
 8. **报告与交付**：导出结构化报告和可读报告，归档原始证据和签署记录，交接后按规定清理现场临时文件。
 
 ### 2. GPU 压测的关键细节与红线
-- **唯一压测项**：项目只做 GPU 压测。一期落地 **gpu-burn**，后续按真实交付需要再补充其他 GPU 专项或组合测试，不做磁盘和网络打流压测。
-- **时间与参数**：命令行传给 `aisuan` 的时长单位是**分钟**，程序内部自动换算成秒传给底层 `gpu_burn`；支持按需指定显存占比或部分卡号。
-- **测变化而不只看静态值**：压测开始前和结束后，程序各采一次基线快照，重点对比 **ECC 错误增量、行重映射（Remapped Rows）**；压测期间同步记录温度、功耗、是否触发温度墙/功耗墙降频，以及内核日志（`dmesg`）里有没有 `NVRM: Xid` 报错。
-- **预检与停止条件**：驱动异常、工具缺失或资源冲突时直接拒绝启动。停止阈值（如最高温度、允许错误数）由工程师在模板或参数里明确指定，程序不替人猜标准。
+- **压测范围**：项目只做 GPU 压测，不做磁盘和网络打流压测。当前已接入 5 个工具：`gpuburn`、`nvbandwidth`、`dcgm`、`nccl-test`、`fieldiag`（`p2pbandwidth` 因 CUDA 13.5 已移除，不做）；每个工具的参数、预检和摘要见「四、4」。
+- **时间与参数**：`gpuburn` 的位置参数是**秒**（省略则由 `gpu_burn` 使用默认时长），支持 `-d`/`-tc` 透传；`--gpu-ids` 可按需限制 GPU（`fieldiag` 除外）；任务超时用 `--timeout` 指定，单位是**分钟**（`0` 表示不限制）。
+- **后台与日志**：压测任务由 systemd 托管，SSH 断开不中断；状态以 `/var/lib/aisuan/state/task-<uuid>.json` 为唯一事实；日志以纯文本实时写入 `/var/lib/aisuan/evidence/task-<uuid>/run.log`（任务头 + 持久模式记录 + 工具输出；`gpuburn` 按 0/25/50/75/100% 采样进度，其它工具原文完整保留）。
+- **持久模式与预检**：每次 `gpu stress` 在运行工具前自动执行并验证 GPU 持久模式，记录到日志，任务结束后保持开启；工具缺失、`nvidia-smi` 不可用、GPU 架构/平台不满足（`gpuburn` 仅支持 `sm_89/90/100/103/120`，`fieldiag` 仅支持 `sm_90×8` 且入口有执行位）或已有压测任务运行时直接拒绝启动；任务超时由 `--timeout` 控制，到时终止进程组并标为 `timeout`。
+- **本切片不做**：ECC/Remapped 基线快照对比、`dmesg` 的 `NVRM: Xid` 采集、温度/功耗/降频监控、按温度或错误数的自动停止阈值、配置单、`review` 人工复核、`report` 导出、多节点调度，留待后续 M2 切片或更远；本切片以任务状态、退出码、工具原始日志（含 `gpuburn` 进度采样）和最小摘要为准。
 
 ---
 
@@ -427,4 +530,4 @@ TUI 是 CLI 的另一张脸，不是另一套逻辑：TUI 的每一个动作最�
 
 1. **人读报告格式**：选 **Markdown**（可读、可版本控制、可随时转 PDF/HTML，不引入额外依赖，符合"离线精简"原则）；结构化证据始终用 JSON。
 2. **CLI 承担人工复核**：提供 `aisuan review set` 与 `aisuan report export` 子命令，让熟练工程师也能在 CLI 完成复核与导出；TUI 复用同一套。
-3. **模拟模式开关**：用全局 `--mock` flag 显式开启，数据单独写 `/var/lib/aisuan/mock/`，报告生成器拒绝把 mock 记录写进正式报告。
+3. **模拟模式开关**：用全局 `--mock` flag 显式开启，数据单独写 `/var/lib/aisuan/mock/`，报告生成器拒绝把 mock 记录写进正式报告；**`gpu stress` 与 `task` 命令不支持 `--mock`**，遇到即明确报错退出 `1`，避免假任务与真实 systemd 任务混淆。

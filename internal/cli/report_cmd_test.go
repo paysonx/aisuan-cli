@@ -485,6 +485,35 @@ func TestReportLoadStressCleansTaskIDs(t *testing.T) {
 	}
 }
 
+func TestReportLoadStressSanitizesLegacyTaskDetail(t *testing.T) {
+	run := t.TempDir()
+	reportDir(t, run, delivery.StressDirName)
+	state := &contract.DeliveryState{
+		Phases: map[contract.Phase]contract.PhaseRecord{
+			contract.PhaseStress: {
+				TaskID: "task-61bce9af-1703-4786-832b-3b3865848db5",
+				Detail: "计划 验收短压测 工具 1/1：任务 task-61bce9af-1703-4786-832b-3b3865848db5（已完成）",
+			},
+		},
+	}
+	plan := &delivery.StressPlan{
+		Profile: contract.StressProfile{
+			Name:  "验收短压测",
+			Tools: []contract.StressTool{{Name: "gpu_burn", Duration: 90}},
+		},
+	}
+	art, err := reportLoadStress(run, state, plan)
+	if err != nil {
+		t.Fatalf("reportLoadStress error = %v", err)
+	}
+	if strings.Contains(art.TaskDetail, "task-") {
+		t.Errorf("旧版详情中的任务 ID 不得进入展示文本: %q", art.TaskDetail)
+	}
+	if !strings.Contains(art.TaskDetail, "计划 验收短压测") {
+		t.Errorf("TaskDetail 应保留计划名: %q", art.TaskDetail)
+	}
+}
+
 func TestBuildReportInputFormatsTimesAndReviewer(t *testing.T) {
 	rep := reportSampleReport()
 	rep.Device.CollectedAt = "2026-12-22T10:00:00Z"

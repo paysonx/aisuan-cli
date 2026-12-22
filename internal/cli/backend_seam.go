@@ -24,11 +24,11 @@ import (
 
 // SeamConfig 描述外部界面调用六分区命令所需的运行时配置。
 type SeamConfig struct {
-	Root      string        // 任务状态与交付产物根目录（空则默认 /var/lib/aisuan）
-	MachineID string        // 机器标识（空则默认主机名）
-	Mock      bool          // 模拟数据模式（mock 数据不得进入正式报告，report 会拒绝）
-	JSON      bool          // 是否要求 JSON 输出
-	Config    string        // 压测工具配置文件路径（空则默认）
+	Root      string           // 任务状态与交付产物根目录（空则默认 /var/lib/aisuan）
+	MachineID string           // 机器标识（空则默认主机名）
+	Mock      bool             // 模拟数据模式（mock 数据不得进入正式报告，report 会拒绝）
+	JSON      bool             // 是否要求 JSON 输出
+	Config    string           // 压测工具配置文件路径（空则默认）
 	Now       func() time.Time // 时钟注入（测试用）
 }
 

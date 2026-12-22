@@ -246,10 +246,20 @@ func reportLoadStress(runDir string, state *contract.DeliveryState, plan *delive
 		if rec, ok := state.Phases[contract.PhaseStress]; ok {
 			if rec.TaskID != "" {
 				art.TaskID = rec.TaskID
-				art.TaskDetail = strings.TrimSpace(rec.Detail)
-				if art.TaskDetail == "" {
-					art.TaskDetail = "压测任务已记录（详见 task 日志）"
+				detail := strings.TrimSpace(rec.Detail)
+				// 旧版本会把任务 ID 写进分区详情；正文不允许出现任务 ID，
+				// 检测到旧格式时改用干净描述（原始记录仍完整保留在证据包）。
+				if strings.Contains(detail, "任务 ") {
+					if plan != nil && plan.Profile.Name != "" {
+						detail = "计划 " + plan.Profile.Name + "；压测执行记录详见证据包"
+					} else {
+						detail = "压测任务已记录（详见证据包）"
+					}
 				}
+				if detail == "" {
+					detail = "压测任务已记录（详见 task 日志）"
+				}
+				art.TaskDetail = detail
 			}
 		}
 	}

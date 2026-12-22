@@ -77,9 +77,12 @@ func newPageDoc() (*pageDoc, error) {
 	gp := &gopdf.GoPdf{}
 	size := *gopdf.PageSizeA4
 	gp.Start(gopdf.Config{PageSize: size, Unit: gopdf.UnitPT})
-	// 必须先注册字体，再 SetFont / 添加内容。
+	// 必须先注册字体，再 SetFont / 添加内容。CJK 与拉丁各一（见 font.go 说明）。
 	if err := gp.AddTTFFontByReader(fontFamily, bytes.NewReader(fontTTF)); err != nil {
 		return nil, fmt.Errorf("加载内嵌字体 %s 失败: %w", fontName, err)
+	}
+	if err := gp.AddTTFFontByReader(latinFamily, bytes.NewReader(latinFontTTF)); err != nil {
+		return nil, fmt.Errorf("加载内嵌字体 %s 失败: %w", latinFontName, err)
 	}
 	gp.AddPage()
 	d := &pageDoc{
@@ -109,22 +112,76 @@ func (d *pageDoc) ensure(height float64) {
 	}
 }
 
-func (d *pageDoc) setFont(size float64) bool {
+func (d *pageDoc) setFont(family string, size float64) bool {
 	if d.err != nil {
 		return false
 	}
-	if err := d.gp.SetFont(fontFamily, "", size); err != nil {
+	if err := d.gp.SetFont(family, "", size); err != nil {
 		d.err = err
 		return false
 	}
 	return true
 }
 
+// textRun 是一段同字体的文本片段；latin=true 时用 DejaVu Sans 渲染。
+type textRun struct {
+	text  string
+	latin bool
+}
+
+// splitRuns 把文本按字体切分：ASCII（含数字/标点/空格，<0x80）与其余（CJK 等）交替。
+func splitRuns(s string) []textRun {
+	var runs []textRun
+	var cur strings.Builder
+	curLatin := false
+	flush := func() {
+		if cur.Len() > 0 {
+			runs = append(runs, textRun{text: cur.String(), latin: curLatin})
+			cur.Reset()
+		}
+	}
+	for _, r := range s {
+		latin := r < 0x80
+		if cur.Len() > 0 && latin != curLatin {
+			flush()
+		}
+		if cur.Len() == 0 {
+			curLatin = latin
+		}
+		cur.WriteRune(r)
+	}
+	flush()
+	return runs
+}
+
+// runSize 返回某片段应使用的字体族与字号。
+func (d *pageDoc) runSize(r textRun, size float64) (string, float64) {
+	if r.latin {
+		return latinFamily, size * latinScale
+	}
+	return fontFamily, size
+}
+
+// measureWidth 按混排字体测量文本宽度。
+func (d *pageDoc) measureWidth(text string, size float64) float64 {
+	var total float64
+	for _, r := range splitRuns(text) {
+		fam, fsize := d.runSize(r, size)
+		if !d.setFont(fam, fsize) {
+			return total
+		}
+		w, err := d.gp.MeasureTextWidth(r.text)
+		if err != nil {
+			d.err = err
+			return total
+		}
+		total += w
+	}
+	return total
+}
+
 // wrapLines 按当前字号测量文本宽度并折行；保留原文换行。
 func (d *pageDoc) wrapLines(text string, size, width float64) []string {
-	if !d.setFont(size) {
-		return nil
-	}
 	var out []string
 	paragraphs := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
 	for _, para := range paragraphs {
@@ -135,12 +192,7 @@ func (d *pageDoc) wrapLines(text string, size, width float64) []string {
 		var cur []rune
 		for _, r := range para {
 			candidate := string(append(append([]rune(nil), cur...), r))
-			w, err := d.gp.MeasureTextWidth(candidate)
-			if err != nil {
-				d.err = err
-				return out
-			}
-			if w > width && len(cur) > 0 {
+			if d.measureWidth(candidate, size) > width && len(cur) > 0 {
 				out = append(out, string(cur))
 				cur = []rune{r}
 				continue
@@ -158,13 +210,25 @@ func (d *pageDoc) wrapLines(text string, size, width float64) []string {
 }
 
 func (d *pageDoc) writeAt(text string, size float64, col rgb) {
-	if !d.setFont(size) {
-		return
-	}
 	d.gp.SetTextColor(col.r, col.g, col.b)
-	d.gp.SetXY(d.margin, d.y)
-	if err := d.gp.Cell(&gopdf.Rect{W: d.pageW - 2*d.margin, H: size * 1.5}, text); err != nil {
-		d.err = err
+	x := d.margin
+	for _, run := range splitRuns(text) {
+		fam, fsize := d.runSize(run, size)
+		if !d.setFont(fam, fsize) {
+			return
+		}
+		d.gp.SetX(x)
+		d.gp.SetY(d.y)
+		if err := d.gp.Text(run.text); err != nil {
+			d.err = err
+			return
+		}
+		w, err := d.gp.MeasureTextWidth(run.text)
+		if err != nil {
+			d.err = err
+			return
+		}
+		x += w
 	}
 }
 

@@ -135,6 +135,43 @@ func TestRenderPDFHeaderAndSixChapters(t *testing.T) {
 	}
 }
 
+func TestRenderPDFEmbedsBothFonts(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "report.pdf")
+	if err := Render(path, fullInput()); err != nil {
+		t.Fatalf("Render error = %v", err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 回归防护：DroidSansFallbackFull 为 CJK 子集、不含拉丁字形，
+	// 若缺少 DejaVu 字体则数字/型号/任务 ID 会静默丢失。
+	// gopdf 以 AddTTFFontByReader 的 family 名作为内嵌字体 BaseFont 名称。
+	for _, name := range []string{"/BaseFont /droid", "/BaseFont /dejavu"} {
+		if !bytes.Contains(data, []byte(name)) {
+			t.Errorf("PDF 未嵌入字体 %s（ASCII 文本将丢失）", name)
+		}
+	}
+}
+
+func TestSplitRuns(t *testing.T) {
+	got := splitRuns("GPU 压测 90 秒")
+	want := []textRun{
+		{text: "GPU ", latin: true},
+		{text: "压测", latin: false},
+		{text: " 90 ", latin: true},
+		{text: "秒", latin: false},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("切分数量不符: %+v", got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("run[%d] = %+v，期望 %+v", i, got[i], want[i])
+		}
+	}
+}
+
 func TestRenderMinimalAndEmptyInput(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "minimal.pdf")
 	if err := Render(path, ReportInput{}); err != nil {

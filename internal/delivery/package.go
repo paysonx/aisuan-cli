@@ -48,6 +48,9 @@ func PackageEvidence(run string) (string, error) {
 	if err := tmp.Close(); err != nil {
 		return "", fmt.Errorf("关闭证据包临时文件失败: %w", err)
 	}
+	if err := os.Chmod(tmpName, 0o644); err != nil {
+		return "", fmt.Errorf("设置证据包权限失败: %w", err)
+	}
 	if err := os.Rename(tmpName, archive); err != nil {
 		return "", fmt.Errorf("生成证据包 %s 失败: %w", archive, err)
 	}

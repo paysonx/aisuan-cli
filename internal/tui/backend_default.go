@@ -135,7 +135,7 @@ func (b *defaultBackend) SecondCollect(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return runDir, nil
+	return delivery.CollectDir(runDir, delivery.StageCollect2), nil
 }
 
 func (b *defaultBackend) LoadStressPlan(ctx context.Context) (StressPlan, bool, error) {

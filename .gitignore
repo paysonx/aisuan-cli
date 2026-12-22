@@ -1,3 +1,6 @@
 .venv/
 /aisuan
 .superpowers/
+storcli.log
+.accept/
+.pdf-check/

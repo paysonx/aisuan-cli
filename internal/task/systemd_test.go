@@ -61,6 +61,7 @@ func TestSystemdCommandConstruction(t *testing.T) {
 		}{
 			{"active", "active\n", 0, true, false},
 			{"activating", "activating\n", 0, true, false},
+			{"activating with non-zero exit", "activating\n", 3, true, false},
 			{"inactive", "inactive\n", 3, false, false},
 			{"unknown", "unknown\n", 4, false, false},
 			{"inactive with zero exit", "inactive\n", 0, false, false},

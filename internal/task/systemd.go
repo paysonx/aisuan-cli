@@ -76,15 +76,13 @@ func (s *ExecSystemd) Stop(unit string) error {
 }
 
 // Active 查询 unit 是否活跃。
-// systemctl is-active 输出 active/activating 视为活跃；非零退出（inactive/unknown 等）
-// 返回 false, nil；无法启动 systemctl 时返回错误。
+// 先解析输出：systemctl is-active 输出 active/activating 视为活跃，即使退出码非零
+// （activating 通常以退出码 3 退出）；其他输出返回 false, nil；
+// 仅无法启动 systemctl 时返回错误。
 func (s *ExecSystemd) Active(unit string) (bool, error) {
-	output, code, err := s.runner()("systemctl", "is-active", unit)
+	output, _, err := s.runner()("systemctl", "is-active", unit)
 	if err != nil {
 		return false, fmt.Errorf("执行 systemctl is-active 失败: %w", err)
-	}
-	if code != 0 {
-		return false, nil
 	}
 	return parseActiveStatus(output), nil
 }

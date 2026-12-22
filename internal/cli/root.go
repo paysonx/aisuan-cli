@@ -126,7 +126,7 @@ func newRootCmdWithRuntime(out io.Writer, in io.Reader, rt *runtime) *cobra.Comm
 	root.PersistentFlags().BoolVar(&opts.psu, "psu", false, "采集电源（PSU）模块")
 	root.PersistentFlags().BoolVar(&opts.all, "all", false, "采集全部模块")
 
-	root.AddCommand(newCheckToolsCmd(out, rt), newPrecheckCmd(out, &opts, rt), newCollectCmd(out, &opts, rt), newGPUCmd(out, in, &opts, rt), newTaskCmd(out, in, &opts, rt), newFlowCmd(out, &opts, rt))
+	root.AddCommand(newCheckToolsCmd(out, rt), newPrecheckCmd(out, &opts, rt), newCollectCmd(out, &opts, rt), newPresetsCmd(out, in, &opts, rt), newStressPrepCmd(out, in, &opts, rt), newGPUCmd(out, in, &opts, rt), newTaskCmd(out, in, &opts, rt), newFlowCmd(out, &opts, rt))
 	return root
 }
 

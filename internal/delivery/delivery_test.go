@@ -139,12 +139,12 @@ func TestPackageEvidenceRoundtrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	files := map[string]string{
-		"config-sheet.json":      `{"schema_version":"1.0"}`,
-		"report.pdf":             "%PDF-1.4 fake",
-		"evidence-package.json":  `{"dir":"."}`,
-		"raw/cpu.json":           `{"module":"cpu"}`,
-		"stress/temp-t1.csv":     "time,temp\n0,30\n",
-		"stress/xid-t1.txt":      "无 NVRM Xid\n",
+		"config-sheet.json":     `{"schema_version":"1.0"}`,
+		"report.pdf":            "%PDF-1.4 fake",
+		"evidence-package.json": `{"dir":"."}`,
+		"raw/cpu.json":          `{"module":"cpu"}`,
+		"stress/temp-t1.csv":    "time,temp\n0,30\n",
+		"stress/xid-t1.txt":     "无 NVRM Xid\n",
 	}
 	for rel, content := range files {
 		p := filepath.Join(run, rel)

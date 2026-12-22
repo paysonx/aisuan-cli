@@ -12,15 +12,23 @@ import (
 // run executes name with args and returns stdout with trailing newlines trimmed.
 // On failure the error carries the command's stderr.
 func run(ctx context.Context, name string, args ...string) (string, error) {
+	var stdout, stderr bytes.Buffer
 	cmd := exec.CommandContext(ctx, name, args...)
-	out, err := cmd.Output()
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	outText := strings.TrimRight(stdout.String(), "\r\n")
+	errText := strings.TrimRight(stderr.String(), "\r\n")
 	if err != nil {
 		if ee, ok := err.(*exec.ExitError); ok {
-			return "", fmt.Errorf("%s: %s", name, strings.TrimRight(string(ee.Stderr), "\r\n"))
+			recordCommand(ctx, name, args, outText, errText, ee.ExitCode(), err)
+			return "", fmt.Errorf("%s: %s", name, errText)
 		}
+		recordCommand(ctx, name, args, outText, errText, -1, err)
 		return "", fmt.Errorf("%s: %w", name, err)
 	}
-	return strings.TrimRight(string(out), "\r\n"), nil
+	recordCommand(ctx, name, args, outText, errText, 0, nil)
+	return outText, nil
 }
 
 // runCapture executes name with args and returns stdout and stderr even when the
@@ -32,7 +40,18 @@ func runCapture(ctx context.Context, name string, args ...string) (string, strin
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	err := cmd.Run()
-	return strings.TrimRight(stdout.String(), "\r\n"), strings.TrimRight(stderr.String(), "\r\n"), err
+	outText := strings.TrimRight(stdout.String(), "\r\n")
+	errText := strings.TrimRight(stderr.String(), "\r\n")
+	exitCode := 0
+	if err != nil {
+		if ee, ok := err.(*exec.ExitError); ok {
+			exitCode = ee.ExitCode()
+		} else {
+			exitCode = -1
+		}
+	}
+	recordCommand(ctx, name, args, outText, errText, exitCode, err)
+	return outText, errText, err
 }
 
 // isCommandNotFound reports whether err means the executable itself is missing

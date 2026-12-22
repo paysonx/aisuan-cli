@@ -5,105 +5,113 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
-	"aisuan/internal/checktools"
 	"aisuan/internal/cli"
-	"aisuan/internal/collector"
 	"aisuan/internal/contract"
+	"aisuan/internal/delivery"
 	"aisuan/internal/stress"
 	"aisuan/internal/task"
 )
 
-// defaultBackend 是基于现有 CLI 底层能力的薄封装：
-// 预检复用 checktools + collector.RequiredTools + cli.RenderToolchainText；
-// 采集复用 collector.CollectReport 并落盘 report.json；
-// 压测启动复用 task.Manager + stress 适配器（systemd 托管）；
-// 二次采集复用 collector 的 gpu 模块；报告生成在 Track A 交付 report/PDF 前
-// 返回明确错误（由 Backend 注入点替换），不伪造报告产物。
+// defaultBackend 是六分区的真实后端：预检/采集/压测准备/二次采集/复核/报告全部
+// 委托给 internal/cli 的 Backend* 接入层（与 CLI 命令共用同一套 run 目录、
+// 交付状态 Z1–Z6 与报告产物）。压测启动走 Track A 计划管线：每个工具经
+// systemd 任务托管，并带温度/功耗监控（超限自动取消）与 Xid 记录。
 type defaultBackend struct {
 	cfg Config
+
+	mu       sync.Mutex
+	progress PlanProgress
+
+	// startPlanFn 执行压测计划管线（测试注入假实现，默认走 cli.BackendStartStressPlan）。
+	startPlanFn func(ctx context.Context, runDir string, onStarted func(idx, total int, name, taskID string)) error
 }
 
 func newDefaultBackend(cfg Config) Backend {
-	return &defaultBackend{cfg: cfg}
+	b := &defaultBackend{cfg: cfg}
+	b.startPlanFn = func(ctx context.Context, runDir string, onStarted func(idx, total int, name, taskID string)) error {
+		return cli.BackendStartStressPlan(ctx, io.Discard, b.seamCfg(), delivery.StressPlanPath(runDir), onStarted)
+	}
+	return b
+}
+
+// seamCfg 把 TUI 配置转换为 CLI 接入层配置。
+func (b *defaultBackend) seamCfg() cli.SeamConfig {
+	return cli.SeamConfig{Root: b.cfg.Root, MachineID: b.cfg.MachineID, Now: b.cfg.Now}
+}
+
+// errNoDeliveryRun 表示尚无交付运行目录（区别于其他读取错误）。
+var errNoDeliveryRun = errors.New("尚无交付运行目录，请先到 Z2 硬件采集")
+
+// runDirForRead 解析当前交付运行目录：显式指定 RunID 时按名取用，否则取最近一次 run。
+func (b *defaultBackend) runDirForRead() (string, error) {
+	if id := strings.TrimSpace(b.cfg.RunID); id != "" && id != "run-1" {
+		dir := filepath.Join(delivery.DeliveryBase(b.cfg.Root, b.cfg.MachineID), id)
+		if _, err := os.Stat(dir); err != nil {
+			return "", fmt.Errorf("指定的运行目录不存在: %s", dir)
+		}
+		return dir, nil
+	}
+	run, err := cli.BackendLatestRun(b.seamCfg())
+	if err != nil {
+		if errors.Is(err, delivery.ErrNoRun) {
+			return "", errNoDeliveryRun
+		}
+		return "", fmt.Errorf("定位最近运行目录失败: %w", err)
+	}
+	return run, nil
 }
 
 func (b *defaultBackend) Precheck(ctx context.Context) (string, string, error) {
-	tools := checktools.Detect(collector.RequiredTools(), nil)
-	var missing []string
-	for name, info := range tools {
-		if !info.Present {
-			missing = append(missing, name)
-		}
-	}
-	sort.Strings(missing)
+	var buf strings.Builder
+	missing, err := cli.BackendPrecheck(&buf, b.seamCfg())
 	var sb strings.Builder
+	runNote := "（未创建）"
+	if run, rerr := b.runDirForRead(); rerr == nil {
+		runNote = filepath.Base(run)
+	}
 	sb.WriteString("环境预检（工具链检查）\n")
-	sb.WriteString("机器: " + b.cfg.MachineID + " · 运行: " + b.cfg.RunID + "\n\n")
-	sb.WriteString(cli.RenderToolchainText(tools))
-	if len(missing) == 0 {
+	sb.WriteString("机器: " + b.cfg.MachineID + " · 运行: " + runNote + "\n\n")
+	sb.WriteString(buf.String())
+	switch {
+	case err == nil:
 		sb.WriteString("\n预检结果: 所有必需工具均已就绪\n")
 		return sb.String(), "工具齐全", nil
+	case len(missing) > 0:
+		sb.WriteString("\n预检结果: 缺失必需工具 -> " + strings.Join(missing, ", ") + "\n")
+		return sb.String(), "缺失工具: " + strings.Join(missing, ", "), nil
+	default:
+		sb.WriteString("\n预检结果: " + err.Error() + "\n")
+		return sb.String(), "预检异常: " + err.Error(), err
 	}
-	sb.WriteString("\n预检结果: 缺失必需工具 -> " + strings.Join(missing, ", ") + "\n")
-	return sb.String(), "缺失工具: " + strings.Join(missing, ", "), nil
 }
 
 func (b *defaultBackend) Collect(ctx context.Context, names []string, progress func(done, total int, name string)) (string, error) {
-	return b.collectTo(ctx, names, "collect-1", progress)
-}
-
-func (b *defaultBackend) collectTo(ctx context.Context, names []string, dirName string, progress func(done, total int, name string)) (string, error) {
-	if len(names) == 0 {
-		names = make([]string, 0, len(collector.All()))
-		for _, c := range collector.All() {
-			names = append(names, c.Name())
-		}
-	}
-	report, err := collector.CollectReport(ctx, contract.ModeReal, names)
+	var buf strings.Builder
+	runDir, err := cli.BackendCollect(ctx, &buf, b.seamCfg(), names, progress)
 	if err != nil {
-		return "", err
-	}
-	dir := filepath.Join(b.cfg.runDir(), dirName)
-	if err := os.MkdirAll(filepath.Join(dir, "raw"), 0o755); err != nil {
-		return "", fmt.Errorf("创建采集目录失败: %w", err)
-	}
-	if err := writeJSONFile(filepath.Join(dir, "report.json"), report); err != nil {
-		return "", fmt.Errorf("写入采集报告失败: %w", err)
-	}
-	for _, name := range names {
-		if mod, ok := report.Modules[name]; ok {
-			if err := writeJSONFile(filepath.Join(dir, "raw", name+".json"), mod); err != nil {
-				return "", fmt.Errorf("写入模块原始数据失败: %w", err)
-			}
+		if runDir != "" {
+			return runDir, fmt.Errorf("%v\n%s", err, buf.String())
 		}
-		if progress != nil {
-			// 采集已完成，逐模块回放进度（伪进度仅用于界面提示，不影响报告内容）。
-			progressProgress(progress, names, name)
-		}
+		return "", fmt.Errorf("%v\n%s", err, buf.String())
 	}
-	return dir, nil
-}
-
-// progressProgress 找到 name 在 names 中的序号并回报进度。
-func progressProgress(progress func(done, total int, name string), names []string, name string) {
-	for i, n := range names {
-		if n == name {
-			progress(i+1, len(names), name)
-			return
-		}
-	}
+	return runDir, nil
 }
 
 func (b *defaultBackend) LoadCollectReport(ctx context.Context, name string) (*contract.Report, error) {
-	path := filepath.Join(b.cfg.runDir(), name, "report.json")
+	runDir, err := b.runDirForRead()
+	if err != nil {
+		return nil, err
+	}
+	path := filepath.Join(runDir, name, "report.json")
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -119,11 +127,26 @@ func (b *defaultBackend) LoadCollectReport(ctx context.Context, name string) (*c
 }
 
 func (b *defaultBackend) SecondCollect(ctx context.Context) (string, error) {
-	return b.collectTo(ctx, []string{"gpu"}, "collect-2", nil)
+	var buf strings.Builder
+	if err := cli.BackendSecondCollect(ctx, &buf, b.seamCfg()); err != nil {
+		return "", fmt.Errorf("%v\n%s", err, buf.String())
+	}
+	runDir, err := b.runDirForRead()
+	if err != nil {
+		return "", err
+	}
+	return runDir, nil
 }
 
 func (b *defaultBackend) LoadStressPlan(ctx context.Context) (StressPlan, bool, error) {
-	path := filepath.Join(b.cfg.runDir(), "stress-plan.json")
+	runDir, err := b.runDirForRead()
+	if err != nil {
+		if errors.Is(err, errNoDeliveryRun) {
+			return StressPlan{}, false, nil
+		}
+		return StressPlan{}, false, err
+	}
+	path := delivery.StressPlanPath(runDir)
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -139,73 +162,89 @@ func (b *defaultBackend) LoadStressPlan(ctx context.Context) (StressPlan, bool, 
 }
 
 func (b *defaultBackend) SaveStressPlan(ctx context.Context, plan StressPlan) (string, error) {
-	if err := os.MkdirAll(b.cfg.runDir(), 0o755); err != nil {
-		return "", fmt.Errorf("创建运行目录失败: %w", err)
+	var buf strings.Builder
+	dp := delivery.StressPlan{Profile: plan.Profile, TempGuard: plan.TempGuard}
+	runDir, err := cli.BackendSaveStressPlan(&buf, b.seamCfg(), dp)
+	if err != nil {
+		return "", err
 	}
-	path := filepath.Join(b.cfg.runDir(), "stress-plan.json")
-	if err := writeJSONFile(path, plan); err != nil {
-		return "", fmt.Errorf("写入 stress-plan.json 失败: %w", err)
-	}
-	return path, nil
+	return delivery.StressPlanPath(runDir), nil
 }
 
 func (b *defaultBackend) taskManager() *task.Manager {
 	return task.NewManager(task.NewStore(b.cfg.Root), task.NewSystemd())
 }
 
-// StartStress 校验单工具压测计划、构造命令并通过 task.Manager 启动 systemd 托管任务。
-// 与 `aisuan gpu stress <tool>` 共用 same 适配器与任务管理逻辑；多工具组合的编排由
-// Track A 压测实现接管（此处明确报错，不静默丢弃工具）。
+// StartStress 把压测计划落盘（记录 Z3）后，在后台启动 Track A 计划管线顺序执行
+// 全部工具，并返回首个工具的任务 ID。计划整体进度经 StressPlanProgress 查询。
 func (b *defaultBackend) StartStress(ctx context.Context, plan StressPlan) (string, error) {
-	if len(plan.Profile.Tools) != 1 {
-		return "", fmt.Errorf("当前仅支持单工具压测计划（预设含 %d 个工具），多工具编排待 Track A 集成", len(plan.Profile.Tools))
+	if len(plan.Profile.Tools) == 0 {
+		return "", fmt.Errorf("压测计划不含任何工具")
 	}
-	tool := plan.Profile.Tools[0]
-	adapter, ok := stress.ByName(tool.Name)
-	if !ok {
-		return "", fmt.Errorf("未知压测工具: %s", tool.Name)
-	}
-	params := task.Params{"gpu_ids": []int{}, "timeout_min": 0}
-	switch tool.Name {
-	case "gpuburn":
-		if tool.Duration <= 0 {
-			return "", fmt.Errorf("gpuburn 时长必须为正整数秒，got %d", tool.Duration)
+	for _, tool := range plan.Profile.Tools {
+		if _, ok := stress.ByName(tool.Name); !ok {
+			return "", fmt.Errorf("未知压测工具: %s", tool.Name)
 		}
-		params["duration_sec"] = tool.Duration
-	case "dcgm":
-		params["level"] = 4
 	}
-	if err := adapter.Validate(params); err != nil {
-		return "", err
+	if _, err := b.SaveStressPlan(ctx, plan); err != nil {
+		return "", fmt.Errorf("落盘压测计划失败: %w", err)
 	}
-	cfg, err := stress.LoadConfig(stress.DefaultConfigPath, false)
+	runDir, err := b.runDirForRead()
 	if err != nil {
 		return "", err
 	}
-	tools, err := stress.NewToolResolver(cfg).Resolve(adapter.RequiredTools())
-	if err != nil {
-		return "", err
+
+	b.mu.Lock()
+	b.progress = PlanProgress{Total: len(plan.Profile.Tools), Running: true}
+	b.mu.Unlock()
+
+	firstCh := make(chan string, 1)
+	errCh := make(chan error, 1)
+	go func() {
+		perr := b.startPlanFn(context.Background(), runDir, func(idx, total int, name, taskID string) {
+			b.mu.Lock()
+			b.progress.Current = idx + 1
+			b.progress.Total = total
+			b.progress.LastTaskID = taskID
+			b.mu.Unlock()
+			select {
+			case firstCh <- taskID:
+			default:
+			}
+		})
+		b.mu.Lock()
+		if perr != nil {
+			b.progress.LastErr = perr.Error()
+		}
+		b.progress.Running = false
+		b.mu.Unlock()
+		select {
+		case errCh <- perr:
+		default:
+		}
+	}()
+
+	timer := time.NewTimer(60 * time.Second)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return "", ctx.Err()
+	case id := <-firstCh:
+		return id, nil
+	case perr := <-errCh:
+		if perr != nil {
+			return "", perr
+		}
+		return "", fmt.Errorf("压测计划结束但未产生任务")
+	case <-timer.C:
+		return "", fmt.Errorf("压测计划启动超时：首个工具任务 60s 内未启动")
 	}
-	built, err := adapter.Build(ctx, task.BuildInput{
-		Tools:    tools,
-		Params:   params,
-		GPUIds:   []int{},
-		Executor: task.NewExecutor(),
-	})
-	if err != nil {
-		return "", err
-	}
-	t, err := b.taskManager().Start(ctx, task.StartSpec{
-		Type:        adapter.Type(),
-		Params:      params,
-		Command:     built.Command,
-		Tool:        built.Tool,
-		ToolVersion: built.ToolVersion,
-	})
-	if err != nil {
-		return "", err
-	}
-	return t.ID, nil
+}
+
+func (b *defaultBackend) StressPlanProgress(ctx context.Context) (PlanProgress, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.progress, nil
 }
 
 func (b *defaultBackend) StressStatus(ctx context.Context, taskID string) (contract.TaskStatus, error) {
@@ -246,32 +285,46 @@ func (b *defaultBackend) SampleStress(ctx context.Context, taskID string) (Telem
 	return Telemetry{TempC: temp, PowerW: power, Valid: true, At: now}, nil
 }
 
-// GenerateReport 在 Track A 交付 internal/report 与 internal/pdf 前明确失败，
-// 不写入任何占位报告，避免 mock/占位内容进入正式报告。
+// GenerateReport 委托 CLI 报告管线生成正式报告（配置单 + 六章 PDF + 证据包）。
 func (b *defaultBackend) GenerateReport(ctx context.Context) (ReportArtifacts, error) {
-	return ReportArtifacts{}, errors.New("报告生成需 Track A internal/report 与 internal/pdf 交付后接入（Backend.GenerateReport 注入点）")
+	var buf strings.Builder
+	if err := cli.BackendReport(&buf, b.seamCfg()); err != nil {
+		return ReportArtifacts{}, fmt.Errorf("%v\n%s", err, buf.String())
+	}
+	runDir, err := b.runDirForRead()
+	if err != nil {
+		return ReportArtifacts{}, err
+	}
+	return ReportArtifacts{
+		Dir:             runDir,
+		ConfigSheet:     filepath.Join(runDir, "config-sheet.json"),
+		PDF:             filepath.Join(runDir, "report.pdf"),
+		EvidencePackage: filepath.Join(runDir, delivery.EvidenceArchiveName),
+	}, nil
 }
 
+// LoadReportResult 读取当前 run 目录根下的报告产物（与 CLI 约定一致）。
 func (b *defaultBackend) LoadReportResult(ctx context.Context) (ReportArtifacts, bool, error) {
-	dir := filepath.Join(b.cfg.runDir(), "report")
-	entries, err := os.ReadDir(dir)
+	runDir, err := b.runDirForRead()
 	if err != nil {
+		return ReportArtifacts{}, false, err
+	}
+	sheet := filepath.Join(runDir, "config-sheet.json")
+	if _, err := os.Stat(sheet); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return ReportArtifacts{}, false, nil
 		}
-		return ReportArtifacts{}, false, fmt.Errorf("读取报告目录失败: %w", err)
-	}
-	if len(entries) == 0 {
-		return ReportArtifacts{}, false, nil
+		return ReportArtifacts{}, false, fmt.Errorf("读取报告产物失败: %w", err)
 	}
 	return ReportArtifacts{
-		Dir:             dir,
-		ConfigSheet:     filepath.Join(dir, "config-sheet.json"),
-		PDF:             filepath.Join(dir, "report.pdf"),
-		EvidencePackage: filepath.Join(dir, "evidence-package.tar.gz"),
+		Dir:             runDir,
+		ConfigSheet:     sheet,
+		PDF:             filepath.Join(runDir, "report.pdf"),
+		EvidencePackage: filepath.Join(runDir, delivery.EvidenceArchiveName),
 	}, true, nil
 }
 
+// writeJSONFile 以原子方式写入 JSON（先写临时文件再改名），供测试与工具函数复用。
 func writeJSONFile(path string, v any) error {
 	data, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {

@@ -18,7 +18,11 @@ func renderTopBar(cfg Config, st *contract.DeliveryState) string {
 		}
 	}
 	line1 := titleStyle.Render("AISUAN 交付工具链 · TUI 六分区")
-	line2 := topBarStyle.Render(fmt.Sprintf("机器: %s · 当前运行: %s · 已完成 %d/%d", cfg.MachineID, cfg.RunID, done, len(contract.Phases())))
+	run := strings.TrimSpace(cfg.RunID)
+	if run == "" {
+		run = "自动（最近一次）"
+	}
+	line2 := topBarStyle.Render(fmt.Sprintf("机器: %s · 当前运行: %s · 已完成 %d/%d", cfg.MachineID, run, done, len(contract.Phases())))
 	line3 := pathStyle.Render(fmt.Sprintf("状态文件: %s · 运行目录: %s", statePathFor(cfg), cfg.runDir()))
 	return lipgloss.JoinVertical(lipgloss.Left, line1, line2, line3)
 }

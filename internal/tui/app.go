@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -17,6 +18,7 @@ import (
 
 	"aisuan/internal/cli"
 	"aisuan/internal/contract"
+	"aisuan/internal/delivery"
 	"aisuan/internal/flow"
 )
 
@@ -45,7 +47,8 @@ func (c Config) normalized() Config {
 		}
 	}
 	if c.RunID == "" {
-		c.RunID = "run-1"
+		// 默认跟随最近一次交付运行目录（delivery.LatestRun），保持与 CLI 一致。
+		c.RunID = ""
 	}
 	if c.Now == nil {
 		c.Now = time.Now
@@ -62,7 +65,13 @@ func (c Config) normalized() Config {
 func (c Config) statePath() string { return flow.StatePath(c.Root, c.MachineID) }
 
 func (c Config) runDir() string {
-	return filepath.Join(c.Root, "delivery", c.MachineID, c.RunID)
+	if id := strings.TrimSpace(c.RunID); id != "" && id != "run-1" {
+		return filepath.Join(delivery.DeliveryBase(c.Root, c.MachineID), id)
+	}
+	if run, err := delivery.LatestRun(c.Root, c.MachineID); err == nil {
+		return run
+	}
+	return filepath.Join(delivery.DeliveryBase(c.Root, c.MachineID), "（未创建）")
 }
 
 // 供 renderTopBar 等纯渲染函数使用的别名，避免重复拼路径。
@@ -311,7 +320,7 @@ func Command() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&machine, "machine", "", "机器标识（默认主机名，用于状态文件名 delivery-<machine>.json）")
-	cmd.Flags().StringVar(&runID, "run", "run-1", "当前交付运行 ID（产物目录 <root>/delivery/<machine>/<run>）")
+	cmd.Flags().StringVar(&runID, "run", "", "当前交付运行目录名（如 001；默认最近一次 run）")
 	cmd.Flags().StringVar(&root, "root", DefaultRoot, "状态与交付产物根目录")
 	return cmd
 }

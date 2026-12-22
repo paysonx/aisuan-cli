@@ -22,6 +22,8 @@ type runtime struct {
 	LookPath checktools.LookPathFn
 	// AgentTransport 是节点心跳上报传输（nil 时使用真实 HTTP 传输）。
 	AgentTransport agentTransport
+	// OnStressTask 在压测计划每个工具任务成功启动后回调（供 TUI/Web 跟踪多工具进度）。
+	OnStressTask func(idx, total int, name, taskID string)
 }
 
 // defaultRuntime 返回使用真实实现的运行时。

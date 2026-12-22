@@ -25,6 +25,8 @@ type stressPollMsg struct {
 	statusErr error
 	telemetry Telemetry
 	sampleErr error
+	progress  PlanProgress
+	progErr   error
 }
 
 type stressCanceledMsg struct {
@@ -46,12 +48,19 @@ type stressPage struct {
 	taskID string
 	status contract.TaskStatus
 
+	planTotal      int
+	planCurrent    int
+	planRunning    bool
+	planDone       bool
+	planLastTask   string
+	planLastStatus contract.TaskStatus
+	planErrMsg     string
+
 	hasTelemetry bool
 	telemetry    Telemetry
 	sampleDetail string
 
-	overTemp    bool
-	doneEmitted bool
+	overTemp bool
 
 	notice string
 	errMsg string
@@ -102,7 +111,8 @@ func pollStressCmd(b Backend, taskID string) tea.Cmd {
 		ctx := context.Background()
 		st, stErr := b.StressStatus(ctx, taskID)
 		tel, sampleErr := b.SampleStress(ctx, taskID)
-		return stressPollMsg{status: st, statusErr: stErr, telemetry: tel, sampleErr: sampleErr}
+		prog, progErr := b.StressPlanProgress(ctx)
+		return stressPollMsg{status: st, statusErr: stErr, telemetry: tel, sampleErr: sampleErr, progress: prog, progErr: progErr}
 	}
 }
 
@@ -132,8 +142,13 @@ func (p *stressPage) Update(msg tea.Msg) (page, tea.Cmd) {
 		p.errMsg = ""
 		p.taskID = m.taskID
 		p.status = contract.TaskRunning
+		p.planTotal = len(p.plan.Profile.Tools)
+		p.planCurrent = 0
+		p.planRunning = true
+		p.planDone = false
+		p.planLastTask = ""
+		p.planErrMsg = ""
 		p.overTemp = false
-		p.doneEmitted = false
 		p.hasTelemetry = false
 		p.sampleDetail = ""
 		p.notice = "压测任务已启动: " + m.taskID
@@ -181,6 +196,20 @@ func (p *stressPage) handlePoll(m stressPollMsg) (page, tea.Cmd) {
 	if m.status != "" {
 		p.status = m.status
 	}
+	if m.progErr == nil && m.progress.Total > 0 {
+		p.planTotal = m.progress.Total
+		p.planCurrent = m.progress.Current
+		p.planRunning = m.progress.Running
+		if strings.TrimSpace(m.progress.LastTaskID) != "" {
+			p.planLastTask = m.progress.LastTaskID
+		}
+		if m.progress.LastStatus != "" {
+			p.planLastStatus = m.progress.LastStatus
+		}
+		if m.progress.LastErr != "" {
+			p.planErrMsg = m.progress.LastErr
+		}
+	}
 
 	var cmds []tea.Cmd
 
@@ -194,15 +223,33 @@ func (p *stressPage) handlePoll(m stressPollMsg) (page, tea.Cmd) {
 		cmds = append(cmds, cancelStressCmd(p.backend, p.taskID))
 	}
 
-	if p.status == contract.TaskCompleted && !p.doneEmitted {
-		p.doneEmitted = true
-		detail := "压测任务完成: " + p.taskID
-		cmds = append(cmds, func() tea.Msg {
-			return phaseCompleteMsg{phase: contract.PhaseStress, detail: detail, taskID: p.taskID}
-		})
-	}
-
+	// 多工具计划：首个任务结束后继续轮询，直到后台管线执行完全部工具。
+	// 单工具计划：保持原有行为，任务完成即发分区完成消息。
+	// 分区完成消息只在计划正常完成时发出；取消/失败不标记 Z4 完成。
+	multi := p.planTotal > 1
 	if isTerminalStatus(p.status) {
+		if multi && p.planRunning {
+			cmds = append(cmds, p.tickCmd())
+			return p, tea.Batch(cmds...)
+		}
+		completed := p.status == contract.TaskCompleted
+		if multi {
+			completed = p.planLastStatus == contract.TaskCompleted
+		}
+		if completed && !p.planDone {
+			p.planDone = true
+			taskID := p.taskID
+			if p.planTotal > 1 && strings.TrimSpace(p.planLastTask) != "" {
+				taskID = p.planLastTask
+			}
+			detail := "压测任务完成: " + taskID
+			if p.planErrMsg != "" {
+				detail += "（管线告警: " + p.planErrMsg + "）"
+			}
+			cmds = append(cmds, func() tea.Msg {
+				return phaseCompleteMsg{phase: contract.PhaseStress, detail: detail, taskID: taskID}
+			})
+		}
 		if len(cmds) == 0 {
 			return p, nil
 		}
@@ -286,6 +333,16 @@ func (p *stressPage) View(width, height int) string {
 		lines = append(lines, "任务状态: 尚未启动（Enter 启动压测任务，r 重新加载 stress-plan.json）")
 	} else {
 		lines = append(lines, fmt.Sprintf("任务状态: %s（任务 %s）", p.status.Label(), p.taskID))
+		if p.planTotal > 1 {
+			state := "执行中"
+			if !p.planRunning {
+				state = "已结束"
+			}
+			lines = append(lines, fmt.Sprintf("计划进度: 工具 %d/%d（%s）", p.planCurrent, p.planTotal, state))
+			if p.planErrMsg != "" {
+				lines = append(lines, warnStyle.Render("计划告警: "+p.planErrMsg))
+			}
+		}
 	}
 
 	if p.taskID != "" {

@@ -31,6 +31,16 @@ type ReportArtifacts struct {
 	EvidencePackage string `json:"evidence_package"` // 证据包（目录或 tar.gz）路径
 }
 
+// PlanProgress 是 Z4 压测计划（多工具编排）的整体进度。
+type PlanProgress struct {
+	Total      int                 `json:"total"`              // 计划工具总数
+	Current    int                 `json:"current"`            // 已启动工具数（含当前）
+	LastTaskID string              `json:"last_task_id"`       // 最近启动的任务 ID
+	LastStatus contract.TaskStatus `json:"last_status"`        // 最近启动任务的状态
+	Running    bool                `json:"running"`            // 计划是否仍在执行
+	LastErr    string              `json:"last_err,omitempty"` // 管线错误（若有）
+}
+
 // Backend 抽象 TUI 六分区的底层动作。测试注入假实现，集成时替换为 Track A 的
 // internal/flow + delivery + report/PDF 真实实现；页面模型只依赖本接口。
 type Backend interface {
@@ -46,8 +56,11 @@ type Backend interface {
 	// SaveStressPlan 写 stress-plan.json，返回文件路径。
 	SaveStressPlan(ctx context.Context, plan StressPlan) (path string, err error)
 
-	// StartStress 通过 systemd 托管任务启动压测，返回任务 ID。
+	// StartStress 通过 systemd 托管任务启动压测计划，返回首个工具任务 ID。
+	// 多工具计划由后台管线顺序执行（每个工具均带温度监控与 Xid 记录）。
 	StartStress(ctx context.Context, plan StressPlan) (taskID string, err error)
+	// StressPlanProgress 查询压测计划的整体进度（多工具编排）。
+	StressPlanProgress(ctx context.Context) (PlanProgress, error)
 	// StressStatus 查询任务状态。
 	StressStatus(ctx context.Context, taskID string) (contract.TaskStatus, error)
 	// SampleStress 采样一次温度/功耗（sampler 可注入）。

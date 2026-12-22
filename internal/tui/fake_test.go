@@ -34,6 +34,8 @@ type fakeBackend struct {
 	startTaskID string
 	startErr    error
 	startPlan   StressPlan
+	progress    PlanProgress
+	progressErr error
 	statusSeq   []contract.TaskStatus
 	statusErr   error
 	statusCalls int
@@ -111,6 +113,12 @@ func (f *fakeBackend) StartStress(ctx context.Context, plan StressPlan) (string,
 		return "task-00000000-0000-4000-8000-000000000001", nil
 	}
 	return f.startTaskID, nil
+}
+
+func (f *fakeBackend) StressPlanProgress(ctx context.Context) (PlanProgress, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.progress, f.progressErr
 }
 
 func (f *fakeBackend) StressStatus(ctx context.Context, taskID string) (contract.TaskStatus, error) {

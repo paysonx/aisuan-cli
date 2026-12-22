@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"aisuan/internal/contract"
+	"aisuan/internal/delivery"
 )
 
 func defaultBackendTestCfg(t *testing.T) Config {
@@ -59,10 +60,14 @@ func TestDefaultBackendCollectReports(t *testing.T) {
 	cfg := defaultBackendTestCfg(t)
 	b := newDefaultBackend(cfg)
 
-	if _, err := b.LoadCollectReport(context.Background(), "collect-1"); err == nil || !strings.Contains(err.Error(), "collect-1 尚未生成") {
-		t.Fatalf("缺失报告应提示尚未生成，实际 %v", err)
+	if _, err := b.LoadCollectReport(context.Background(), "collect-1"); err == nil || !strings.Contains(err.Error(), "尚无交付运行目录") {
+		t.Fatalf("无 run 目录时应提示尚无交付运行目录，实际 %v", err)
 	}
-	dir := filepath.Join(cfg.runDir(), "collect-1")
+	runDir, err := delivery.NewRunDir(cfg.Root, cfg.MachineID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(runDir, "collect-1")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -85,34 +90,38 @@ func TestDefaultBackendCollectReports(t *testing.T) {
 	}
 }
 
-func TestDefaultBackendReportGenerationNotYetAvailable(t *testing.T) {
+func TestDefaultBackendReportGenerationWithoutRun(t *testing.T) {
 	cfg := defaultBackendTestCfg(t)
 	b := newDefaultBackend(cfg)
 
-	if _, err := b.GenerateReport(context.Background()); err == nil || !strings.Contains(err.Error(), "Track A") {
-		t.Fatalf("报告生成未接入时应明确报错，实际 %v", err)
+	if _, err := b.GenerateReport(context.Background()); err == nil || !strings.Contains(err.Error(), "运行目录") {
+		t.Fatalf("无 run 目录时生成报告应报错，实际 %v", err)
 	}
-	if _, exists, err := b.LoadReportResult(context.Background()); err != nil || exists {
-		t.Fatalf("无报告目录应为未生成: exists=%v err=%v", exists, err)
+	if _, _, err := b.LoadReportResult(context.Background()); err == nil || !strings.Contains(err.Error(), "尚无交付运行目录") {
+		t.Fatalf("无 run 目录时读取报告应报错，实际 %v", err)
 	}
-	reportDir := filepath.Join(cfg.runDir(), "report")
-	if err := os.MkdirAll(reportDir, 0o755); err != nil {
+	runDir, err := delivery.NewRunDir(cfg.Root, cfg.MachineID)
+	if err != nil {
 		t.Fatal(err)
 	}
 	if _, exists, err := b.LoadReportResult(context.Background()); err != nil || exists {
-		t.Fatalf("空报告目录应为未生成: exists=%v err=%v", exists, err)
+		t.Fatalf("无报告产物时应为未生成: exists=%v err=%v", exists, err)
 	}
-	if err := os.WriteFile(filepath.Join(reportDir, "report.pdf"), []byte("pdf"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(runDir, "config-sheet.json"), []byte("{}"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	arts, exists, err := b.LoadReportResult(context.Background())
 	if err != nil || !exists {
-		t.Fatalf("已有报告目录应恢复: exists=%v err=%v", exists, err)
+		t.Fatalf("已有配置单应恢复产物: exists=%v err=%v", exists, err)
 	}
-	if arts.Dir != reportDir || arts.PDF != filepath.Join(reportDir, "report.pdf") ||
-		arts.ConfigSheet != filepath.Join(reportDir, "config-sheet.json") ||
-		arts.EvidencePackage != filepath.Join(reportDir, "evidence-package.tar.gz") {
-		t.Fatalf("报告产物路径不符合约定: %+v", arts)
+	want := ReportArtifacts{
+		Dir:             runDir,
+		ConfigSheet:     filepath.Join(runDir, "config-sheet.json"),
+		PDF:             filepath.Join(runDir, "report.pdf"),
+		EvidencePackage: filepath.Join(runDir, "evidence-package.tar.gz"),
+	}
+	if !reflect.DeepEqual(arts, want) {
+		t.Fatalf("报告产物路径不符合约定: want=%+v got=%+v", want, arts)
 	}
 }
 
@@ -133,17 +142,61 @@ func TestDefaultBackendSampleStressFallsBackToInvalid(t *testing.T) {
 	}
 }
 
-func TestDefaultBackendStartStressValidatesLocalPlan(t *testing.T) {
+func TestDefaultBackendStartStressValidatesPlan(t *testing.T) {
 	cfg := defaultBackendTestCfg(t)
 	b := newDefaultBackend(cfg)
 
-	multi := StressPlan{Profile: contract.DefaultStressProfile(), TempGuard: contract.DefaultTempGuard()}
-	multi.Profile.Tools = append(multi.Profile.Tools, contract.StressTool{Name: "dcgm", Duration: 300})
-	if _, err := b.StartStress(context.Background(), multi); err == nil || !strings.Contains(err.Error(), "单工具") {
-		t.Fatalf("多工具计划应明确报错等待 Track A 编排，实际 %v", err)
+	empty := StressPlan{Profile: contract.StressProfile{Name: "x"}, TempGuard: contract.DefaultTempGuard()}
+	if _, err := b.StartStress(context.Background(), empty); err == nil || !strings.Contains(err.Error(), "不含任何工具") {
+		t.Fatalf("空计划应报错，实际 %v", err)
 	}
 	unknown := StressPlan{Profile: contract.StressProfile{Name: "x", Tools: []contract.StressTool{{Name: "no-such-tool", Duration: 60}}}, TempGuard: contract.DefaultTempGuard()}
 	if _, err := b.StartStress(context.Background(), unknown); err == nil || !strings.Contains(err.Error(), "未知压测工具") {
 		t.Fatalf("未知工具应报错，实际 %v", err)
+	}
+}
+
+func TestDefaultBackendStartStressRunsPlanPipeline(t *testing.T) {
+	cfg := defaultBackendTestCfg(t)
+	db := newDefaultBackend(cfg).(*defaultBackend)
+	db.startPlanFn = func(ctx context.Context, runDir string, onStarted func(idx, total int, name, taskID string)) error {
+		onStarted(0, 2, "gpuburn", "task-a")
+		onStarted(1, 2, "dcgm", "task-b")
+		return nil
+	}
+	plan := StressPlan{
+		Profile: contract.StressProfile{Name: "p", Tools: []contract.StressTool{
+			{Name: "gpuburn", Duration: 60},
+			{Name: "dcgm", Duration: 60},
+		}},
+		TempGuard: contract.DefaultTempGuard(),
+	}
+	id, err := db.StartStress(context.Background(), plan)
+	if err != nil {
+		t.Fatalf("StartStress: %v", err)
+	}
+	if id != "task-a" {
+		t.Fatalf("应返回首个工具任务 ID task-a，实际 %s", id)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		prog, perr := db.StressPlanProgress(context.Background())
+		if perr != nil {
+			t.Fatalf("StressPlanProgress: %v", perr)
+		}
+		if !prog.Running {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("计划管线超时未结束")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	prog, err := db.StressPlanProgress(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if prog.Total != 2 || prog.Current != 2 || prog.LastTaskID != "task-b" || prog.Running || prog.LastErr != "" {
+		t.Fatalf("计划进度不符合预期: %+v", prog)
 	}
 }

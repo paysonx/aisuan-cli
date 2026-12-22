@@ -259,6 +259,9 @@ func runGPUStressPlan(cmd *cobra.Command, out io.Writer, opts *rootOpts, rt *run
 		if err != nil {
 			return taskCommandError(err)
 		}
+		if rt != nil && rt.OnStressTask != nil {
+			rt.OnStressTask(i, total, name, t.ID)
+		}
 		fmt.Fprintf(out, "计划工具 %d/%d: %s\n", i+1, total, name)
 		writeStressTaskStarted(out, t)
 		final, interrupted, ferr := finishStressTask(ctx, out, rt, m, t, runDir, guard, tools["nvidia-smi"])

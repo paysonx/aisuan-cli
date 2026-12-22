@@ -1,0 +1,173 @@
+package pdf
+
+import (
+	"bytes"
+	"image/color"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"aisuan/internal/contract"
+	"aisuan/internal/report"
+)
+
+func TestRenderTemperatureChart(t *testing.T) {
+	samples := make([]TempSample, 0)
+	for i := 0; i < 12; i++ {
+		samples = append(samples,
+			TempSample{Timestamp: "t", GPU: 0, TempC: 42 + float64(i), HasTemp: true},
+			TempSample{Timestamp: "t", GPU: 1, TempC: 50 + float64(i)*1.5, HasTemp: true},
+		)
+	}
+	img := RenderTemperatureChart(samples, 60)
+	if img == nil {
+		t.Fatal("RenderTemperatureChart 返回 nil")
+	}
+	b := img.Bounds()
+	if b.Dx() != chartWidth || b.Dy() != chartHeight {
+		t.Fatalf("图像尺寸 = %dx%d，期望 %dx%d", b.Dx(), b.Dy(), chartWidth, chartHeight)
+	}
+	nonWhite, thresholdPixels := 0, 0
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		for x := b.Min.X; x < b.Max.X; x++ {
+			r, g, bl, _ := img.At(x, y).RGBA()
+			if r != 0xffff || g != 0xffff || bl != 0xffff {
+				nonWhite++
+			}
+			if r>>8 == 214 && g>>8 == 39 && bl>>8 == 40 {
+				thresholdPixels++
+			}
+		}
+	}
+	if nonWhite < 1000 {
+		t.Errorf("图像非白像素过少: %d", nonWhite)
+	}
+	if thresholdPixels < 50 {
+		t.Errorf("未绘制红色阈值虚线: %d 像素", thresholdPixels)
+	}
+	if got := RenderTemperatureChart(nil, 85); got != nil {
+		t.Errorf("空样本应返回 nil，得到 %T", got)
+	}
+	if got := RenderTemperatureChart([]TempSample{{GPU: 0, HasTemp: false}}, 85); got != nil {
+		t.Errorf("无有效温度应返回 nil，得到 %T", got)
+	}
+}
+
+func fullInput() ReportInput {
+	device := contract.DeviceInfo{Identity: "SN-REPORT-001", Hostname: "gpu-node-01", OS: "Linux 6.8", CollectedAt: "2026-12-22T10:00:00Z"}
+	statuses := map[string]contract.ModuleStatus{}
+	for _, m := range report.ModuleOrder {
+		statuses[m] = contract.ModuleOK
+	}
+	statuses["disk"] = contract.ModulePartial
+	statuses["bmc"] = contract.ModuleMissing
+	sheet := &contract.ConfigSheet{
+		SchemaVersion: "1.0",
+		Device:        device,
+		GeneratedAt:   "2026-12-22T12:00:00Z",
+		Items: []contract.SheetItem{
+			{Module: "cpu", Field: "CPU 型号", Value: "Xeon 8592+", Source: "lscpu", Status: contract.StatusOK},
+			{Module: "gpu", Field: "GPU 型号[0]", Value: "NVIDIA H100 80GB", Source: "nvidia-smi", Status: contract.StatusOK},
+			{Module: "gpu", Field: "GPU 序列号[0]", Value: "GPU-SN-1", Source: "nvidia-smi", Status: contract.StatusOK},
+		},
+	}
+	samples := []TempSample{
+		{Timestamp: "2026-12-22T10:05:00Z", GPU: 0, TempC: 45, HasTemp: true},
+		{Timestamp: "2026-12-22T10:06:00Z", GPU: 0, TempC: 62, HasTemp: true},
+		{Timestamp: "2026-12-22T10:07:00Z", GPU: 0, TempC: 81, HasTemp: true},
+	}
+	return ReportInput{
+		Device:         device,
+		ModuleStatuses: statuses,
+		Sheet:          sheet,
+		Anomalies: []contract.Anomaly{
+			{Module: "bmc", Level: "error", Message: "模块状态：缺失（missing）"},
+			{Module: "disk", Level: "warning", Message: "部分盘 SMART 不可读"},
+		},
+		Unverified:       report.DefaultUnverified(),
+		Verdict:          "通过",
+		Reviewer:         "张三",
+		ReviewReason:     "复测后温度正常",
+		ReviewedAt:       "2026-12-22T12:00:00Z",
+		GeneratedAt:      "2026-12-22T12:00:00Z",
+		StressTools:      []StressToolInfo{{Name: "gpuburn", DurationSec: 1800, Params: "gpu_ids=[0], timeout_min=30"}},
+		StressTaskID:     "task-report-1",
+		StressTaskDetail: "压测完成并采集温度/Xid",
+		TempSamples:      samples,
+		TempThreshold:    85,
+		XidLines:         []string{"NVRM: Xid (PCI:0000:01:00): 79, GPU has fallen off the bus"},
+		XidSummary:       "捕获 NVRM Xid 记录 1 条。",
+		LogSummaries:     []string{"温度采样 3 条（stress/temp-task-report-1.csv）", "压测工具 gpuburn，时长 1800 秒"},
+		CompareRows: []CompareRow{
+			{Field: "gpus[0].model", First: "A100", Second: "A100", Diff: false},
+			{Field: "gpus[0].temperature", First: "35 C", Second: "41 C", Diff: true},
+		},
+		CompareNote: "共 1 项字段差异（已标红）。",
+	}
+}
+
+func TestRenderPDFHeaderAndSixChapters(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "report.pdf")
+	if err := Render(path, fullInput()); err != nil {
+		t.Fatalf("Render error = %v", err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("读取 PDF 失败: %v", err)
+	}
+	if !bytes.HasPrefix(data, []byte("%PDF-")) {
+		t.Fatalf("PDF 文件头不符: %q", data[:min(8, len(data))])
+	}
+	if !bytes.Contains(data, []byte("%%EOF")) && !bytes.Contains(data, []byte("%%EOF\n")) {
+		t.Errorf("PDF 缺少 %%EOF 结束标记")
+	}
+	if len(data) < 5000 {
+		t.Errorf("PDF 体积过小（%d 字节），可能未嵌入字体/内容", len(data))
+	}
+	// 每次渲染都应新建 gopdf 实例，连续两次渲染互不影响。
+	path2 := filepath.Join(dir, "report2.pdf")
+	if err := Render(path2, fullInput()); err != nil {
+		t.Fatalf("第二次 Render error = %v", err)
+	}
+	if info, err := os.Stat(path2); err != nil || info.Size() < 5000 {
+		t.Errorf("第二次渲染文件异常: info=%v err=%v", info, err)
+	}
+}
+
+func TestRenderMinimalAndEmptyInput(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "minimal.pdf")
+	if err := Render(path, ReportInput{}); err != nil {
+		t.Fatalf("Render(empty) error = %v", err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("读取最小 PDF 失败: %v", err)
+	}
+	if !bytes.HasPrefix(data, []byte("%PDF-")) || !bytes.Contains(data, []byte("%%EOF")) {
+		t.Errorf("最小 PDF 结构不完整: len=%d", len(data))
+	}
+	if err := Render("", ReportInput{}); err == nil {
+		t.Error("空路径应报错")
+	}
+	// 图像绘制使用 RGBA，确认 chart 返回纯 Go image 且阈值线为红色。
+	img := RenderTemperatureChart([]TempSample{{GPU: 0, TempC: 70, HasTemp: true}, {GPU: 0, TempC: 90, HasTemp: true}}, 80)
+	if img == nil {
+		t.Fatal("chart nil")
+	}
+	foundWhite, foundOther := false, false
+	for y := img.Bounds().Min.Y; y < img.Bounds().Max.Y; y++ {
+		for x := img.Bounds().Min.X; x < img.Bounds().Max.X; x++ {
+			r, g, b, _ := img.At(x, y).RGBA()
+			if r == 0xffff && g == 0xffff && b == 0xffff {
+				foundWhite = true
+			} else {
+				foundOther = true
+			}
+		}
+	}
+	if !foundWhite || !foundOther {
+		t.Errorf("chart 应同时含背景与曲线像素: white=%v other=%v", foundWhite, foundOther)
+	}
+	var _ color.Color = img.At(0, 0)
+}

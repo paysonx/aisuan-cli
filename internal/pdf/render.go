@@ -1,0 +1,464 @@
+package pdf
+
+import (
+	"bytes"
+	"fmt"
+	"os"
+	"sort"
+	"strings"
+
+	"github.com/signintech/gopdf"
+
+	"aisuan/internal/contract"
+	"aisuan/internal/report"
+)
+
+type rgb struct{ r, g, b uint8 }
+
+var (
+	colBody   = rgb{25, 28, 34}
+	colMuted  = rgb{100, 108, 120}
+	colTitle  = rgb{20, 62, 120}
+	colAccent = rgb{30, 84, 150}
+	colRed    = rgb{186, 32, 32}
+	colOrange = rgb{190, 105, 10}
+)
+
+type pageDoc struct {
+	gp           *gopdf.GoPdf
+	y            float64
+	pageW, pageH float64
+	margin       float64
+	err          error
+}
+
+// Render 把报告输入渲染为中文 PDF，写到 path。
+// 每次调用都新建 gopdf 实例（不可并发复用实例），嵌入字体为仓库内的 DroidSansFallbackFull。
+func Render(path string, in ReportInput) error {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return fmt.Errorf("PDF 输出路径为空")
+	}
+	d, err := newPageDoc()
+	if err != nil {
+		return err
+	}
+
+	d.renderCover(in)
+	d.newPage()
+	d.renderHardware(in)
+	d.newPage()
+	d.renderStress(in)
+	d.newPage()
+	d.renderCompare(in)
+	d.newPage()
+	d.renderAnomalies(in)
+	d.newPage()
+	d.renderNotes(in)
+
+	if d.err != nil {
+		return fmt.Errorf("PDF 渲染失败: %w", d.err)
+	}
+	f, err := os.Create(path)
+	if err != nil {
+		return fmt.Errorf("创建 PDF 文件失败: %w", err)
+	}
+	if _, err := d.gp.WriteTo(f); err != nil {
+		f.Close()
+		return fmt.Errorf("写入 PDF 失败: %w", err)
+	}
+	if err := f.Close(); err != nil {
+		return fmt.Errorf("关闭 PDF 文件失败: %w", err)
+	}
+	return nil
+}
+
+func newPageDoc() (*pageDoc, error) {
+	gp := &gopdf.GoPdf{}
+	size := *gopdf.PageSizeA4
+	gp.Start(gopdf.Config{PageSize: size, Unit: gopdf.UnitPT})
+	// 必须先注册字体，再 SetFont / 添加内容。
+	if err := gp.AddTTFFontByReader(fontFamily, bytes.NewReader(fontTTF)); err != nil {
+		return nil, fmt.Errorf("加载内嵌字体 %s 失败: %w", fontName, err)
+	}
+	gp.AddPage()
+	d := &pageDoc{
+		gp:     gp,
+		y:      56,
+		pageW:  size.W,
+		pageH:  size.H,
+		margin: 50,
+	}
+	return d, nil
+}
+
+func (d *pageDoc) newPage() {
+	if d.err != nil {
+		return
+	}
+	d.gp.AddPage()
+	d.y = 56
+}
+
+func (d *pageDoc) ensure(height float64) {
+	if d.err != nil {
+		return
+	}
+	if d.y+height > d.pageH-50 {
+		d.newPage()
+	}
+}
+
+func (d *pageDoc) setFont(size float64) bool {
+	if d.err != nil {
+		return false
+	}
+	if err := d.gp.SetFont(fontFamily, "", size); err != nil {
+		d.err = err
+		return false
+	}
+	return true
+}
+
+// wrapLines 按当前字号测量文本宽度并折行；保留原文换行。
+func (d *pageDoc) wrapLines(text string, size, width float64) []string {
+	if !d.setFont(size) {
+		return nil
+	}
+	var out []string
+	paragraphs := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
+	for _, para := range paragraphs {
+		if para == "" {
+			out = append(out, "")
+			continue
+		}
+		var cur []rune
+		for _, r := range para {
+			candidate := string(append(append([]rune(nil), cur...), r))
+			w, err := d.gp.MeasureTextWidth(candidate)
+			if err != nil {
+				d.err = err
+				return out
+			}
+			if w > width && len(cur) > 0 {
+				out = append(out, string(cur))
+				cur = []rune{r}
+				continue
+			}
+			cur = append(cur, r)
+		}
+		if len(cur) > 0 {
+			out = append(out, string(cur))
+		}
+	}
+	if len(out) == 0 {
+		out = append(out, "")
+	}
+	return out
+}
+
+func (d *pageDoc) writeAt(text string, size float64, col rgb) {
+	if !d.setFont(size) {
+		return
+	}
+	d.gp.SetTextColor(col.r, col.g, col.b)
+	d.gp.SetXY(d.margin, d.y)
+	if err := d.gp.Cell(&gopdf.Rect{W: d.pageW - 2*d.margin, H: size * 1.5}, text); err != nil {
+		d.err = err
+	}
+}
+
+func (d *pageDoc) line(text string, size float64, col rgb) {
+	for _, ln := range d.wrapLines(text, size, d.pageW-2*d.margin) {
+		d.ensure(size * 1.55)
+		d.writeAt(ln, size, col)
+		d.y += size * 1.55
+	}
+}
+
+func (d *pageDoc) blank(height float64) {
+	d.y += height
+}
+
+func (d *pageDoc) rule() {
+	if d.err != nil {
+		return
+	}
+	d.ensure(12)
+	d.gp.SetLineWidth(0.6)
+	d.gp.SetStrokeColor(190, 198, 210)
+	d.gp.Line(d.margin, d.y, d.pageW-d.margin, d.y)
+	d.gp.SetStrokeColor(0, 0, 0)
+	d.y += 10
+}
+
+func (d *pageDoc) chapter(title string) {
+	d.ensure(48)
+	d.gp.SetFillColor(255, 255, 255)
+	d.line(title, 18, colTitle)
+	d.rule()
+}
+
+func (d *pageDoc) subHeading(title string) {
+	d.ensure(34)
+	d.blank(4)
+	d.line(title, 12.5, colAccent)
+}
+
+func (d *pageDoc) bullet(text string, size float64, col rgb) {
+	d.line("- "+text, size, col)
+}
+
+func (d *pageDoc) renderCover(in ReportInput) {
+	d.blank(46)
+	d.line("AISUAN 服务器硬件交付检测报告", 24, colTitle)
+	d.line("硬件配置 · 压测结果 · 前后对比 · 异常清单 · 未验证声明", 12, colMuted)
+	d.blank(8)
+	d.rule()
+	d.blank(10)
+	d.line("第一章 封面", 14, colAccent)
+	d.blank(6)
+
+	device := in.Device
+	pick := func(s, fallback string) string {
+		if strings.TrimSpace(s) == "" {
+			return fallback
+		}
+		return s
+	}
+	verdict := pick(in.Verdict, "待人工复核（未记录复核结论）")
+	reviewer := pick(in.Reviewer, "（未记录）")
+	reason := pick(in.ReviewReason, "（未填写）")
+	reviewedAt := pick(in.ReviewedAt, "（未记录）")
+	generatedAt := pick(in.GeneratedAt, "（未记录）")
+
+	d.line("机器指纹："+pick(device.Identity, "（未记录）"), 12, colBody)
+	d.line("主机名："+pick(device.Hostname, "（未记录）"), 12, colBody)
+	d.line("操作系统："+pick(device.OS, "（未记录）"), 12, colBody)
+	d.line("采集时间："+pick(device.CollectedAt, "（未记录）"), 12, colBody)
+	d.line("报告生成时间："+generatedAt, 12, colBody)
+	d.blank(8)
+	d.line("复核结论："+verdict, 14, colTitle)
+	d.line("经办人："+reviewer, 12, colBody)
+	d.line("复核理由："+reason, 12, colBody)
+	d.line("复核时间："+reviewedAt, 12, colBody)
+	d.blank(16)
+	d.line("说明：本报告仅记录实测数据与人工复核输入；工具不会自动判定合格。", 10.5, colMuted)
+	d.line("mock 模式采集数据不得进入正式报告。未实机验证项见第六章附注。", 10.5, colMuted)
+}
+
+func (d *pageDoc) renderHardware(in ReportInput) {
+	d.chapter("第二章 硬件清单（九模块与数据来源）")
+	itemCount := 0
+	if in.Sheet != nil {
+		itemCount = len(in.Sheet.Items)
+	}
+	d.line(fmt.Sprintf("以下配置单位于 config-sheet.json，共 %d 条实测字段；每个字段标注数据来源与状态。", itemCount), 10.5, colMuted)
+
+	byModule := map[string][]contract.SheetItem{}
+	if in.Sheet != nil {
+		for _, it := range in.Sheet.Items {
+			byModule[it.Module] = append(byModule[it.Module], it)
+		}
+	}
+	order := make([]string, 0, len(report.ModuleOrder))
+	order = append(order, report.ModuleOrder...)
+	seen := map[string]bool{}
+	for _, m := range order {
+		seen[m] = true
+	}
+	extras := make([]string, 0)
+	for m := range byModule {
+		if !seen[m] {
+			extras = append(extras, m)
+		}
+	}
+	for m := range in.ModuleStatuses {
+		if !seen[m] {
+			extras = append(extras, m)
+			seen[m] = true
+		}
+	}
+	sort.Strings(extras)
+	order = append(order, extras...)
+
+	for _, module := range order {
+		statusText := "未采集"
+		if st, ok := in.ModuleStatuses[module]; ok {
+			statusText = fmt.Sprintf("%s（%s）", st.Label(), st)
+		}
+		d.subHeading(fmt.Sprintf("%s（%s）  状态：%s", report.ModuleLabel(module), module, statusText))
+		items := byModule[module]
+		if len(items) == 0 {
+			d.line("（未提取到配置单字段）", 9.5, colMuted)
+			continue
+		}
+		for _, it := range items {
+			value := it.Value
+			if strings.TrimSpace(value) == "" {
+				value = "（无可信值）"
+			}
+			source := it.Source
+			if strings.TrimSpace(source) == "" {
+				source = "（未记录）"
+			}
+			d.line(fmt.Sprintf("- %s：%s；来源：%s；状态：%s", it.Field, value, source, it.Status.Label()), 9.5, colBody)
+		}
+	}
+}
+
+func (d *pageDoc) renderStress(in ReportInput) {
+	d.chapter("第三章 压测结果")
+
+	d.subHeading("工具、参数与时长")
+	if len(in.StressTools) == 0 {
+		d.line("未找到压测计划（stress-plan.json）。", 10.5, colMuted)
+	} else {
+		for _, tool := range in.StressTools {
+			params := tool.Params
+			if strings.TrimSpace(params) == "" {
+				params = "默认参数"
+			}
+			d.bullet(fmt.Sprintf("工具：%s；时长：%d 秒（%d 分钟）；参数：%s", tool.Name, tool.DurationSec, tool.DurationSec/60, params), 10, colBody)
+		}
+	}
+
+	d.subHeading("压测任务")
+	taskID := in.StressTaskID
+	if strings.TrimSpace(taskID) == "" {
+		taskID = "（未记录）"
+	}
+	d.line("任务 ID："+taskID, 10.5, colBody)
+	d.line("任务记录："+defaultText(in.StressTaskDetail, "（未记录）"), 10.5, colBody)
+
+	d.subHeading("温度/功耗采样与曲线")
+	validTemps := make([]TempSample, 0, len(in.TempSamples))
+	minTemp, maxTemp := 0.0, 0.0
+	for _, s := range in.TempSamples {
+		if !s.HasTemp {
+			continue
+		}
+		validTemps = append(validTemps, s)
+		if len(validTemps) == 1 || s.TempC < minTemp {
+			minTemp = s.TempC
+		}
+		if len(validTemps) == 1 || s.TempC > maxTemp {
+			maxTemp = s.TempC
+		}
+	}
+	if len(validTemps) == 0 {
+		d.line("未找到温度/功耗采样记录（stress/temp-*.csv）。", 10.5, colMuted)
+	} else {
+		thresholdText := "未设置"
+		if in.TempThreshold > 0 {
+			thresholdText = fmt.Sprintf("%.1f°C", in.TempThreshold)
+		}
+		d.line(fmt.Sprintf("采样点数：%d；温度范围：%.1f°C ~ %.1f°C；保护阈值：%s", len(validTemps), minTemp, maxTemp, thresholdText), 10.5, colBody)
+		if img := RenderTemperatureChart(in.TempSamples, in.TempThreshold); img != nil {
+			b := img.Bounds()
+			h := 460 * float64(b.Dy()) / float64(b.Dx())
+			d.ensure(h + 24)
+			if d.err == nil {
+				if err := d.gp.ImageFrom(img, d.margin, d.y, &gopdf.Rect{W: 460, H: h}); err != nil {
+					d.err = err
+				} else {
+					d.y += h + 8
+				}
+			}
+			d.line("图：GPU 温度曲线（横轴为采样次序，红色虚线为保护阈值，纵轴按样本自动缩放）。", 9, colMuted)
+		}
+	}
+
+	d.subHeading("日志摘要")
+	if len(in.LogSummaries) == 0 {
+		d.line("未找到压测日志摘要。", 10.5, colMuted)
+	} else {
+		for _, s := range in.LogSummaries {
+			d.bullet(s, 9.5, colBody)
+		}
+	}
+
+	d.subHeading("NVRM Xid")
+	if strings.TrimSpace(in.XidSummary) != "" {
+		d.line(in.XidSummary, 10.5, colBody)
+	}
+	if len(in.XidLines) == 0 {
+		d.line("未捕获到 NVRM Xid 记录。", 10.5, colMuted)
+	} else {
+		limit := len(in.XidLines)
+		const maxLines = 60
+		if limit > maxLines {
+			limit = maxLines
+		}
+		for _, line := range in.XidLines[:limit] {
+			d.line(line, 9, colBody)
+		}
+		if len(in.XidLines) > limit {
+			d.line(fmt.Sprintf("（其余 %d 条见 stress/xid-*.txt）", len(in.XidLines)-limit), 9, colMuted)
+		}
+	}
+}
+
+func (d *pageDoc) renderCompare(in ReportInput) {
+	d.chapter("第四章 压测前后对比")
+	d.line("首次采集（collect-1）与二次采集（collect-2，压测后）GPU 字段对比；值不同自动标注“差异”。", 10.5, colMuted)
+	if strings.TrimSpace(in.CompareNote) != "" {
+		d.line(in.CompareNote, 10.5, colBody)
+	}
+	if len(in.CompareRows) == 0 {
+		d.line("无字段级对比数据。", 10.5, colMuted)
+		return
+	}
+	d.blank(4)
+	d.line("字段 | 首次采集 | 二次采集 | 标记", 10.5, colAccent)
+	d.rule()
+	for _, row := range in.CompareRows {
+		first := defaultText(row.First, "-")
+		second := defaultText(row.Second, "-")
+		mark := ""
+		col := colBody
+		if row.Diff {
+			mark = "差异"
+			col = colRed
+		}
+		d.line(fmt.Sprintf("%s | %s | %s | %s", row.Field, first, second, mark), 9.5, col)
+	}
+}
+
+func (d *pageDoc) renderAnomalies(in ReportInput) {
+	d.chapter("第五章 异常清单")
+	if len(in.Anomalies) == 0 {
+		d.line("未归集到异常。", 10.5, colMuted)
+		return
+	}
+	d.line(fmt.Sprintf("共 %d 条异常（missing/error 为 error 级别；partial/警告为 warning 级别）。", len(in.Anomalies)), 10.5, colMuted)
+	d.blank(4)
+	for _, a := range in.Anomalies {
+		col := colOrange
+		if a.Level == "error" {
+			col = colRed
+		}
+		d.bullet(fmt.Sprintf("[%s] %s：%s", a.Level, a.Module, a.Message), 10, col)
+	}
+}
+
+func (d *pageDoc) renderNotes(in ReportInput) {
+	d.chapter("第六章 附注（未实机验证声明与免责声明）")
+	d.line("以下能力项未在全部目标真机上逐条验证，如实声明如下：", 10.5, colBody)
+	d.blank(4)
+	for i, item := range in.Unverified {
+		d.line(fmt.Sprintf("%d. %s", i+1, item), 10, colBody)
+		d.blank(2)
+	}
+	d.blank(8)
+	d.line("免责声明：本报告仅记录采集到的实测数据与人工复核记录（结论必须由经办人人工给出），aisuan 不会自动判定合格；mock 模式数据不会进入正式报告。", 10.5, colBody)
+	d.blank(22)
+	d.line("经办人（签字）：____________    复核结论：____________    日期：____________", 11, colBody)
+}
+
+func defaultText(s, fallback string) string {
+	if strings.TrimSpace(s) == "" {
+		return fallback
+	}
+	return s
+}

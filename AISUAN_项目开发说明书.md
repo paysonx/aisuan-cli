@@ -2,7 +2,7 @@
 
 > **文档定位**：本文是 AISUAN 项目的开发基线总文档，用来对齐产品目标、功能边界、技术选型、**数据与运行契约**、以及各里程碑的验收标准。项目主打**离线优先、精简实用、只读检测**。
 >
-> **修订说明**：相比上一版，本版（1）把"产品需求"与"可执行契约"分层，补齐了统一数据结构、状态机、退出码、文件布局、任务持久化、CLI 命令树等契约；（2）把版本号直线 `v0.1→v3.0` 重切为 **M1~M5 里程碑 + 能力轴**，让"先跑通单机"直接体现在里程碑结构里。全文以本 `.md` 为唯一事实来源；同目录 `.docx` 为旧版快照，待本版定稿后重新生成。
+> **修订说明**：相比上一版，本版（1）把"产品需求"与"可执行契约"分层，补齐了统一数据结构、状态机、退出码、文件布局、任务持久化、CLI 命令树等契约；（2）把版本号直线 `v0.1→v3.0` 重切为 **M1~M5 里程碑 + 能力轴**，让"先跑通单机"直接体现在里程碑结构里；（3）**2026-12-22 交付冲刺版**：按与产品负责人反复对齐后定稿的范围，落地 **Z1~Z6 六分区交付流程**（环境预检 → 硬件采集 → 压测准备 → 压测执行 → 二次采集与人工复核 → 报告与证据包），CLI 与 TUI 全流程走通，Web 服务端交付内网基础版（节点上报/SSH 终端/文件/报告归档在线查看），并在真实开发机（AMD 9950X3D + RTX 5060 Ti 16GB）上完成一轮真实验收（90 秒 gpu_burn + 温度/功耗采样 + Xid 采集 + 六章 PDF 报告）。全文以本 `.md` 为唯一事实来源；同目录 `.docx` 由本版自动生成。
 
 ---
 
@@ -50,7 +50,9 @@
 业务层只做真正需要共用的东西，不提前过度设计：
 - **硬件采集与基础诊断**（`internal/collector`）：调用系统或厂商工具读硬件参数，保留原始输出、数据来源和报错信息。
 - **任务与压测管理**（`internal/task` + `internal/stress`）：`internal/task` 负责任务生命周期、本地锁、状态文件、systemd 托管与日志留存；`internal/stress` 负责工具解析、GPU 预检、持久模式开启与五个压测/诊断工具适配。
-- **配置单与报告生成**（`internal/report`）：统一生成结构化 JSON 和给人看的交付报告。
+- **交付流程编排**（`internal/flow` + `internal/delivery`）：`internal/flow` 维护 Z1~Z6 六分区状态（`state/delivery-<machine>.json`，契约见 `internal/contract/phase.go`）；`internal/delivery` 负责 run 目录（`delivery/<machine>/<序号>/`）、压测计划 stress-plan.json、温度采样 CSV、Xid 采集、配置单/异常归集与证据包打包。
+- **配置单与报告生成**（`internal/report` + `internal/pdf`）：`internal/report` 生成结构化 JSON 配置单与异常/未实机验证归集；`internal/pdf` 用 gopdf 渲染六章中文 PDF（内嵌 Droid CJK 与 DejaVu 拉丁双字体，纯 Go 温度曲线）。
+- **服务端**（`internal/server` + `internal/webui`）：HTTP API（节点心跳/节点列表/报告归档/在线查看）、SSH 终端（websocket + xterm.js）、SFTP 文件上下传、SQLite 存储；`internal/webui` 内嵌静态 Web 界面。
 
 ### 4. Go 项目结构（monorepo）
 
@@ -58,18 +60,20 @@
 aisuan/
 ├── cmd/
 │   ├── aisuan/           # CLI + TUI + Agent 入口
-│   └── aisuan-server/    # 中央服务入口（M4 启用）
+│   └── aisuan-server/    # 中央服务入口（内网基础版已交付）
 ├── internal/
-│   ├── contract/         # 单一事实来源：JSON schema、状态机、退出码、字段状态枚举
-│   ├── collector/        # 硬件采集：cpu / memory / disk / network / gpu / bmc / raid / oem / psu
+│   ├── contract/         # 单一事实来源：JSON schema、状态机、退出码、六分区、复核结论、压测预设
+│   ├── collector/        # 硬件采集：cpu / memory / disk / network / gpu / bmc / raid / oem / psu（含原始输出落盘）
 │   ├── stress/           # GPU 压测工具适配、预检、持久模式与进度采样
 │   ├── task/             # 任务管理、本地锁、状态文件、systemd 托管
-│   ├── report/           # 配置单与报告生成（JSON + Markdown）
-│   ├── store/            # 存储层接口 + SQLite 实现（后续可换 PostgreSQL）
-│   ├── cli/              # Cobra 命令树
-│   ├── tui/              # Bubble Tea 界面
-│   ├── agent/            # 节点 Agent（M4 启用）
-│   └── server/           # 中央服务 HTTP API + Web（M4 启用）
+│   ├── flow/             # Z1~Z6 六分区交付流程状态机与落盘
+│   ├── delivery/         # run 目录、压测计划、温度/Xid 监控、配置单、证据包
+│   ├── report/           # 配置单生成、异常与未实机验证归集
+│   ├── pdf/              # 六章中文 PDF 渲染（gopdf，双字体内嵌）
+│   ├── cli/              # Cobra 命令树（六分区命令 + 采集 + 压测 + 任务）
+│   ├── tui/              # Bubble Tea 六分区交互界面
+│   ├── server/           # HTTP API：心跳/节点/归档/SSH 终端/文件（SQLite）
+│   └── webui/            # 内嵌 Web 界面（xterm.js 终端）
 ├── internal/mock/        # 模拟数据源（与真实采集隔离）
 ├── testdata/             # 脱敏后的真实命令输出样本（用于单测与解析回归）
 ├── go.mod
@@ -249,6 +253,13 @@ aisuan/
 | `gpu stress ... --detach` 或 `--json` | 任务启动成功 | 参数错误 / 预检失败 / 工具缺失 / 锁冲突 / 启动失败 | — |
 | `task list/show/logs` | 查询/读取成功（目标任务失败时 `task logs` 仍返回 0） | 参数错误 / 记录不存在 | — |
 | `task cancel` | 取消成功 | 参数错误 / 任务不在可取消态 | — |
+| `precheck` | 全部必需工具就绪 | 致命错误 | 有工具缺失 |
+| `collect` / `second-collect` | 采集完成且所有模块 `ok` | 致命错误 | 有模块非 `ok`（partial/missing/error） |
+| `stress-prep` | 计划写入成功 | 参数错误 / 输入结束 / 拒绝保存 | — |
+| `gpu stress --plan` | 计划内全部工具任务 `completed` | 预检失败 / 启动失败 / 任一任务终态失败或超温停测 | — |
+| `review` | 结论写入成功 | 非法结论 / 经办人为空 / 输入结束 | — |
+| `report` | 报告与证据包生成成功 | mock 数据拒绝 / 数据缺失 / 渲染失败 | — |
+| `agent` | 心跳循环正常退出（Ctrl-C/SIGTERM） | 参数错误（如缺少 --server） | — |
 
 > 约定：`gpu stress` 因预检失败/工具缺失拒绝启动，属于"目标没达成"，返回 `1`，与 `--check-tools` 的"工具缺失返回 `2`"区分开——后者是**查询类**命令的"结果不完整"。`gpu stress` 与 `task` 命令遇到 `--mock` 时明确报错并返回 `1`，不创建假任务、不写假状态。
 
@@ -259,12 +270,22 @@ aisuan/
 /etc/aisuan/config.json          # 可选只读配置（默认路径；tools 字段可覆盖压测工具路径）
 /var/lib/aisuan/                 # 运行时数据（root 权限）
 ├── state/                       # 任务状态文件 task-<uuid>.json + 全局锁 .lock
+│   └── delivery-<machine>.json  # Z1~Z6 六分区交付流程状态
 ├── evidence/                    # 原始证据：task-<uuid>/run.log（任务日志）
-├── reports/                     # 生成的正式报告（JSON + Markdown）
+├── delivery/                    # 交付流程数据（真实模式）
+│   └── <machine>/<NNN>/         # 每次采集一个递增序号 run 目录：
+│       ├── collect-1/report.json + raw/<模块>.json   # 首次九模块采集
+│       ├── collect-2/report.json + raw/<模块>.json   # 压测后 GPU 二次采集
+│       ├── stress-plan.json      # Z3 压测计划（工具组合/时长/温度保护）
+│       ├── stress/temp-<taskID>.csv / xid-<taskID>.txt
+│       ├── config-sheet.json     # 实测配置单
+│       ├── report.pdf            # 六章中文交付报告
+│       ├── evidence-package.json # 证据包清单（异常/未实机验证声明）
+│       └── evidence-package.tar.gz
 └── mock/                        # 模拟数据（仅 mock 模式，物理隔离）
 ```
 
-- **模拟隔离**：mock 数据只写 `/var/lib/aisuan/mock/`，`evidence/` 与 `reports/` 永远不写 mock 数据；报告生成器拒绝把 `mode == mock` 的记录写进正式报告。本次 GPU 压测与 `task` 命令不支持 `--mock`，遇到即报错退出 1。
+- **模拟隔离**：mock 数据只写 `/var/lib/aisuan/mock/`，`evidence/` 与 `delivery/` 永远不写 mock 数据；报告生成器拒绝把 `mode == mock` 的记录写进正式报告（明确报错退出 `1`）。GPU 压测与 `task` 命令不支持 `--mock`，遇到即报错退出 `1`。
 - **自动创建**：`state/`、`evidence/` 目录按 `0755` 创建；`state/task-<uuid>.json` 以临时文件 + rename 原子写入；`evidence/task-<uuid>/run.log` 以 `O_CREATE|O_APPEND`（`0644`）创建并实时 flush；任一创建失败明确报错退出 1，不自动提权。`task list` 在状态目录不存在时先创建目录并返回空列表；已知任务的 `task show`/`task logs` 会确保其证据目录与空 `run.log` 存在。
 - **配置**：默认读取 `/etc/aisuan/config.json`（不存在则忽略，视为未配置覆盖）；显式传入 `--config` 但文件不存在或 JSON 非法时，命令报错退出 1。
 - **锁**：`/var/lib/aisuan/state/.lock` 单一互斥锁（`flock(LOCK_EX)`，仅在创建任务的临界区持有），保证同一机器同一时间不并发跑两个压测任务。
@@ -305,13 +326,26 @@ aisuan/
 ```
 aisuan [全局 flag] <查询 | 子命令>
 
-全局 flag:  --json --output <path> --config <path> --mock --verbose --no-pager
+全局 flag:  --json --output <path> --config <path> --mock --verbose --no-pager --machine-id <id>
 
 【查询：每次只能选一个模块，或 --all】
   --cpu --memory --disk --network --gpu --bmc --raid --oem --psu --all
   模块匹配 flag:  --gpu              # GPU 查询（全量，含 ECC 详情）
 
-【子命令】
+【六分区交付流程子命令（Z1~Z6）】
+  flow status                        # 查看六分区状态与下一步提示
+  precheck                           # Z1 环境预检：探测必需工具并记录分区状态
+  collect                            # Z2 九模块全量采集：写 collect-1 报告与原始输出
+  stress-prep                        # Z3 压测准备：选择预设/增删工具/改时长/温度保护，写 stress-plan.json
+  gpu stress --plan                  # Z4 压测执行：按 stress-plan.json 顺序执行工具，温度采样+超限停测+Xid 采集
+  second-collect                     # Z5 二次采集：GPU 模块再采并与首次并列对比
+  review                             # Z5 人工复核：通过/不通过/暂缓 + 经办人 + 理由
+  report                             # Z6 生成报告：配置单 + 六章 PDF + 证据包
+  presets list|add|remove            # 管理压测预设组合
+  agent --server <url>               # 节点心跳上报（POST /api/v1/beacon）
+  agent --print-unit                 # 打印 systemd unit 模板文本
+
+【GPU 子命令】
   gpu <section>                        # 仅看 GPU 某个分区：info | nvlink | topo | p2p | ecc
   gpu stress <工具> [参数] [flags]      # 提交 GPU 压测/诊断后台任务，默认实时跟随日志
     gpuburn [-d] [-tc] [时长秒]          # GPU 浮点/显存压力测试（gpu_burn）
@@ -323,16 +357,16 @@ aisuan [全局 flag] <查询 | 子命令>
     #   --gpu-ids 0,1   # 限制 GPU（fieldiag 为整机诊断，不支持）
     #   --timeout N     # 超时上限（分钟，0 表示不限制）
     #   --detach        # 仅启动并返回，不跟随日志
+    #   --plan <file>   # 按压测计划文件执行（Z4 分区模式，含温度监控与 Xid 采集）
+
+【其他子命令】
   check-tools                          # 探测本机依赖工具是否齐全
   task list                            # 列出任务（文本表或 --json）
   task show <id>                       # 查看任务详情（参数/状态/命令/日志路径/摘要）
   task logs <id> [-f|--follow]         # 输出任务日志原文；-f 持续跟随直到任务终态
   task cancel <id>                     # 取消运行中的任务
   task __worker <id>                   # 隐藏内部子命令：由 systemd unit 执行单个任务
-  review set <结论>                     # 录入人工验收结论（待复核/通过/不通过/暂缓）
-  report export [--format md|json]     # 导出报告
-  tui                                  # 交互界面
-  agent                                # 节点 Agent（M4）
+  tui                                  # 交互式交付流程界面（六分区）
 ```
 
 - **简单查询用参数，复杂动作走子命令**；参数冲突直接报错（如 `--cpu --memory` 同时给、`--json` 与 `--output` 语义冲突时给出明确提示）。
@@ -365,6 +399,16 @@ aisuan task show task-<uuid>            # 查看单个任务详情（--json 返�
 aisuan task logs task-<uuid>            # 查看日志原文（--json 返回 {"content": "..."}）
 aisuan task logs task-<uuid> -f         # 实时跟随日志直到任务结束
 aisuan task cancel task-<uuid>          # 取消运行中的任务
+aisuan flow status                       # 查看六分区状态与下一步
+aisuan precheck                          # Z1 环境预检
+aisuan collect                           # Z2 九模块全量采集
+aisuan stress-prep                       # Z3 选择压测预设与温度保护
+aisuan gpu stress --plan                 # Z4 按压测计划执行（温度监控+超温停测+Xid）
+aisuan second-collect                    # Z5 GPU 二次采集并与首次对比
+aisuan review                            # Z5 录入人工结论（通过/不通过/暂缓）
+aisuan report                            # Z6 六章 PDF + 证据包
+aisuan agent --server http://10.0.0.1:8080   # 节点心跳上报
+aisuan tui                               # 交互式六分区界面
 ```
 
 > 注意：`-d` 是 `gpuburn` 的双精度 FP64 开关，与 `--detach` 无关；`--detach` 输出中文启动信息，只有 `--json` 输出任务 JSON。`--json` 与 `--detach` 同时使用时同样只输出任务 JSON 并返回。
@@ -446,22 +490,39 @@ TUI 是 CLI 的另一张脸，不是另一套逻辑：TUI 的每一个动作最�
 
 以**单台服务器**为最小交付单元，以**批次**管理多台机器。单机和批量跑的是同一套流程和状态定义。
 
-### 1. 八步交付流程
-1. **批次登记**：建档，填清楚批次号、客户/交付环境、责任人。
-2. **装配与上电软测**：人工完成硬件组装、通电和基础系统准备。
-3. **硬件采集与诊断**：跑硬件采集，留存原始输出并生成配置单，把读不到的项或异常项标出来。
-4. **测试准备**：确认压测工具、目标 GPU、时长、停止条件；跑一遍预检（工具是否存在、驱动是否正常、多卡 NVSwitch 机型是否已启动 Fabric Manager、是否有冲突任务在跑）。
-5. **GPU 压力测试**：执行压测，持续记录温度、功耗、进度和报错；支持随时手动停止或异常自动中断。
-6. **异常与复测**：首次异常结果必须保留不能覆盖；工程师记录故障原因、处理动作后重新测试，生成新的复测记录。
-7. **人工复核**：交付工程师对照配置单、诊断记录、压测结果和客户要求，手动给出最终验收结论。
-8. **报告与交付**：导出结构化报告和可读报告，归档原始证据和签署记录，交接后按规定清理现场临时文件。
+### 1. 六分区交付流程（Z1~Z6）
 
-### 2. GPU 压测的关键细节与红线
+以**单台服务器**为最小交付单元。全程不搞"一条命令走到尾"：**每区独立启动、状态落盘、人工确认后再进下一区**，压测这类高风险动作由人把住关卡。分区状态与迁移契约见 `internal/contract/phase.go`，运行时状态存 `/var/lib/aisuan/state/delivery-<machine>.json`（`flow status` 查看）。
+
+| 分区 | 名称 | 内容 | 人工关卡 |
+| :--- | :--- | :--- | :--- |
+| **Z1** | 环境预检 | `precheck`：探测必需工具（nvidia-smi / gpu_burn / dmidecode 等 9 项） | 工具不齐时不往下走 |
+| **Z2** | 硬件采集 | `collect`：九模块全量采集，写 `collect-1/report.json` 与各模块原始输出 | 人对照配置单核对硬件参数 |
+| **Z3** | 压测准备 | `stress-prep`：人工选工具组合与时长、GPU 预检、温度保护阈值，写 `stress-plan.json` | **人决定压测内容与时长** |
+| **Z4** | 压测执行 | `gpu stress --plan`：systemd 后台逐个执行计划工具，全程温度/功耗采样（默认 2s/次），温度超阈值（默认 85℃）**立即停止压测进程**（不动硬件），结束后抓取 `NVRM: Xid` | 可随时 `task cancel` |
+| **Z5** | 二次采集与复核 | `second-collect`：GPU 模块再采集并与 Z2 结果**并列标差异**；`review`：程序询问**通过/不通过/暂缓** + 经办人 + 理由（**判定只能由人给出**，程序绝不自动判合格） | **人拍板结论** |
+| **Z6** | 生成报告 | `report`：六章 PDF（封面/硬件清单/压测结果/压测前后对比/异常清单/附注）+ 证据包 `evidence-package.tar.gz`（含两次采集原始输出、压测日志、温度 CSV、Xid、配置单） | 交接前人工核验文档 |
+
+### 2. 八步业务流程（产品视角）
+
+六分区是**软件流程**；对应产品视角的业务过程仍是八步，其中第 1~2 步是前置人工环节，不在本工具范围内：
+
+1. **批次登记**：建档，填清楚批次号、客户/交付环境、责任人。（人工）
+2. **装配与上电软测**：人工完成硬件组装、通电和基础系统准备。（人工）
+3. **硬件采集与诊断** → Z1+Z2：预检 + 九模块采集 + 配置单，异常项标出。
+4. **测试准备** → Z3：人工定工具组合与时长、温度阈值。
+5. **GPU 压力测试** → Z4：systemd 后台执行，温度/功耗采样、超限自动停测、Xid 采集。
+6. **异常与复测**：首次异常结果保留不覆盖；复测生成新任务记录与新的二次采集。
+7. **人工复核** → Z5：二次采集并列对比 + 人工结论（通过/不通过/暂缓）。
+8. **报告与交付** → Z6：六章 PDF + 证据包归档，交接后按规定清理现场临时文件。
+
+### 3. GPU 压测的关键细节与红线
 - **压测范围**：项目只做 GPU 压测，不做磁盘和网络打流压测。当前已接入 5 个工具：`gpuburn`、`nvbandwidth`、`dcgm`、`nccl-test`、`fieldiag`（`p2pbandwidth` 因 CUDA 13.5 已移除，不做）；每个工具的参数、预检和摘要见「四、4」。
 - **时间与参数**：`gpuburn` 的位置参数是**秒**（省略则由 `gpu_burn` 使用默认时长），支持 `-d`/`-tc` 透传；`--gpu-ids` 可按需限制 GPU（`fieldiag` 除外）；任务超时用 `--timeout` 指定，单位是**分钟**（`0` 表示不限制）。
 - **后台与日志**：压测任务由 systemd 托管，SSH 断开不中断；状态以 `/var/lib/aisuan/state/task-<uuid>.json` 为唯一事实；日志以纯文本实时写入 `/var/lib/aisuan/evidence/task-<uuid>/run.log`（任务头 + 持久模式记录 + 工具输出；`gpuburn` 按 0/25/50/75/100% 采样进度，其它工具原文完整保留）。
 - **持久模式与预检**：每次 `gpu stress` 在运行工具前自动执行并验证 GPU 持久模式，记录到日志，任务结束后保持开启；工具缺失、`nvidia-smi` 不可用、GPU 架构/平台不满足（`gpuburn` 仅支持 `sm_89/90/100/103/120`，`fieldiag` 仅支持 `sm_90×8` 且入口有执行位）或已有压测任务运行时直接拒绝启动；任务超时由 `--timeout` 控制，到时终止进程组并标为 `timeout`。
-- **本切片不做**：ECC/Remapped 基线快照对比、`dmesg` 的 `NVRM: Xid` 采集、温度/功耗/降频监控、按温度或错误数的自动停止阈值、配置单、`review` 人工复核、`report` 导出、多节点调度，留待后续 M2 切片或更远；本切片以任务状态、退出码、工具原始日志（含 `gpuburn` 进度采样）和最小摘要为准。
+- **温度保护与 Xid（Z4 计划模式）**：按 stress-plan.json 的 `temp_guard`（默认 85℃，采样 2s/次）后台采样各 GPU 温度/功耗写 `stress/temp-<taskID>.csv`；任一 GPU 温度**超过阈值立即停止压测进程**（只停进程，绝不改动硬件）；每个工具结束后执行 Xid 采集写 `stress/xid-<taskID>.txt`，报告第六章附 Xid 原始行与说明。
+- **仍未实现（有意识不做/后续）**：ECC/Remapped 基线快照对比（红线：只出实测值不做基线判定）、多节点批量调度与多机压测编排、离线安装包与升级回滚、无盘 PXE；均在发布说明中明确划出范围。
 
 ---
 
@@ -522,12 +583,35 @@ TUI 是 CLI 的另一张脸，不是另一套逻辑：TUI 的每一个动作最�
 | **M4** | ① 节点 Agent + 凭证认证<br>② 心跳 + 远程下发<br>③ 结果同步（断网缓存、恢复补传）<br>④ Web 界面 + 批次调度<br>⑤ 角色权限 + 审计 + 集中报告 | 至少 2 台节点联调通过；断网时本地任务继续跑且结果缓存，恢复后自动补传；重复指令不触发重复压测；3 台节点同时跑完端到端批量流程；单台节点挂掉不影响其他节点；中央数据库备份恢复有效。 |
 | **M5** | ① PXE 无盘启动 + 测试镜像<br>② 硬件指纹注册（非 IP）<br>③ 临时节点自动接入 + 数据回传<br>④ 安全退出 | 隔离网络里多台无盘节点自动启动、按硬件指纹注册身份、跑完检测、数据归档到服务端并安全退出，不误触业务网。 |
 
+### 2026-12-22 交付冲刺快照（24 小时版）
+
+按与产品负责人对齐的定稿范围，一天内完成一轮可验收交付。**已交付**：
+
+- **单机六分区全流程（CLI + TUI）**：`precheck → collect → stress-prep → gpu stress --plan → second-collect → review → report` 端到端走通，TUI 六分区菜单与 CLI 行为一致（共用 `internal/flow`/`internal/delivery`/`internal/collector` 同一套逻辑）。
+- **GPU 压测计划模式**：多工具按 stress-plan.json 顺序执行（systemd 后台、逐个工具独立任务）、温度/功耗采样 CSV、超温自动停测、每个工具结束抓 Xid。
+- **配置单与六章 PDF 报告**：`config-sheet.json` + 中文 PDF（封面/硬件清单/压测结果/压测前后对比/异常清单/附注未实机验证声明）+ `evidence-package.tar.gz` 证据包。
+- **Web 服务端内网基础版**（`aisuan-server`）：节点心跳注册/在线状态、SSH 终端（xterm.js + websocket）、SFTP 文件上传下载、报告归档与在线查看；Docker 部署、原生部署、源码迭代三种形态；**无鉴权（仅限可信内网），README 已声明**。
+- **节点上报模式**：`aisuan agent --server <url>` 拿到局域网 IP 后主动上报心跳（POST /api/v1/beacon），`--print-unit` 输出 systemd 托管模板。
+- **真机验收一轮**：开发机（AMD Ryzen 9 9950X3D + RTX 5060 Ti 16GB，Ubuntu 24.04）真实跑通 90 秒 gpu_burn、双采集对比 210 项、人工复核、PDF 报告与证据包生成。
+- **测试与质量**：全仓 `go vet` + `go test ./...` 全绿（含服务端本地 sshd 端到端测试、TUI 状态联调、PDF 双字体回归、采集解析回放）。
+
+**未交付（发布说明必须划出范围）**：
+
+- ECC/Remapped 基线快照对比（红线：只出实测值、不做基线判定）。
+- 多节点批量调度、多机压测编排、角色权限与审计（服务端基础版无鉴权）。
+- 离线安装包 + SHA256、升级/回滚、无盘 PXE（M5）。
+- 多卡/NVLink/Hopper HGX/数据中心网卡/BMC/RAID 卡未在真机核对 → 标注"未实机验证"（报告附注章自动带出声明）。
+- GeForce 卡 `nvidia-smi` 序列号为 `0` 属厂商输出限制；`nccl-test -e 20G` 仅大显存卡可实跑。
+
 ---
 
-## 八、待确认的默认决定（作者拟定，可改）
+## 八、定稿记录（原"待确认的默认决定"）
 
-以下是本版作者（用工程思维）直接拍板的默认选择，**写在这里等你确认**；如无异议即作为定稿：
+以下决策经与产品负责人逐条对齐后定稿（原"作者拟定可改"清单全部确认，并有两处修改）：
 
-1. **人读报告格式**：选 **Markdown**（可读、可版本控制、可随时转 PDF/HTML，不引入额外依赖，符合"离线精简"原则）；结构化证据始终用 JSON。
-2. **CLI 承担人工复核**：提供 `aisuan review set` 与 `aisuan report export` 子命令，让熟练工程师也能在 CLI 完成复核与导出；TUI 复用同一套。
-3. **模拟模式开关**：用全局 `--mock` flag 显式开启，数据单独写 `/var/lib/aisuan/mock/`，报告生成器拒绝把 mock 记录写进正式报告；**`gpu stress` 与 `task` 命令不支持 `--mock`**，遇到即明确报错退出 `1`，避免假任务与真实 systemd 任务混淆。
+1. **人读报告格式**：~~Markdown~~ → **中文 PDF**（六章固定结构：封面/硬件清单/压测结果/压测前后对比/异常清单/附注），由 `internal/pdf` 内嵌字体离线渲染；结构化证据始终用 JSON。**（修改项：Q17 明确要 PDF 简洁排版，Markdown 仅作为过程记录）**
+2. **CLI 承担人工复核**：`aisuan review`（交互询问通过/不通过/暂缓 + 经办人必填 + 理由）与 `aisuan report` 已落地；TUI 复用同一套逻辑。**（确认）**
+3. **模拟模式开关**：全局 `--mock` flag 显式开启，数据单独写 `/var/lib/aisuan/mock/`，报告生成器拒绝把 mock 记录写进正式报告；**`gpu stress` 与 `task` 命令不支持 `--mock`**，遇到即明确报错退出 `1`。**（确认）**
+4. **不做"一条命令走到尾"**：六分区各自独立启动、状态落盘、人工确认进下一区；压测工具组合与时长由人决定（Q14）。**（新增）**
+5. **Web 服务端形态**：固定装内网控制机 Linux；支持 Docker、原生部署、源码迭代三形态；首版无鉴权（Q29），凭据（密码优先，密钥亦可）由 Web 登记后存服务端本地 SQLite（0700 目录）。**（新增，Q26/Q29/Q35 微调）**
+6. **节点发现与下发方向**：服务器端不主动发现；被测机拿到局域网 IP 后主动上报（Q34 微调）；任务下发走服务器 SSH 到被测机执行 aisuan 命令；回传走被测机主动推送。**（新增）**

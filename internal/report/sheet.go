@@ -252,6 +252,9 @@ func measurementValueText(m contract.Measurement) string {
 	if m.Value == nil {
 		return ""
 	}
+	if m.Unit == "B" {
+		return humanizeBytes(m.Value)
+	}
 	text := fmt.Sprintf("%v", m.Value)
 	if m.Unit != "" && !strings.Contains(text, m.Unit) {
 		text += " " + m.Unit

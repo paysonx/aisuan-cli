@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"strconv"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -20,6 +21,9 @@ type stressOpts struct {
 	gpuIDs  string
 	timeout int
 	detach  bool
+	// plan 非空表示按交付运行目录的 stress-plan.json 顺序执行压测计划；
+	// 空字符串表示普通单工具模式，"latest" 表示最近一次 run。
+	plan string
 }
 
 // newGPUStressCmd 构建 `aisuan gpu stress` 命令树：gpuburn/nvbandwidth/dcgm/nccl-test/fieldiag。
@@ -34,7 +38,9 @@ func newGPUStressCmd(out io.Writer, in io.Reader, opts *rootOpts, rt *runtime) *
 			"  nvbandwidth  GPU 带宽测试（H2D/D2H/D2D）\n" +
 			"  dcgm         GPU 诊断（dcgmi diag）\n" +
 			"  nccl-test    NCCL all_reduce 性能测试（all_reduce_perf）\n" +
-			"  fieldiag     Hopper HGX 8-GPU 现场诊断（fieldiag）",
+			"  fieldiag     Hopper HGX 8-GPU 现场诊断（fieldiag）\n\n" +
+			"计划模式:\n" +
+			"  --plan [计划文件]  按 stress-plan.json 顺序执行全部工具（省略路径时取最近一次 run 目录）",
 		PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
 			if opts != nil && opts.mock {
 				return &exitError{code: contract.ExitError, msg: stressMockMessage}
@@ -45,12 +51,16 @@ func newGPUStressCmd(out io.Writer, in io.Reader, opts *rootOpts, rt *runtime) *
 			if len(args) > 0 {
 				return &exitError{code: contract.ExitError, msg: fmt.Sprintf("未知 stress 子命令 %q", args[0])}
 			}
+			if strings.TrimSpace(so.plan) != "" {
+				return runGPUStressPlan(cmd, out, opts, rt, so)
+			}
 			return cmd.Help()
 		},
 	}
 	cmd.PersistentFlags().StringVar(&so.gpuIDs, "gpu-ids", "", "GPU 编号列表（逗号分隔，例如 0,1）")
 	cmd.PersistentFlags().IntVar(&so.timeout, "timeout", 0, "任务超时时间（分钟，0 表示不限制）")
 	cmd.PersistentFlags().BoolVar(&so.detach, "detach", false, "仅启动任务并返回，不跟随日志")
+	cmd.PersistentFlags().StringVar(&so.plan, "plan", "", "按 stress-plan.json 顺序执行压测计划（省略路径取最近一次 run 目录）")
 	cmd.AddCommand(
 		newStressGPUBurnCmd(out, opts, rt, so),
 		newStressNVBandwidthCmd(out, opts, rt, so),
@@ -198,8 +208,14 @@ func runGPUStress(cmd *cobra.Command, out io.Writer, opts *rootOpts, rt *runtime
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if opts != nil && opts.mock {
+	if opts == nil {
+		opts = &rootOpts{}
+	}
+	if opts.mock {
 		return &exitError{code: contract.ExitError, msg: stressMockMessage}
+	}
+	if strings.TrimSpace(so.plan) != "" {
+		return &exitError{code: contract.ExitError, msg: "--plan 计划模式请直接运行 `aisuan gpu stress --plan [计划文件]`，不要同时指定工具子命令"}
 	}
 	ids, err := stress.ParseGPUIDs(so.gpuIDs)
 	if err != nil {
@@ -277,14 +293,18 @@ func runGPUStress(cmd *cobra.Command, out io.Writer, opts *rootOpts, rt *runtime
 		return nil
 	}
 
-	if err := followTaskLogs(ctx, out, false, rt, m, t.ID); err != nil {
+	runDir, err := ensureRun(rt, opts)
+	if err != nil {
 		return taskCommandError(err)
 	}
-	if ctx.Err() != nil {
+	final, interrupted, err := finishStressTask(ctx, out, rt, m, t, runDir, contract.DefaultTempGuard(), tools["nvidia-smi"])
+	if err != nil {
+		return taskCommandError(err)
+	}
+	if interrupted {
 		return nil
 	}
-	final, err := m.Show(ctx, t.ID)
-	if err != nil {
+	if err := markStressPhaseDone(rt, opts, final, fmt.Sprintf("任务 %s（%s）", final.ID, final.Status.Label())); err != nil {
 		return taskCommandError(err)
 	}
 	if final.Status == contract.TaskCompleted {
@@ -304,8 +324,54 @@ func writeStressTaskStarted(out io.Writer, t *task.Task) {
 	fmt.Fprintf(out, "取消任务: aisuan task cancel %s\n", t.ID)
 }
 
-// normalizeStressArgs 把 `gpu stress gpuburn` 之后的 `-d`/`-tc` 归一化为 pflag 可识别的长 flag，
-// 以兼容 gpu_burn 习惯用法，同时不影响其它命令与参数（遇到 `--` 即停止）。
+// isStressToolSubcommand 判断参数是否为 gpu stress 的工具子命令。
+func isStressToolSubcommand(s string) bool {
+	switch s {
+	case "gpuburn", "nvbandwidth", "dcgm", "nccl-test", "fieldiag":
+		return true
+	}
+	return false
+}
+
+// normalizeStressPlanArgs 让 `gpu stress --plan` 既能无参数使用（取最近 run），
+// 也能接显式计划文件路径（`--plan <文件>` / `--plan=<文件>`）：
+// 仅当 --plan 后无参数、后接 flag 或工具子命令时改写为 --plan=latest。
+func normalizeStressPlanArgs(args []string) []string {
+	out := append([]string(nil), args...)
+	stressIdx := -1
+	for i := 0; i+1 < len(out); i++ {
+		if out[i] == "--" {
+			break
+		}
+		if out[i] == "gpu" && out[i+1] == "stress" {
+			stressIdx = i + 1
+			break
+		}
+	}
+	if stressIdx < 0 {
+		return out
+	}
+	for i := stressIdx + 1; i < len(out); i++ {
+		if out[i] == "--" {
+			break
+		}
+		if out[i] != "--plan" {
+			continue
+		}
+		next := ""
+		if i+1 < len(out) {
+			next = out[i+1]
+		}
+		if i+1 >= len(out) || strings.HasPrefix(next, "-") || isStressToolSubcommand(next) {
+			out[i] = "--plan=latest"
+		}
+	}
+	return out
+}
+
+// normalizeStressArgs 预处理 `gpu stress --plan` 的可选参数，并把 `gpu stress gpuburn`
+// 之后的 `-d`/`-tc` 归一化为 pflag 可识别的长 flag，以兼容 gpu_burn 习惯用法，
+// 同时不影响其它命令与参数（遇到 `--` 即停止）。
 func normalizeStressArgs(args []string) []string {
 	const (
 		stateSearchGPU = iota
@@ -313,7 +379,7 @@ func normalizeStressArgs(args []string) []string {
 		stateSearchGPUBurn
 		stateInGPUBurn
 	)
-	out := append([]string(nil), args...)
+	out := normalizeStressPlanArgs(args)
 	state := stateSearchGPU
 	for i, arg := range out {
 		if arg == "--" {

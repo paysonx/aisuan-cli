@@ -150,6 +150,11 @@ func markStressPhaseDone(rt *runtime, opts *rootOpts, final *task.Task, detail s
 	return saveDeliveryState(rt, state)
 }
 
+// stressProgressDetail 生成压测分区 detail：只含计划名与各工具状态，不含任务 ID。
+func stressProgressDetail(planName string, done []string) string {
+	return fmt.Sprintf("计划 %s；%s", planName, strings.Join(done, "、"))
+}
+
 // runGPUStressPlan 按 stress-plan.json 顺序执行全部工具：逐个启动任务、监控温度/功耗、跟随日志并记录证据。
 func runGPUStressPlan(cmd *cobra.Command, out io.Writer, opts *rootOpts, rt *runtime, so *stressOpts) error {
 	ctx := cmd.Context()
@@ -215,6 +220,7 @@ func runGPUStressPlan(cmd *cobra.Command, out io.Writer, opts *rootOpts, rt *run
 	resolver := stress.NewToolResolver(cfg)
 	m := rt.manager()
 	total := len(plan.Profile.Tools)
+	done := make([]string, 0, total)
 
 	for i := range plan.Profile.Tools {
 		tool := plan.Profile.Tools[i]
@@ -266,13 +272,17 @@ func runGPUStressPlan(cmd *cobra.Command, out io.Writer, opts *rootOpts, rt *run
 		writeStressTaskStarted(out, t)
 		final, interrupted, ferr := finishStressTask(ctx, out, rt, m, t, runDir, guard, tools["nvidia-smi"])
 		if ferr != nil {
+			_ = markStressPhaseDone(rt, opts, final, stressProgressDetail(plan.Profile.Name, done))
 			return taskCommandError(ferr)
 		}
 		if interrupted {
+			_ = markStressPhaseDone(rt, opts, final, stressProgressDetail(plan.Profile.Name, done))
 			return nil
 		}
-		detail := fmt.Sprintf("计划 %s 工具 %d/%d：任务 %s（%s）", plan.Profile.Name, i+1, total, final.ID, final.Status.Label())
-		if err := markStressPhaseDone(rt, opts, final, detail); err != nil {
+		if final != nil {
+			done = append(done, fmt.Sprintf("%s（%s）", name, final.Status.Label()))
+		}
+		if err := markStressPhaseDone(rt, opts, final, stressProgressDetail(plan.Profile.Name, done)); err != nil {
 			return taskCommandError(err)
 		}
 		if final.Status != contract.TaskCompleted {

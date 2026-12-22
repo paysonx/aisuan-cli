@@ -118,36 +118,7 @@ func runReport(out io.Writer, opts *rootOpts, rt *runtime) error {
 		return &exitError{code: contract.ExitError, msg: err.Error()}
 	}
 
-	verdict, reviewer, reason, reviewedAt := "未复核", "（未填写）", "", ""
-	if state != nil && state.Review != nil {
-		verdict = state.Review.Verdict.Label()
-		reviewer = state.Review.Reviewer
-		reason = state.Review.Reason
-		reviewedAt = state.Review.ReviewedAt
-	}
-
-	input := pdf.ReportInput{
-		Device:           rep.Device,
-		ModuleStatuses:   reportModuleStatuses(rep),
-		Sheet:            sheet,
-		Anomalies:        anomalies,
-		Unverified:       unverified,
-		Verdict:          verdict,
-		Reviewer:         reviewer,
-		ReviewReason:     reason,
-		ReviewedAt:       reviewedAt,
-		GeneratedAt:      now.Format(time.RFC3339),
-		StressTools:      stress.Tools,
-		StressTaskID:     stress.TaskID,
-		StressTaskDetail: stress.TaskDetail,
-		TempSamples:      stress.Samples,
-		TempThreshold:    stress.Threshold,
-		XidLines:         stress.XidLines,
-		XidSummary:       stress.XidSummary,
-		LogSummaries:     stress.LogSummaries,
-		CompareRows:      compareRows,
-		CompareNote:      compareNote,
-	}
+	input := buildReportInput(rep, state, sheet, anomalies, unverified, stress, compareRows, compareNote, now)
 
 	sheetPath := filepath.Join(runDir, "config-sheet.json")
 	pdfPath := filepath.Join(runDir, "report.pdf")
@@ -190,6 +161,40 @@ func runReport(out io.Writer, opts *rootOpts, rt *runtime) error {
 	fmt.Fprintf(out, "证据包归档: %s\n", archive)
 	fmt.Fprintf(out, "分区状态: Z6 %s 已完成。下一步：`aisuan agent --server <url>` 上报节点心跳\n", contract.PhaseReport.Label())
 	return nil
+}
+
+// buildReportInput 构造 PDF 渲染输入：展示层时间统一为中文格式、落款统一为交付实施部。
+func buildReportInput(rep *contract.Report, state *contract.DeliveryState, sheet *contract.ConfigSheet, anomalies []contract.Anomaly, unverified []string, stress reportStressArtifacts, compareRows []pdf.CompareRow, compareNote string, now time.Time) pdf.ReportInput {
+	device := rep.Device
+	device.CollectedAt = report.FormatTimeCN(rep.Device.CollectedAt)
+	verdict, reason, reviewedAt := "未复核", "", ""
+	if state != nil && state.Review != nil {
+		verdict = state.Review.Verdict.Label()
+		reason = state.Review.Reason
+		reviewedAt = report.FormatTimeCN(state.Review.ReviewedAt)
+	}
+	return pdf.ReportInput{
+		Device:           device,
+		ModuleStatuses:   reportModuleStatuses(rep),
+		Sheet:            sheet,
+		Anomalies:        anomalies,
+		Unverified:       unverified,
+		Verdict:          verdict,
+		Reviewer:         "交付实施部",
+		ReviewReason:     reason,
+		ReviewedAt:       reviewedAt,
+		GeneratedAt:      report.FormatTimeCN(now.Format(time.RFC3339)),
+		StressTools:      stress.Tools,
+		StressTaskID:     stress.TaskID,
+		StressTaskDetail: stress.TaskDetail,
+		TempSamples:      stress.Samples,
+		TempThreshold:    stress.Threshold,
+		XidLines:         stress.XidLines,
+		XidSummary:       stress.XidSummary,
+		LogSummaries:     stress.LogSummaries,
+		CompareRows:      compareRows,
+		CompareNote:      compareNote,
+	}
 }
 
 // reportModuleStatuses 从采集报告提取模块状态映射，供 PDF 硬件清单章使用。
@@ -272,7 +277,7 @@ func reportLoadStress(runDir string, state *contract.DeliveryState, plan *delive
 		}
 		art.Samples = samples
 		art.LogSummaries = append(art.LogSummaries,
-			fmt.Sprintf("温度/功耗采样 %d 条（stress/%s）", len(samples), filepath.Base(tempPath)))
+			fmt.Sprintf("温度/功耗采样 %d 条（原始 CSV 归档于证据包）", len(samples)))
 	} else {
 		art.LogSummaries = append(art.LogSummaries, "未找到温度采样 CSV（压测可能尚未执行）")
 	}
@@ -299,11 +304,11 @@ func reportLoadStress(runDir string, state *contract.DeliveryState, plan *delive
 		}
 		art.XidLines = lines
 		if count > 0 {
-			art.XidSummary = fmt.Sprintf("发现 NVRM Xid 记录 %d 条（详见 stress/%s）。", count, filepath.Base(xidPath))
+			art.XidSummary = fmt.Sprintf("发现 NVRM Xid 记录 %d 条。", count)
 		} else {
-			art.XidSummary = fmt.Sprintf("未发现 NVRM Xid 记录（stress/%s）。", filepath.Base(xidPath))
+			art.XidSummary = "未发现 NVRM Xid 记录。"
 		}
-		art.LogSummaries = append(art.LogSummaries, fmt.Sprintf("NVRM Xid 记录 %d 条（stress/%s）", count, filepath.Base(xidPath)))
+		art.LogSummaries = append(art.LogSummaries, fmt.Sprintf("NVRM Xid 记录 %d 条（原始记录归档于证据包）", count))
 	} else {
 		art.XidSummary = "未找到 Xid 记录文件（压测可能尚未执行）。"
 		art.LogSummaries = append(art.LogSummaries, "未找到 Xid 记录文件")

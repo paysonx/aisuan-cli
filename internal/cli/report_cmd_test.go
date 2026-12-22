@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"aisuan/internal/contract"
 	"aisuan/internal/delivery"
@@ -437,5 +438,87 @@ func TestReportParsers(t *testing.T) {
 
 	if got := reportTaskIDFromName("temp-abc-123.csv", "temp-", ".csv"); got != "abc-123" {
 		t.Errorf("任务 ID 提取 = %q", got)
+	}
+}
+func TestReportLoadStressCleansTaskIDs(t *testing.T) {
+	run := t.TempDir()
+	reportDir(t, run, delivery.StressDirName)
+	tempCSV := "timestamp,gpu,temp_c,power_w\n" +
+		"2026-12-22T10:31:00Z,0,45,120.50\n" +
+		"2026-12-22T10:31:02Z,0,62.5,240.00\n"
+	if err := os.WriteFile(filepath.Join(run, delivery.StressDirName, "temp-task-x.csv"), []byte(tempCSV), 0o644); err != nil {
+		t.Fatalf("写温度 CSV 失败: %v", err)
+	}
+	xid := "# 任务 task-x 结束后 dmesg NVRM Xid 记录\n" +
+		"# NVRM Xid 条数: 1\n" +
+		"NVRM: Xid 79\n"
+	if err := os.WriteFile(filepath.Join(run, delivery.StressDirName, "xid-task-x.txt"), []byte(xid), 0o644); err != nil {
+		t.Fatalf("写 Xid 文件失败: %v", err)
+	}
+	state := &contract.DeliveryState{
+		Phases: map[contract.Phase]contract.PhaseRecord{
+			contract.PhaseStress: {TaskID: "task-x", Detail: "压测任务 task-x 已完成"},
+		},
+	}
+	plan := &delivery.StressPlan{
+		Profile: contract.StressProfile{
+			Name:  "smoke",
+			Tools: []contract.StressTool{{Name: "gpuburn", Duration: 90}},
+		},
+	}
+	art, err := reportLoadStress(run, state, plan)
+	if err != nil {
+		t.Fatalf("reportLoadStress error = %v", err)
+	}
+	if art.TaskID != "task-x" {
+		t.Errorf("art.TaskID = %q，内部应保留 task-x", art.TaskID)
+	}
+	if len(art.Tools) != 1 {
+		t.Fatalf("art.Tools 长度 = %d，期望 1", len(art.Tools))
+	}
+	joined := strings.Join(append(append([]string{}, art.LogSummaries...), art.XidSummary), "\n")
+	if strings.Contains(joined, "task-") {
+		t.Errorf("展示摘要不应包含任务 ID: %s", joined)
+	}
+	if strings.Contains(joined, "stress/") {
+		t.Errorf("展示摘要不应包含内部路径: %s", joined)
+	}
+}
+
+func TestBuildReportInputFormatsTimesAndReviewer(t *testing.T) {
+	rep := reportSampleReport()
+	rep.Device.CollectedAt = "2026-12-22T10:00:00Z"
+	state := &contract.DeliveryState{
+		Review: &contract.ReviewRecord{
+			Verdict:    contract.VerdictPass,
+			Reviewer:   "李四",
+			Reason:     "复测通过",
+			ReviewedAt: "2026-12-22T18:36:49+08:00",
+		},
+	}
+	now := time.Date(2026, 12, 22, 19, 0, 0, 0, time.UTC)
+	in := buildReportInput(rep, state, &contract.ConfigSheet{}, nil, nil, reportStressArtifacts{}, nil, "", now)
+	if in.Device.CollectedAt != "2026年12月22日 10:00:00" {
+		t.Errorf("CollectedAt = %q", in.Device.CollectedAt)
+	}
+	if in.ReviewedAt != "2026年12月22日 18:36:49" {
+		t.Errorf("ReviewedAt = %q", in.ReviewedAt)
+	}
+	if !strings.Contains(in.GeneratedAt, "年") {
+		t.Errorf("GeneratedAt = %q，应为中文时间", in.GeneratedAt)
+	}
+	if in.Reviewer != "交付实施部" {
+		t.Errorf("Reviewer = %q，期望统一为交付实施部", in.Reviewer)
+	}
+	if in.Verdict != "通过" {
+		t.Errorf("Verdict = %q，期望通过", in.Verdict)
+	}
+}
+
+func TestStressProgressDetail(t *testing.T) {
+	got := stressProgressDetail("P", []string{"gpu_burn（已完成）", "gpuburn（已完成）"})
+	want := "计划 P；gpu_burn（已完成）、gpuburn（已完成）"
+	if got != want {
+		t.Fatalf("stressProgressDetail = %q, want %q", got, want)
 	}
 }

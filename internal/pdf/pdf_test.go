@@ -208,3 +208,41 @@ func TestRenderMinimalAndEmptyInput(t *testing.T) {
 	}
 	var _ color.Color = img.At(0, 0)
 }
+
+func TestRenderHardwareTableSmoke(t *testing.T) {
+	// 超长值 + CJK/ASCII 混排 + 空值，确保表格折行路径不崩、体积正常。
+	in := fullInput()
+	in.Sheet.Items = append(in.Sheet.Items,
+		contract.SheetItem{Module: "gpu", Field: "GPU 型号[1]", Value: "NVIDIA GeForce RTX 5090 Founders Edition 32GB GDDR7 PCIe5.0 575W TGP 超长型号字符串测试", Source: "nvidia-smi", Status: contract.StatusOK},
+		contract.SheetItem{Module: "cpu", Field: "CPU 标志[0]", Value: "avx512f avx512dq 超长 flag 列表 sse4_2 bmi2 smep smap 中文混排测试结束", Source: "lscpu", Status: contract.StatusOK},
+		contract.SheetItem{Module: "disk", Field: "磁盘序列号[0]", Value: "", Source: "smartctl", Status: contract.StatusNoDevice},
+	)
+	path := filepath.Join(t.TempDir(), "hardware.pdf")
+	if err := Render(path, in); err != nil {
+		t.Fatalf("Render error = %v", err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("读取 PDF 失败: %v", err)
+	}
+	if !bytes.HasPrefix(data, []byte("%PDF-")) || !bytes.Contains(data, []byte("%%EOF")) {
+		t.Errorf("PDF 结构不完整: len=%d", len(data))
+	}
+	if len(data) < 5000 {
+		t.Errorf("PDF 体积过小: %d", len(data))
+	}
+
+	// 仅缺失模块 + 空配置单，不得因空表格崩溃。
+	minimal := ReportInput{
+		ModuleStatuses: map[string]contract.ModuleStatus{"bmc": contract.ModuleMissing},
+		Sheet:          &contract.ConfigSheet{SchemaVersion: "1.0"},
+		Unverified:     report.DefaultUnverified(),
+	}
+	path2 := filepath.Join(t.TempDir(), "missing-only.pdf")
+	if err := Render(path2, minimal); err != nil {
+		t.Fatalf("Render(missing-only) error = %v", err)
+	}
+	if info, err := os.Stat(path2); err != nil || info.Size() == 0 {
+		t.Errorf("缺失模块报告异常: info=%v err=%v", info, err)
+	}
+}

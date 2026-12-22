@@ -47,13 +47,9 @@ func Render(path string, in ReportInput) error {
 	d.renderCover(in)
 	d.newPage()
 	d.renderHardware(in)
-	d.newPage()
 	d.renderStress(in)
-	d.newPage()
 	d.renderCompare(in)
-	d.newPage()
 	d.renderAnomalies(in)
-	d.newPage()
 	d.renderNotes(in)
 
 	if d.err != nil {
@@ -209,9 +205,8 @@ func (d *pageDoc) wrapLines(text string, size, width float64) []string {
 	return out
 }
 
-func (d *pageDoc) writeAt(text string, size float64, col rgb) {
+func (d *pageDoc) writeAtX(x float64, text string, size float64, col rgb) {
 	d.gp.SetTextColor(col.r, col.g, col.b)
-	x := d.margin
 	for _, run := range splitRuns(text) {
 		fam, fsize := d.runSize(run, size)
 		if !d.setFont(fam, fsize) {
@@ -230,6 +225,10 @@ func (d *pageDoc) writeAt(text string, size float64, col rgb) {
 		}
 		x += w
 	}
+}
+
+func (d *pageDoc) writeAt(text string, size float64, col rgb) {
+	d.writeAtX(d.margin, text, size, col)
 }
 
 func (d *pageDoc) line(text string, size float64, col rgb) {
@@ -267,6 +266,89 @@ func (d *pageDoc) subHeading(title string) {
 	d.ensure(34)
 	d.blank(4)
 	d.line(title, 12.5, colAccent)
+}
+
+// table 渲染表格式列表：表头浅灰底 + 深色文字；单元格按列宽折行（左右各 4pt 内边距）；
+// 行间画浅灰分隔线；行放不下时换页并重画表头。widths 为各列比例（自动归一化到版心宽）。
+func (d *pageDoc) table(cols []string, widths []float64, rows [][]string, size float64) {
+	if d.err != nil || len(cols) == 0 {
+		return
+	}
+	total := d.pageW - 2*d.margin
+	sum := 0.0
+	for _, w := range widths {
+		sum += w
+	}
+	if sum <= 0 {
+		sum = 1
+	}
+	colW := make([]float64, len(cols))
+	xs := make([]float64, len(cols))
+	x := d.margin
+	for i := range cols {
+		colW[i] = total * widths[i] / sum
+		xs[i] = x
+		x += colW[i]
+	}
+	lineH := size * 1.55
+	headerH := lineH + 10
+	drawHeader := func() {
+		d.gp.SetFillColor(238, 241, 246)
+		d.gp.RectFromUpperLeftWithStyle(d.margin, d.y, total, headerH, "F")
+		d.gp.SetFillColor(255, 255, 255)
+		baseline := d.y + 5 + size*0.35
+		for i, c := range cols {
+			d.y = baseline
+			d.writeAtX(xs[i]+4, c, size, colTitle)
+			if d.err != nil {
+				return
+			}
+		}
+		d.y = d.y + headerH - (5 + size*0.35)
+	}
+	drawHeader()
+	for _, row := range rows {
+		cells := make([][]string, len(cols))
+		maxLines := 1
+		for i := range cols {
+			cell := ""
+			if i < len(row) {
+				cell = row[i]
+			}
+			if strings.TrimSpace(cell) == "" {
+				cell = "（无可信值）"
+			}
+			lines := d.wrapLines(cell, size, colW[i]-8)
+			cells[i] = lines
+			if len(lines) > maxLines {
+				maxLines = len(lines)
+			}
+		}
+		rowH := float64(maxLines)*lineH + 10
+		if d.y+rowH > d.pageH-50 {
+			d.newPage()
+			drawHeader()
+		}
+		if d.err != nil {
+			return
+		}
+		rowTop := d.y + 5
+		for i := range cols {
+			for j, ln := range cells[i] {
+				d.y = rowTop + float64(j)*lineH
+				d.writeAtX(xs[i]+4, ln, size, colBody)
+				if d.err != nil {
+					return
+				}
+			}
+		}
+		d.y = rowTop + rowH - 5
+		d.gp.SetLineWidth(0.6)
+		d.gp.SetStrokeColor(226, 230, 236)
+		d.gp.Line(d.margin, d.y, d.pageW-d.margin, d.y)
+		d.gp.SetStrokeColor(0, 0, 0)
+		d.y += 5
+	}
 }
 
 func (d *pageDoc) bullet(text string, size float64, col rgb) {
@@ -317,7 +399,7 @@ func (d *pageDoc) renderHardware(in ReportInput) {
 	if in.Sheet != nil {
 		itemCount = len(in.Sheet.Items)
 	}
-	d.line(fmt.Sprintf("以下配置单位于 config-sheet.json，共 %d 条实测字段；每个字段标注数据来源与状态。", itemCount), 10.5, colMuted)
+	d.line(fmt.Sprintf("以下配置单位于 config-sheet.json，共 %d 条实测字段，按模块分组；数据来源与原始明细见证据包。", itemCount), 10.5, colMuted)
 
 	byModule := map[string][]contract.SheetItem{}
 	if in.Sheet != nil {
@@ -357,17 +439,15 @@ func (d *pageDoc) renderHardware(in ReportInput) {
 			d.line("（未提取到配置单字段）", 9.5, colMuted)
 			continue
 		}
+		rows := make([][]string, 0, len(items))
 		for _, it := range items {
 			value := it.Value
 			if strings.TrimSpace(value) == "" {
 				value = "（无可信值）"
 			}
-			source := it.Source
-			if strings.TrimSpace(source) == "" {
-				source = "（未记录）"
-			}
-			d.line(fmt.Sprintf("- %s：%s；来源：%s；状态：%s", it.Field, value, source, it.Status.Label()), 9.5, colBody)
+			rows = append(rows, []string{it.Field, value, it.Status.Label()})
 		}
+		d.table([]string{"字段", "值", "状态"}, []float64{0.30, 0.50, 0.20}, rows, 9.5)
 	}
 }
 
@@ -378,21 +458,20 @@ func (d *pageDoc) renderStress(in ReportInput) {
 	if len(in.StressTools) == 0 {
 		d.line("未找到压测计划（stress-plan.json）。", 10.5, colMuted)
 	} else {
-		for _, tool := range in.StressTools {
+		for i, tool := range in.StressTools {
 			params := tool.Params
 			if strings.TrimSpace(params) == "" {
 				params = "默认参数"
 			}
-			d.bullet(fmt.Sprintf("工具：%s；时长：%d 秒（%d 分钟）；参数：%s", tool.Name, tool.DurationSec, tool.DurationSec/60, params), 10, colBody)
+			duration := "默认时长"
+			if tool.DurationSec > 0 {
+				duration = fmt.Sprintf("%d 秒", tool.DurationSec)
+			}
+			d.bullet(fmt.Sprintf("%d/%d %s · %s · %s", i+1, len(in.StressTools), tool.Name, duration, params), 10, colBody)
 		}
 	}
 
 	d.subHeading("压测任务")
-	taskID := in.StressTaskID
-	if strings.TrimSpace(taskID) == "" {
-		taskID = "（未记录）"
-	}
-	d.line("任务 ID："+taskID, 10.5, colBody)
 	d.line("任务记录："+defaultText(in.StressTaskDetail, "（未记录）"), 10.5, colBody)
 
 	d.subHeading("温度/功耗采样与曲线")
@@ -411,7 +490,7 @@ func (d *pageDoc) renderStress(in ReportInput) {
 		}
 	}
 	if len(validTemps) == 0 {
-		d.line("未找到温度/功耗采样记录（stress/temp-*.csv）。", 10.5, colMuted)
+		d.line("未找到温度/功耗采样记录（原始记录归档于证据包）。", 10.5, colMuted)
 	} else {
 		thresholdText := "未设置"
 		if in.TempThreshold > 0 {
@@ -458,7 +537,7 @@ func (d *pageDoc) renderStress(in ReportInput) {
 			d.line(line, 9, colBody)
 		}
 		if len(in.XidLines) > limit {
-			d.line(fmt.Sprintf("（其余 %d 条见 stress/xid-*.txt）", len(in.XidLines)-limit), 9, colMuted)
+			d.line(fmt.Sprintf("（其余 %d 条原始记录归档于证据包）", len(in.XidLines)-limit), 9, colMuted)
 		}
 	}
 }
@@ -517,7 +596,7 @@ func (d *pageDoc) renderNotes(in ReportInput) {
 	d.blank(8)
 	d.line("免责声明：本报告仅记录采集到的实测数据与人工复核记录（结论必须由经办人人工给出），aisuan 不会自动判定合格；mock 模式数据不会进入正式报告。", 10.5, colBody)
 	d.blank(22)
-	d.line("经办人（签字）：____________    复核结论：____________    日期：____________", 11, colBody)
+	d.line("经办部门：交付实施部    复核结论：____________    日期：____________", 11, colBody)
 }
 
 func defaultText(s, fallback string) string {

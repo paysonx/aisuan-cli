@@ -224,3 +224,90 @@ func TestEnablePersistenceVerificationCommandFailure(t *testing.T) {
 		t.Errorf("日志未包含失败验证命令/输出/退出码: %q", log.String())
 	}
 }
+
+// failingLogWriter 在第 failAt 次 Write 时失败（从 1 开始；0 表示首次写入即失败）。
+type failingLogWriter struct {
+	err    error
+	failAt int
+	calls  int
+}
+
+func (w *failingLogWriter) Write(p []byte) (int, error) {
+	w.calls++
+	if w.failAt == 0 || w.calls >= w.failAt {
+		return 0, w.err
+	}
+	return len(p), nil
+}
+
+func TestEnablePersistenceLogWriteError(t *testing.T) {
+	writeErr := errors.New("disk full")
+	exec := &scriptedExecutor{responses: []scriptedResponse{
+		{stdout: "Enabled\n", exitCode: 0},
+		{stdout: "Enabled\n", exitCode: 0},
+	}}
+	log := &failingLogWriter{err: writeErr}
+
+	err := EnablePersistence(context.Background(), exec, nil, log)
+	if err == nil {
+		t.Fatalf("EnablePersistence() error = nil, want log write error")
+	}
+	if !errors.Is(err, writeErr) {
+		t.Errorf("error %q 未保留日志写入错误 %v", err.Error(), writeErr)
+	}
+	if !strings.Contains(err.Error(), "写入持久模式日志失败") {
+		t.Errorf("error %q 未包含中文日志写入失败信息", err.Error())
+	}
+	if len(exec.calls) != 1 {
+		t.Errorf("Run 调用次数 = %d, want 1", len(exec.calls))
+	}
+}
+
+func TestEnablePersistenceLogWriteErrorDuringVerification(t *testing.T) {
+	writeErr := errors.New("closed pipe")
+	exec := &scriptedExecutor{responses: []scriptedResponse{
+		{stdout: "Enabled\n", exitCode: 0},
+		{stdout: "Enabled\n", exitCode: 0},
+	}}
+	// 第一条命令写日志 3 次（命令头、输出、退出码），第 4 次为验证命令命令头。
+	log := &failingLogWriter{err: writeErr, failAt: 4}
+
+	err := EnablePersistence(context.Background(), exec, nil, log)
+	if err == nil {
+		t.Fatalf("EnablePersistence() error = nil, want log write error during verification")
+	}
+	if !errors.Is(err, writeErr) {
+		t.Errorf("error %q 未保留日志写入错误 %v", err.Error(), writeErr)
+	}
+	if !strings.Contains(err.Error(), "验证 GPU 持久模式失败") || !strings.Contains(err.Error(), "写入持久模式日志失败") {
+		t.Errorf("error %q 未包含验证失败与日志写入失败信息", err.Error())
+	}
+	if len(exec.calls) != 2 {
+		t.Errorf("Run 调用次数 = %d, want 2", len(exec.calls))
+	}
+}
+
+func TestEnablePersistenceLogWriteErrorPreservesRunError(t *testing.T) {
+	writeErr := errors.New("disk full")
+	runErr := errors.New("boom")
+	exec := &scriptedExecutor{responses: []scriptedResponse{
+		{stdout: "No devices were found", exitCode: -1, err: runErr},
+	}}
+	log := &failingLogWriter{err: writeErr}
+
+	err := EnablePersistence(context.Background(), exec, nil, log)
+	if err == nil {
+		t.Fatalf("EnablePersistence() error = nil, want combined log and run error")
+	}
+	if !errors.Is(err, writeErr) {
+		t.Errorf("error %q 未保留日志写入错误 %v", err.Error(), writeErr)
+	}
+	if !errors.Is(err, runErr) {
+		t.Errorf("error %q 未保留命令执行错误 %v", err.Error(), runErr)
+	}
+	for _, needle := range []string{"写入持久模式日志失败", "boom", "No devices were found", "退出码 -1"} {
+		if !strings.Contains(err.Error(), needle) {
+			t.Errorf("error %q 缺少 %q", err.Error(), needle)
+		}
+	}
+}

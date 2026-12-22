@@ -2,6 +2,7 @@ package stress
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -17,13 +18,13 @@ func EnablePersistence(ctx context.Context, exec task.Executor, gpuIDs []int, lo
 	enableCmd := toolCommand("nvidia-smi", gpuIDs, "-pm", "1")
 	out, code, err := runLogged(ctx, exec, enableCmd, log)
 	if err != nil || code != 0 {
-		return fmt.Errorf("开启 GPU 持久模式失败（退出码 %d）: %s", code, describeFailure(err, out))
+		return &persistenceError{action: "开启 GPU 持久模式失败", exitCode: code, cause: err, output: out}
 	}
 
 	verifyCmd := toolCommand("nvidia-smi", gpuIDs, "--query-gpu=persistence_mode", "--format=csv,noheader")
 	out, code, err = runLogged(ctx, exec, verifyCmd, log)
 	if err != nil || code != 0 {
-		return fmt.Errorf("验证 GPU 持久模式失败（退出码 %d）: %s", code, describeFailure(err, out))
+		return &persistenceError{action: "验证 GPU 持久模式失败", exitCode: code, cause: err, output: out}
 	}
 
 	lines := nonEmptyLines(out)
@@ -43,20 +44,49 @@ func EnablePersistence(ctx context.Context, exec task.Executor, gpuIDs []int, lo
 }
 
 // runLogged 执行命令并把固定格式 `$ <命令>\n<输出>\n退出码: <n>\n` 写入 log。
+// 写入日志失败不会吞掉：返回的错误会包含日志写入错误；若命令执行同时失败，
+// 两个错误都会保留在返回的错误链中。
 func runLogged(ctx context.Context, exec task.Executor, command []string, log io.Writer) (string, int, error) {
-	if log != nil {
-		_, _ = io.WriteString(log, "$ "+strings.Join(command, " ")+"\n")
-	}
-	stdout, exitCode, err := exec.Run(ctx, command, "", nil)
-	if log != nil {
-		_, _ = io.WriteString(log, stdout)
-		if stdout != "" && !strings.HasSuffix(stdout, "\n") {
-			_, _ = io.WriteString(log, "\n")
+	var logErr error
+	writeLog := func(s string) {
+		if log == nil || s == "" || logErr != nil {
+			return
 		}
-		_, _ = fmt.Fprintf(log, "退出码: %d\n", exitCode)
+		if _, err := io.WriteString(log, s); err != nil {
+			logErr = fmt.Errorf("写入持久模式日志失败: %w", err)
+		}
+	}
+
+	writeLog("$ " + strings.Join(command, " ") + "\n")
+	stdout, exitCode, err := exec.Run(ctx, command, "", nil)
+	writeLog(stdout)
+	if stdout != "" && !strings.HasSuffix(stdout, "\n") {
+		writeLog("\n")
+	}
+	writeLog(fmt.Sprintf("退出码: %d\n", exitCode))
+
+	if logErr != nil {
+		if err != nil {
+			return stdout, exitCode, errors.Join(err, logErr)
+		}
+		return stdout, exitCode, logErr
 	}
 	return stdout, exitCode, err
 }
+
+// persistenceError 生成中文持久模式错误信息，同时保留底层错误链以便 errors.Is/As。
+type persistenceError struct {
+	action   string
+	exitCode int
+	cause    error
+	output   string
+}
+
+func (e *persistenceError) Error() string {
+	return fmt.Sprintf("%s（退出码 %d）: %s", e.action, e.exitCode, describeFailure(e.cause, e.output))
+}
+
+func (e *persistenceError) Unwrap() error { return e.cause }
 
 // describeFailure 汇总错误与命令输出，保证错误信息包含退出码与输出。
 func describeFailure(err error, output string) string {

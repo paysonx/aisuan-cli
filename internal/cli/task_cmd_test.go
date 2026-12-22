@@ -77,11 +77,18 @@ type cliFakeExecCall struct {
 // cliFakeExecutor 是可注入的 Executor 假实现，默认无操作成功。
 type cliFakeExecutor struct {
 	mu          sync.Mutex
+	runFn       func(ctx context.Context, command []string, cwd string, env []string) (string, int, error)
 	executeFn   func(ctx context.Context, command []string, cwd string, env []string, stdout, stderr io.Writer) (int, error)
 	executeList []cliFakeExecCall
 }
 
 func (f *cliFakeExecutor) Run(ctx context.Context, command []string, cwd string, env []string) (string, int, error) {
+	f.mu.Lock()
+	fn := f.runFn
+	f.mu.Unlock()
+	if fn != nil {
+		return fn(ctx, command, cwd, env)
+	}
 	return "", 0, nil
 }
 

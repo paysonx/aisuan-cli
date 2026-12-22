@@ -49,6 +49,7 @@ func executeWithIO(args []string, out io.Writer, in io.Reader) int {
 
 // executeWithRuntime 以注入运行时执行 CLI，返回进程退出码。
 func executeWithRuntime(args []string, out io.Writer, in io.Reader, rt *runtime) int {
+	args = normalizeStressArgs(args)
 	root := newRootCmdWithRuntime(out, in, rt)
 	root.SetArgs(args)
 	root.SetOut(out)
@@ -113,7 +114,7 @@ func newRootCmdWithRuntime(out io.Writer, in io.Reader, rt *runtime) *cobra.Comm
 	root.Flags().BoolVar(&opts.psu, "psu", false, "采集电源（PSU）模块")
 	root.Flags().BoolVar(&opts.all, "all", false, "采集全部模块")
 
-	root.AddCommand(newCheckToolsCmd(out), newGPUCmd(out, in, &opts), newTaskCmd(out, in, &opts, rt))
+	root.AddCommand(newCheckToolsCmd(out), newGPUCmd(out, in, &opts, rt), newTaskCmd(out, in, &opts, rt))
 	return root
 }
 
@@ -127,17 +128,19 @@ func validGPUSection(section string) bool {
 	return false
 }
 
-// newGPUCmd 构建 `aisuan gpu <section>` 子命令，只渲染 GPU 的某个数据分区。
-func newGPUCmd(out io.Writer, in io.Reader, opts *rootOpts) *cobra.Command {
-	return &cobra.Command{
+// newGPUCmd 构建 `aisuan gpu <section>` 子命令，只渲染 GPU 的某个数据分区；
+// 同时挂载 `aisuan gpu stress` 压测命令树。
+func newGPUCmd(out io.Writer, in io.Reader, opts *rootOpts, rt *runtime) *cobra.Command {
+	cmd := &cobra.Command{
 		Use:   "gpu <section>",
-		Short: "仅查看 GPU 的某个数据分区",
+		Short: "仅查看 GPU 的某个数据分区，或运行 GPU 压测",
 		Long: "仅查看 GPU 的某个数据分区。\n\n可用分区:\n" +
 			"  info    GPU 基础信息（query-gpu 与 nvidia-smi -q）\n" +
 			"  nvlink  NVLink 链路状态（nvidia-smi nvlink --status）\n" +
 			"  topo    整机拓扑矩阵（nvidia-smi topo -m）\n" +
 			"  p2p     PCIe/NVLink P2P 矩阵（topo -p2p p/n）\n" +
-			"  ecc     ECC 参数树表（nvidia-smi -q -d ECC）",
+			"  ecc     ECC 参数树表（nvidia-smi -q -d ECC）\n\n" +
+			"压测与诊断子命令见 `aisuan gpu stress --help`。",
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) == 0 {
@@ -153,6 +156,8 @@ func newGPUCmd(out io.Writer, in io.Reader, opts *rootOpts) *cobra.Command {
 			return runGPU(opts, out, in, section)
 		},
 	}
+	cmd.AddCommand(newGPUStressCmd(out, in, opts, rt))
+	return cmd
 }
 
 // newCheckToolsCmd 构建 check-tools 子命令。

@@ -44,7 +44,12 @@ func execute(args []string, out io.Writer) int {
 }
 
 func executeWithIO(args []string, out io.Writer, in io.Reader) int {
-	root := newRootCmd(out, in)
+	return executeWithRuntime(args, out, in, defaultRuntime())
+}
+
+// executeWithRuntime 以注入运行时执行 CLI，返回进程退出码。
+func executeWithRuntime(args []string, out io.Writer, in io.Reader, rt *runtime) int {
+	root := newRootCmdWithRuntime(out, in, rt)
 	root.SetArgs(args)
 	root.SetOut(out)
 	root.SetErr(out)
@@ -65,8 +70,16 @@ func executeWithIO(args []string, out io.Writer, in io.Reader) int {
 	return contract.ExitOK
 }
 
-// newRootCmd 构建命令树并注入输出/输入。
+// newRootCmd 构建使用默认真实运行时的命令树。
 func newRootCmd(out io.Writer, in io.Reader) *cobra.Command {
+	return newRootCmdWithRuntime(out, in, defaultRuntime())
+}
+
+// newRootCmdWithRuntime 构建命令树并注入输出/输入与运行时。
+func newRootCmdWithRuntime(out io.Writer, in io.Reader, rt *runtime) *cobra.Command {
+	if rt == nil {
+		rt = defaultRuntime()
+	}
 	var opts rootOpts
 
 	root := &cobra.Command{
@@ -100,7 +113,7 @@ func newRootCmd(out io.Writer, in io.Reader) *cobra.Command {
 	root.Flags().BoolVar(&opts.psu, "psu", false, "采集电源（PSU）模块")
 	root.Flags().BoolVar(&opts.all, "all", false, "采集全部模块")
 
-	root.AddCommand(newCheckToolsCmd(out), newGPUCmd(out, in, &opts))
+	root.AddCommand(newCheckToolsCmd(out), newGPUCmd(out, in, &opts), newTaskCmd(out, in, &opts, rt))
 	return root
 }
 

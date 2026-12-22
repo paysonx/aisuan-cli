@@ -4,6 +4,7 @@ import (
 	"os"
 	"time"
 
+	"aisuan/internal/checktools"
 	"aisuan/internal/stress"
 	"aisuan/internal/task"
 )
@@ -17,6 +18,8 @@ type runtime struct {
 	Executable     func() (string, error)
 	Now            func() time.Time
 	FollowInterval time.Duration
+	// LookPath 是工具预检的 PATH 查找函数（nil 时使用 exec.LookPath）。
+	LookPath checktools.LookPathFn
 }
 
 // defaultRuntime 返回使用真实实现的运行时。
@@ -30,6 +33,14 @@ func defaultRuntime() *runtime {
 		Now:            time.Now,
 		FollowInterval: 200 * time.Millisecond,
 	}
+}
+
+// lookPath 返回注入的 PATH 查找函数；未注入时返回 nil（checktools 回退 exec.LookPath）。
+func (r *runtime) lookPath() checktools.LookPathFn {
+	if r == nil {
+		return nil
+	}
+	return r.LookPath
 }
 
 // manager 用当前 runtime 的 Store/Systemd 组装任务管理器，并覆盖可执行文件与时钟注入。

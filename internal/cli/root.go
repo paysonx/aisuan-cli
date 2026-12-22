@@ -12,7 +12,6 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"aisuan/internal/checktools"
 	"aisuan/internal/collector"
 	"aisuan/internal/contract"
 )
@@ -115,19 +114,19 @@ func newRootCmdWithRuntime(out io.Writer, in io.Reader, rt *runtime) *cobra.Comm
 	root.PersistentFlags().BoolVar(&opts.noPager, "no-pager", false, "关闭终端分页（默认 TTY 下自动分页）")
 	root.PersistentFlags().StringVar(&opts.machineID, "machine-id", "", "交付流程使用的机器标识（默认取主机名）")
 
-	// 查询 flag（互斥，恰好一个）。
-	root.Flags().BoolVar(&opts.cpu, "cpu", false, "采集 CPU 模块")
-	root.Flags().BoolVar(&opts.memory, "memory", false, "采集内存模块")
-	root.Flags().BoolVar(&opts.disk, "disk", false, "采集磁盘模块")
-	root.Flags().BoolVar(&opts.network, "network", false, "采集网卡模块")
-	root.Flags().BoolVar(&opts.gpu, "gpu", false, "采集 GPU 模块")
-	root.Flags().BoolVar(&opts.bmc, "bmc", false, "采集 BMC 模块")
-	root.Flags().BoolVar(&opts.raid, "raid", false, "采集 RAID 模块")
-	root.Flags().BoolVar(&opts.oem, "oem", false, "采集服务器 OEM 信息模块")
-	root.Flags().BoolVar(&opts.psu, "psu", false, "采集电源（PSU）模块")
-	root.Flags().BoolVar(&opts.all, "all", false, "采集全部模块")
+	// 查询 flag（互斥，恰好一个）。设为持久 flag 以便新子命令与根命令兼容。
+	root.PersistentFlags().BoolVar(&opts.cpu, "cpu", false, "采集 CPU 模块")
+	root.PersistentFlags().BoolVar(&opts.memory, "memory", false, "采集内存模块")
+	root.PersistentFlags().BoolVar(&opts.disk, "disk", false, "采集磁盘模块")
+	root.PersistentFlags().BoolVar(&opts.network, "network", false, "采集网卡模块")
+	root.PersistentFlags().BoolVar(&opts.gpu, "gpu", false, "采集 GPU 模块")
+	root.PersistentFlags().BoolVar(&opts.bmc, "bmc", false, "采集 BMC 模块")
+	root.PersistentFlags().BoolVar(&opts.raid, "raid", false, "采集 RAID 模块")
+	root.PersistentFlags().BoolVar(&opts.oem, "oem", false, "采集服务器 OEM 信息模块")
+	root.PersistentFlags().BoolVar(&opts.psu, "psu", false, "采集电源（PSU）模块")
+	root.PersistentFlags().BoolVar(&opts.all, "all", false, "采集全部模块")
 
-	root.AddCommand(newCheckToolsCmd(out), newGPUCmd(out, in, &opts, rt), newTaskCmd(out, in, &opts, rt), newFlowCmd(out, &opts, rt))
+	root.AddCommand(newCheckToolsCmd(out, rt), newPrecheckCmd(out, &opts, rt), newGPUCmd(out, in, &opts, rt), newTaskCmd(out, in, &opts, rt), newFlowCmd(out, &opts, rt))
 	return root
 }
 
@@ -174,14 +173,13 @@ func newGPUCmd(out io.Writer, in io.Reader, opts *rootOpts, rt *runtime) *cobra.
 }
 
 // newCheckToolsCmd 构建 check-tools 子命令。
-func newCheckToolsCmd(out io.Writer) *cobra.Command {
+func newCheckToolsCmd(out io.Writer, rt *runtime) *cobra.Command {
 	return &cobra.Command{
 		Use:   "check-tools",
 		Short: "检测依赖工具是否存在",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			tools := checktools.Detect(collector.RequiredTools(), nil)
-			renderToolchain(out, tools)
-			return &exitError{code: checktools.Status(tools)}
+			_, code := runToolDetection(rt, out)
+			return &exitError{code: code}
 		},
 	}
 }

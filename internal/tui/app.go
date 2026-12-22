@@ -224,13 +224,13 @@ func (m appModel) completePhase(msg phaseCompleteMsg) (tea.Model, tea.Cmd) {
 	if msg.review != nil {
 		flow.SetReview(cp, *msg.review)
 	}
+	flow.MarkPhase(cp, msg.phase, contract.PhaseDone, msg.detail)
 	if msg.taskID != "" {
-		// MarkPhase 会保留记录中的 TaskID 字段，先写入供 CLI 追踪 systemd 任务。
+		// MarkPhase 之后再写 TaskID，避免 Track A 的状态机实现覆盖该字段。
 		rec := cp.Phases[msg.phase]
 		rec.TaskID = msg.taskID
 		cp.Phases[msg.phase] = rec
 	}
-	flow.MarkPhase(cp, msg.phase, contract.PhaseDone, msg.detail)
 	if err := flow.SaveState(m.cfg.Root, cp); err != nil {
 		m.notice = "状态保存失败: " + err.Error()
 		return m, nil

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"strings"
 	"testing"
 )
 
@@ -270,6 +271,88 @@ func TestProgressPreservesNonProgressBytes(t *testing.T) {
 				t.Errorf("输出 = %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+// realGPUBurnStream 取自真机 gpuburn60.run.log 的 GPU 输出片段：
+// gpu_burn 以 \r 作为进度/Summary 记录的起始帧，记录以 \n 结束。
+const realGPUBurnStream = "GPU 0: NVIDIA GeForce RTX 5060 Ti (UUID: GPU-6f0e485b-1cb6-5c10-fe66-de33dad93874)\n" +
+	"Using compare file: compare.fatbin\n" +
+	"Burning for 60 seconds.\n" +
+	"\r6.7%  proc'd: 53 (16938 Gflop/s)   errors: 0   temps: 30 C \n" +
+	"\tSummary at:   Tue Dec 22 12:27:10 PM CST 2026\n" +
+	"\n" +
+	"\r\tSummary at:   Tue Dec 22 12:27:17 PM CST 2026\n" +
+	"\n" +
+	"\r25.0%  proc'd: 212 (17550 Gflop/s)   errors: 0   temps: 58 C \n" +
+	"\tSummary at:   Tue Dec 22 12:27:27 PM CST 2026\n" +
+	"\n" +
+	"\r50.0%  proc'd: 477 (17484 Gflop/s)   errors: 0   temps: 60 C \n" +
+	"\tSummary at:   Tue Dec 22 12:27:37 PM CST 2026\n" +
+	"\n" +
+	"\r\tSummary at:   Tue Dec 22 12:27:47 PM CST 2026\n" +
+	"\n" +
+	"\r76.7%  proc'd: 689 (17477 Gflop/s)   errors: 0   temps: 60 C \n" +
+	"\tSummary at:   Tue Dec 22 12:27:54 PM CST 2026\n" +
+	"\n" +
+	"\r100.0%  proc'd: 954 (17478 Gflop/s)   errors: 0   temps: 61 C \n" +
+	"\tSummary at:   Tue Dec 22 12:28:04 PM CST 2026\n" +
+	"\n" +
+	"\n" +
+	"Killing processes with SIGTERM (soft kill)\n" +
+	"done\n" +
+	"\n" +
+	"Tested 1 GPUs:\n" +
+	"\tGPU 0: OK\n"
+
+func TestProgressRealGPUBurnLeadingCRFraming(t *testing.T) {
+	want := strings.ReplaceAll(realGPUBurnStream, "\r", "")
+	sampledLines := []string{
+		"6.7%  proc'd: 53 (16938 Gflop/s)   errors: 0   temps: 30 C \n",
+		"25.0%  proc'd: 212 (17550 Gflop/s)   errors: 0   temps: 58 C \n",
+		"50.0%  proc'd: 477 (17484 Gflop/s)   errors: 0   temps: 60 C \n",
+		"76.7%  proc'd: 689 (17477 Gflop/s)   errors: 0   temps: 60 C \n",
+		"100.0%  proc'd: 954 (17478 Gflop/s)   errors: 0   temps: 61 C \n",
+	}
+	summaryFraming := "\tSummary at:   Tue Dec 22 12:27:10 PM CST 2026\n\n" +
+		"\tSummary at:   Tue Dec 22 12:27:17 PM CST 2026\n\n"
+	check := func(label, got string) {
+		t.Helper()
+		if strings.Contains(got, "\r") {
+			t.Fatalf("%s 输出残留 CR: %q", label, got)
+		}
+		if got != want {
+			t.Fatalf("%s 输出 = %q, want %q", label, got, want)
+		}
+		for _, line := range sampledLines {
+			if !strings.Contains(got, line) {
+				t.Errorf("%s 输出缺少采样行 %q", label, line)
+			}
+		}
+		if !strings.Contains(got, summaryFraming) {
+			t.Errorf("%s 输出未保留 Summary 与空行: %q", label, got)
+		}
+	}
+
+	check("一次性写入", runProgress(t, realGPUBurnStream, true))
+
+	for i := 1; i < len(realGPUBurnStream); i++ {
+		check("切分偏移", runProgress(t, realGPUBurnStream, true, i))
+	}
+
+	splits := make([]int, 0, len(realGPUBurnStream)-1)
+	for i := 1; i < len(realGPUBurnStream); i++ {
+		splits = append(splits, i)
+	}
+	check("逐字节写入", runProgress(t, realGPUBurnStream, true, splits...))
+}
+
+func TestProgressPreservesNonProgressCRWithContent(t *testing.T) {
+	if got, want := runProgress(t, "plain\rtext\n", true), "plain\rtext\n"; got != want {
+		t.Errorf("输出 = %q, want %q", got, want)
+	}
+	if got, want := runProgress(t, "plain\rtext\n", false), "plain\rtext\n"; got != want {
+		t.Errorf("Close(false) 输出 = %q, want %q", got, want)
 	}
 }
 

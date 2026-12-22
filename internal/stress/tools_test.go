@@ -144,6 +144,50 @@ func TestResolverSkipsNonExecutableDefaultPath(t *testing.T) {
 	}
 }
 
+func TestResolverNonExecutableFieldiagDefaultReportsChmodHint(t *testing.T) {
+	dir := t.TempDir()
+	backing := makeToolFile(t, dir, "default-fieldiag", 0o644)
+	defaultPath := DefaultToolPaths()["fieldiag"]
+	fs := &fakeToolFS{files: map[string]string{defaultPath: backing}}
+	lp := &fakeLookPath{paths: map[string]string{}}
+
+	r := ToolResolver{Stat: fs.stat, LookPath: lp.look}
+	got, err := r.Resolve([]string{"fieldiag"})
+	if err == nil {
+		t.Fatalf("Resolve() error = nil, want chmod hint error")
+	}
+	if got != nil {
+		t.Errorf("Resolve() result = %v, want nil on error", got)
+	}
+	if !strings.Contains(err.Error(), "fieldiag") {
+		t.Errorf("error %q 未包含工具名 fieldiag", err.Error())
+	}
+	if !strings.Contains(err.Error(), "chmod +x fieldiag.sh partnerdiag") {
+		t.Errorf("error %q 缺少 chmod 提示", err.Error())
+	}
+	if !reflect.DeepEqual(lp.calls, []string{"fieldiag"}) {
+		t.Errorf("LookPath calls = %v, want [fieldiag]", lp.calls)
+	}
+}
+
+func TestResolverNonExecutableFieldiagDefaultFallsBackToLookPath(t *testing.T) {
+	dir := t.TempDir()
+	backing := makeToolFile(t, dir, "default-fieldiag", 0o644)
+	fallback := makeToolFile(t, dir, "path-fieldiag", 0o755)
+	defaultPath := DefaultToolPaths()["fieldiag"]
+	fs := &fakeToolFS{files: map[string]string{defaultPath: backing}}
+	lp := &fakeLookPath{paths: map[string]string{"fieldiag": fallback}}
+
+	r := ToolResolver{Stat: fs.stat, LookPath: lp.look}
+	got, err := r.Resolve([]string{"fieldiag"})
+	if err != nil {
+		t.Fatalf("Resolve() error = %v, want LookPath fallback", err)
+	}
+	if got["fieldiag"] != fallback {
+		t.Errorf("Resolve()[fieldiag] = %q, want LookPath fallback %q", got["fieldiag"], fallback)
+	}
+}
+
 func TestResolverLookPathFallbackForNvidiaSmi(t *testing.T) {
 	dir := t.TempDir()
 	backing := makeToolFile(t, dir, "nvidia-smi", 0o755)

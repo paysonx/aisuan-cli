@@ -61,6 +61,13 @@ func (w *progressWriter) Write(p []byte) (int, error) {
 			w.lastWasProgress = false
 			continue
 		}
+		if b == '\r' && len(w.buf) == 0 {
+			// gpu_burn 以 \r 作为进度/Summary 记录的起始帧；空缓冲时的 CR 只是记录起始标记，
+			// 不写成裸 CR（内容与分隔符由后续字节正常处理）。
+			w.lastDelim = 0
+			w.lastWasProgress = false
+			continue
+		}
 		wasProgress, err := w.processSegment(b)
 		if err != nil {
 			return i + 1, err

@@ -63,16 +63,22 @@ func (r ToolResolver) Resolve(required []string) (map[string]string, error) {
 			}
 			continue
 		}
+		var defaultPath, defaultReason string
 		if defPath, ok := defaults[name]; ok {
-			if checkExecutable(stat, defPath) == "" {
+			reason := checkExecutable(stat, defPath)
+			if reason == "" {
 				resolved[name] = defPath
 				continue
 			}
+			defaultPath, defaultReason = defPath, reason
 		}
 		found, err := lookPath(name)
 		if err == nil && found != "" {
 			resolved[name] = found
 			continue
+		}
+		if name == "fieldiag" && defaultReason == reasonNoExecPermission {
+			problems = append(problems, fmt.Sprintf("默认工具 fieldiag 路径 %q 不可用：%s；请先执行 chmod +x fieldiag.sh partnerdiag", defaultPath, defaultReason))
 		}
 		missing = append(missing, name)
 	}
@@ -88,6 +94,9 @@ func (r ToolResolver) Resolve(required []string) (map[string]string, error) {
 	return resolved, nil
 }
 
+// reasonNoExecPermission 是 checkExecutable 对“路径存在但缺少执行权限”的固定原因文本。
+const reasonNoExecPermission = "没有执行权限"
+
 // checkExecutable 检查路径存在且具备执行权限；可用时返回空串，否则返回原因。
 func checkExecutable(stat func(string) (os.FileInfo, error), path string) string {
 	info, err := stat(path)
@@ -98,7 +107,7 @@ func checkExecutable(stat func(string) (os.FileInfo, error), path string) string
 		return "路径是目录"
 	}
 	if info.Mode().Perm()&0o111 == 0 {
-		return "没有执行权限"
+		return reasonNoExecPermission
 	}
 	return ""
 }

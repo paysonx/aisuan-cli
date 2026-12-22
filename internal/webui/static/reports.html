@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AISUAN 交付服务端 · 报告归档</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="topbar">
+  <span class="brand">AISUAN 交付服务端</span>
+  <nav>
+    <a href="/">机器列表</a>
+    <a href="/reports.html" class="active">报告归档</a>
+  </nav>
+</header>
+<main>
+  <div class="row">
+    <h1>报告归档</h1>
+    <span class="spacer"></span>
+    <button id="refresh-btn">刷新</button>
+  </div>
+  <div class="hint">报告由被测机主动推送（<code>aisuan report</code> 生成的证据包 tar.gz）。服务端会校验 gzip/tar 合法性并解析 <code>evidence-package.json</code> 清单。</div>
+
+  <div class="panel" style="margin-top:16px">
+    <h2 style="margin-top:0">上传报告</h2>
+    <form id="upload-form" class="inline-form">
+      <div class="field"><label for="machine-id">机器 ID</label><input type="text" id="machine-id" placeholder="例如 machine-001" required></div>
+      <div class="field"><label for="report-file">证据包（.tar.gz）</label><input type="file" id="report-file" accept=".gz,.tgz,.tar.gz,application/gzip" required></div>
+      <button type="submit" class="primary">上传归档</button>
+    </form>
+    <div class="msg" id="upload-msg"></div>
+  </div>
+
+  <div class="panel">
+    <table>
+      <thead><tr><th>ID</th><th>机器 ID</th><th>文件名</th><th>大小</th><th>文件数</th><th>上传时间</th><th>操作</th></tr></thead>
+      <tbody id="report-rows"><tr><td colspan="7" class="empty">加载中…</td></tr></tbody>
+    </table>
+  </div>
+
+  <div class="panel" id="detail-panel" style="display:none">
+    <div class="row">
+      <h2 style="margin:0" id="detail-title">报告清单</h2>
+      <span class="spacer"></span>
+      <a class="btn" id="detail-download">下载证据包</a>
+    </div>
+    <div id="detail-body" style="margin-top:10px"></div>
+  </div>
+</main>
+<script src="/common.js"></script>
+<script>
+async function loadReports() {
+  var tbody = document.getElementById('report-rows');
+  try {
+    var data = await api('/api/v1/reports');
+    var list = data.reports || [];
+    if (!list.length) {
+      tbody.innerHTML = '<tr><td colspan="7" class="empty">暂无归档报告</td></tr>';
+      return;
+    }
+    tbody.innerHTML = list.map(function (r) {
+      var count = r.manifest && typeof r.manifest.file_count === 'number' ? r.manifest.file_count : '—';
+      return '<tr id="report-' + r.id + '"><td>' + r.id + '</td><td>' + esc(r.machine_id) + '</td><td>' + esc(r.filename) + '</td><td>' + esc(fmtSize(r.size)) + '</td><td>' + count + '</td><td>' + esc(fmtTime(r.uploaded_at)) + '</td><td>' +
+        '<a href="#" data-detail="' + r.id + '">查看清单</a> · <a href="/api/v1/reports/' + r.id + '/download">下载</a></td></tr>';
+    }).join('');
+    tbody.querySelectorAll('a[data-detail]').forEach(function (a) {
+      a.onclick = function (ev) { ev.preventDefault(); showDetail(a.getAttribute('data-detail')); };
+    });
+  } catch (e) {
+    tbody.innerHTML = '<tr><td colspan="7" class="empty">加载失败：' + esc(e.message) + '</td></tr>';
+  }
+}
+
+async function showDetail(id) {
+  var panel = document.getElementById('detail-panel');
+  panel.style.display = '';
+  document.getElementById('detail-title').textContent = '报告 #' + id + ' 内容清单';
+  document.getElementById('detail-download').href = '/api/v1/reports/' + id + '/download';
+  document.getElementById('detail-body').textContent = '加载中…';
+  try {
+    var r = await api('/api/v1/reports/' + id);
+    var m = r.manifest || {};
+    var entries = m.entries || [];
+    var html = '<dl class="kv"><dt>机器 ID</dt><dd>' + esc(r.machine_id) + '</dd>' +
+      '<dt>文件名</dt><dd>' + esc(r.filename) + '</dd>' +
+      '<dt>大小</dt><dd>' + esc(fmtSize(r.size)) + '</dd>' +
+      '<dt>上传时间</dt><dd>' + esc(fmtTime(r.uploaded_at)) + '</dd>' +
+      '<dt>证据包清单</dt><dd>' + (m.evidence_package ? '包含 evidence-package.json' : '未包含 evidence-package.json') + '</dd></dl>';
+    if (entries.length) {
+      html += '<table style="margin-top:12px"><thead><tr><th>归档内路径</th><th>大小</th></tr></thead><tbody>' +
+        entries.map(function (e) { return '<tr><td><code>' + esc(e.name) + '</code></td><td>' + esc(fmtSize(e.size)) + '</td></tr>'; }).join('') + '</tbody></table>';
+    }
+    if (m.evidence_package) {
+      html += '<h2>evidence-package.json</h2><pre class="code light">' + esc(JSON.stringify(m.evidence_package, null, 2)) + '</pre>';
+    }
+    document.getElementById('detail-body').innerHTML = html;
+    panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  } catch (e) {
+    document.getElementById('detail-body').textContent = '加载失败：' + e.message;
+  }
+}
+
+document.getElementById('upload-form').onsubmit = async function (ev) {
+  ev.preventDefault();
+  var msg = document.getElementById('upload-msg');
+  var f = document.getElementById('report-file').files[0];
+  var machine = document.getElementById('machine-id').value.trim();
+  if (!machine) { setMsg(msg, '请填写机器 ID', 'error'); return; }
+  if (!f) { setMsg(msg, '请选择 tar.gz 证据包', 'error'); return; }
+  var fd = new FormData();
+  fd.append('machine_id', machine);
+  fd.append('file', f, f.name);
+  setMsg(msg, '上传中…');
+  try {
+    var r = await api('/api/v1/reports', { method: 'POST', body: fd });
+    setMsg(msg, '归档成功：报告 #' + r.id + '（' + r.filename + '，' + r.manifest.file_count + ' 个文件）', 'ok');
+    document.getElementById('report-file').value = '';
+    await loadReports();
+    showDetail(r.id);
+  } catch (e) {
+    setMsg(msg, '归档失败：' + e.message, 'error');
+  }
+};
+document.getElementById('refresh-btn').onclick = loadReports;
+loadReports();
+</script>
+</body>
+</html>

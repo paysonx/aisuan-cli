@@ -1,0 +1,522 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AISUAN 交付服务端 · 演示面板</title>
+<style>
+:root{
+  --bg:#0b1220; --bg2:#0f172a; --panel:#151f33; --panel2:#1b2940;
+  --border:#23314d; --text:#e2e8f0; --muted:#94a3b8; --muted2:#64748b;
+  --primary:#3b82f6; --primary2:#60a5fa; --ok:#22c55e; --warn:#f59e0b;
+  --danger:#ef4444; --info:#38bdf8;
+}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0;height:100%}
+body{
+  background:var(--bg); color:var(--text);
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif;
+  font-size:14px; line-height:1.55; display:flex;
+}
+a{color:var(--primary2);text-decoration:none}
+a:hover{text-decoration:underline}
+
+/* ---------- 侧栏 ---------- */
+.sidebar{
+  width:220px; min-width:220px; height:100vh; position:sticky; top:0;
+  background:var(--bg2); border-right:1px solid var(--border);
+  display:flex; flex-direction:column;
+}
+.brand{
+  height:60px; display:flex; align-items:center; gap:10px; padding:0 18px;
+  font-size:16px; font-weight:700; letter-spacing:.5px; border-bottom:1px solid var(--border);
+}
+.brand .logo{
+  width:26px;height:26px;border-radius:6px;background:linear-gradient(135deg,var(--primary),var(--info));
+  display:flex;align-items:center;justify-content:center;font-size:14px;color:#fff;flex:none;
+}
+.brand small{display:block;font-weight:400;font-size:11px;color:var(--muted);line-height:1}
+nav{flex:1;padding:12px 10px;overflow-y:auto}
+nav a{
+  display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:8px;
+  color:var(--muted);text-decoration:none;font-size:14px;margin-bottom:2px;cursor:pointer;
+}
+nav a:hover{background:var(--panel);color:var(--text)}
+nav a.active{background:var(--panel2);color:#fff}
+nav a .ic{width:18px;text-align:center;flex:none;font-size:15px}
+.sidebar .foot{padding:14px 18px;font-size:12px;color:var(--muted2);border-top:1px solid var(--border)}
+
+/* ---------- 主区 ---------- */
+.main{flex:1;min-width:0;display:flex;flex-direction:column}
+.topbar{
+  height:60px;display:flex;align-items:center;gap:16px;padding:0 24px;
+  background:var(--bg2);border-bottom:1px solid var(--border);
+  position:sticky;top:0;z-index:10;
+}
+.topbar h1{font-size:17px;margin:0;font-weight:600}
+.topbar .sub{font-size:12px;color:var(--muted)}
+.spacer{flex:1}
+.clock{font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums}
+.content{padding:24px;max-width:1200px;width:100%;margin:0 auto}
+.section{display:none}
+.section.active{display:block}
+
+/* ---------- 通用 ---------- */
+.panel{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:18px;margin-bottom:18px}
+.panel h2{font-size:15px;margin:0 0 14px;font-weight:600}
+.panel .desc{font-size:12px;color:var(--muted);margin:-8px 0 12px}
+.grid{display:grid;gap:16px}
+.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.badge{display:inline-block;padding:1px 9px;border-radius:999px;font-size:12px;color:#fff;background:var(--muted2)}
+.badge.ok{background:var(--ok)} .badge.warn{background:var(--warn)}
+.badge.bad{background:var(--danger)} .badge.info{background:var(--info)}
+.badge.off{background:var(--muted2)}
+.muted{color:var(--muted)} .small{font-size:12px}
+button,.btn{
+  display:inline-block;border:1px solid var(--border);background:var(--panel2);color:var(--text);
+  border-radius:6px;padding:6px 12px;font-size:13px;cursor:pointer;line-height:1.4;
+}
+button:hover,.btn:hover{background:#223253;text-decoration:none}
+button.primary,.btn.primary{background:var(--primary);border-color:var(--primary);color:#fff}
+button.primary:hover{background:#2563eb}
+input,select,textarea{
+  border:1px solid var(--border);border-radius:6px;padding:6px 10px;font-size:13px;
+  background:#0f1a2e;color:var(--text);font-family:inherit;
+}
+label{display:block;font-size:12px;color:var(--muted);margin:12px 0 4px}
+table{width:100%;border-collapse:collapse}
+th,td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--border);vertical-align:top;font-size:13px}
+th{font-size:12px;color:var(--muted);font-weight:600;background:#111c31}
+tr:last-child td{border-bottom:none}
+tr:hover td{background:#17233c}
+.empty{padding:28px 12px;text-align:center;color:var(--muted)}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px}
+.num{font-variant-numeric:tabular-nums}
+.search{display:flex;align-items:center;gap:8px;margin-bottom:12px}
+.search input{min-width:220px}
+.tag{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;color:var(--info)}
+
+/* ---------- 首页 KPI ---------- */
+.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin-bottom:18px}
+.kpi{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:16px 18px}
+.kpi .label{font-size:12px;color:var(--muted)}
+.kpi .value{font-size:28px;font-weight:700;margin:4px 0 2px;font-variant-numeric:tabular-nums}
+.kpi .delta{font-size:12px;color:var(--muted)}
+.kpi .delta.up{color:var(--ok)} .kpi .delta.down{color:var(--danger)}
+.kpi.c-ok .value{color:var(--ok)} .kpi.c-info .value{color:var(--info)}
+.kpi.c-warn .value{color:var(--warn)} .kpi.c-bad .value{color:var(--danger)}
+
+.charts{display:grid;grid-template-columns:1fr 1.4fr;gap:16px;margin-bottom:18px}
+.donut-wrap{display:flex;align-items:center;gap:18px;flex-wrap:wrap}
+.donut{position:relative;width:150px;height:150px;flex:none}
+.donut svg{transform:rotate(-90deg)}
+.donut .center{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center}
+.donut .center b{font-size:22px} .donut .center span{font-size:11px;color:var(--muted)}
+.legend{flex:1;min-width:180px}
+.legend .li{display:flex;align-items:center;gap:8px;padding:5px 0;font-size:13px}
+.legend .dot{width:10px;height:10px;border-radius:3px;flex:none}
+.legend .pct{margin-left:auto;font-variant-numeric:tabular-nums;color:var(--muted)}
+
+.bottom{display:grid;grid-template-columns:1.5fr 1fr;gap:16px}
+.status-list .li{display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid var(--border)}
+.status-list .li:last-child{border-bottom:none}
+.status-list .li .name{width:110px;flex:none}
+.ring{position:relative;width:46px;height:46px;flex:none}
+.ring svg{transform:rotate(-90deg)}
+.ring .v{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:600}
+.status-list .li .txt{flex:1;font-size:12px;color:var(--muted)}
+.status-list .li .state{margin-left:auto}
+
+.legendchart{display:flex;gap:16px;font-size:12px;color:var(--muted);margin-bottom:8px}
+.legendchart .dot{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px}
+
+@media(max-width:900px){
+  .kpis{grid-template-columns:repeat(2,1fr)}
+  .charts,.bottom{grid-template-columns:1fr}
+}
+@media(max-width:720px){
+  .sidebar{position:fixed;left:-220px;transition:left .2s}
+  .sidebar.open{left:0}
+  .topbar .menu-btn{display:inline-block}
+  .kpis{grid-template-columns:1fr}
+}
+.menu-btn{display:none}
+</style>
+</head>
+<body>
+<aside class="sidebar" id="sidebar">
+  <div class="brand">
+    <span class="logo">算</span>
+    <span>AISUAN<small>交付服务端</small></span>
+  </div>
+  <nav id="nav"></nav>
+  <div class="foot">内网基础版 · 演示数据</div>
+</aside>
+
+<div class="main">
+  <header class="topbar">
+    <button class="menu-btn" onclick="document.getElementById('sidebar').classList.toggle('open')">☰</button>
+    <div>
+      <h1 id="page-title">首页</h1>
+      <span class="sub" id="page-sub"></span>
+    </div>
+    <span class="spacer"></span>
+    <span class="clock" id="clock"></span>
+  </header>
+  <main class="content" id="content"></main>
+</div>
+
+<script>
+/* ============ 数据（全部为演示假数据，字段语义对齐真实产品） ============ */
+var DATA = {
+  servers: [
+    {id:"gpu-01",host:"node01",ips:["192.168.1.101"],os:"Ubuntu 24.04",last:"刚刚",online:true,cred:true},
+    {id:"gpu-02",host:"node02",ips:["192.168.1.102"],os:"Ubuntu 24.04",last:"12 秒前",online:true,cred:true},
+    {id:"gpu-03",host:"node03",ips:["192.168.1.103"],os:"Rocky 9.4",last:"30 秒前",online:true,cred:true},
+    {id:"gpu-04",host:"node04",ips:["192.168.1.104"],os:"Rocky 9.4",last:"1 分钟前",online:true,cred:false},
+    {id:"cpu-05",host:"node05",ips:["192.168.1.105"],os:"CentOS 7.9",last:"3 分钟前",online:true,cred:true},
+    {id:"gpu-06",host:"node06",ips:["192.168.1.106"],os:"Ubuntu 22.04",last:"8 分钟前",online:false,cred:true},
+    {id:"gpu-07",host:"node07",ips:["192.168.1.107"],os:"Ubuntu 24.04",last:"5 分钟前",online:true,cred:true},
+    {id:"bmc-08",host:"bmc-node",ips:["192.168.1.108"],os:"BMC/OEM",last:"15 分钟前",online:false,cred:false}
+  ],
+  tasks: [
+    {id:"t-1001",cmd:"aisuan collect --json",host:"gpu-01",code:0,dur:"42.3s",time:"10:22:14",ok:true},
+    {id:"t-1002",cmd:"aisuan stress --gpu-burn 300",host:"gpu-03",code:0,dur:"301.0s",time:"09:58:41",ok:true},
+    {id:"t-1003",cmd:"aisuan collect --json",host:"gpu-04",code:1,dur:"3.1s",time:"09:31:05",ok:false},
+    {id:"t-1004",cmd:"nvidia-smi --query",host:"gpu-02",code:0,dur:"1.2s",time:"09:15:20",ok:true},
+    {id:"t-1005",cmd:"aisuan second-collect",host:"gpu-01",code:0,dur:"58.7s",time:"08:47:33",ok:true},
+    {id:"t-1006",cmd:"aisuan collect --json",host:"gpu-06",code:124,dur:"120.0s",time:"08:20:11",ok:false},
+    {id:"t-1007",cmd:"lsblk -J",host:"cpu-05",code:0,dur:"0.8s",time:"07:55:02",ok:true},
+    {id:"t-1008",cmd:"aisuan stress --nccl",host:"gpu-07",code:0,dur:"244.5s",time:"07:30:47",ok:true}
+  ],
+  reports: [
+    {id:"rpt-2048",host:"gpu-01",files:184,size:"12.4 MB",time:"2026-12-22 10:22"},
+    {id:"rpt-2047",host:"gpu-03",files:176,size:"11.8 MB",time:"2026-12-22 09:58"},
+    {id:"rpt-2046",host:"gpu-02",files:190,size:"13.1 MB",time:"2026-12-22 09:15"},
+    {id:"rpt-2045",host:"gpu-07",files:171,size:"11.2 MB",time:"2026-12-21 18:40"},
+    {id:"rpt-2044",host:"cpu-05",files: 88,size:"5.6 MB",time:"2026-12-21 16:12"},
+    {id:"rpt-2043",host:"gpu-01",files:180,size:"12.0 MB",time:"2026-12-21 14:55"}
+  ],
+  logs: [
+    {t:"10:24:01",lv:"info",src:"server",msg:"beacon 上报：gpu-01 (192.168.1.101) 心跳正常"},
+    {t:"10:22:14",lv:"info",src:"exec",msg:"gpu-01 执行完成：aisuan collect --json，退出码 0"},
+    {t:"10:20:03",lv:"warn",src:"checktools",msg:"gpu-04 缺失工具 storcli，RAID 检测跳过"},
+    {t:"10:18:47",lv:"info",src:"report",msg:"接收证据包 rpt-2048.tar.gz，校验通过 (184 文件)"},
+    {t:"10:15:22",lv:"error",src:"exec",msg:"gpu-06 执行超时：exit_code=124，120s 上限"},
+    {t:"10:12:10",lv:"info",src:"server",msg:"节点 gpu-06 超过 90 秒无心跳，标记离线"},
+    {t:"10:09:55",lv:"debug",src:"ws",msg:"建立网页终端连接：gpu-02 (term=xterm-256color)"},
+    {t:"10:07:31",lv:"info",src:"collect",msg:"gpu-01 采集完成：CPU/GPU/内存/磁盘/网卡 共 6 模块"},
+    {t:"10:03:18",lv:"warn",src:"checktools",msg:"gpu-03 dcgmi 版本 3.3.7，低于建议 4.x"},
+    {t:"09:58:41",lv:"info",src:"stress",msg:"gpu-03 gpu-burn 压测 300s 结束，无 ECC 错误"},
+    {t:"09:52:04",lv:"error",src:"report",msg:"证据包 gpu-04.tar.gz 缺少 evidence-package.json"},
+    {t:"09:45:12",lv:"info",src:"server",msg:"服务启动：监听 [::]:8080，数据目录 /var/lib/aisuan-server"},
+    {t:"09:40:00",lv:"info",src:"ssh",msg:"gpu-01 凭据登记：auth_type=password"},
+    {t:"09:35:26",lv:"debug",src:"files",msg:"gpu-02 SFTP 列目录：/var/log"}
+  ]
+};
+
+var SECTIONS = [
+  {key:"home",    name:"首页",       ic:"🏠", sub:"验收大屏概览（演示数据）"},
+  {key:"servers", name:"服务器管理", ic:"🖥️", sub:"被测机清单与在线状态"},
+  {key:"tasks",   name:"任务管理",   ic:"📋", sub:"下发执行记录"},
+  {key:"reports", name:"报告中心",   ic:"📦", sub:"证据包归档与下载"},
+  {key:"logs",    name:"采集日志",   ic:"📄", sub:"采集 / 执行 / 服务日志"},
+  {key:"settings",name:"系统设置",   ic:"⚙️", sub:"服务端配置项"}
+];
+
+/* ============ 工具 ============ */
+function esc(s){ return String(s==null?"":s).replace(/[&<>"]/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c];}); }
+
+function badge(lv){
+  var m={info:"badge info",warn:"badge warn",error:"badge bad",debug:"badge off"};
+  var t={info:"INFO",warn:"WARN",error:"ERROR",debug:"DEBUG"};
+  return '<span class="badge '+(m[lv]||"badge off")+'">'+(t[lv]||lv.toUpperCase())+'</span>';
+}
+
+/* ============ 导航 ============ */
+var nav=document.getElementById('nav');
+SECTIONS.forEach(function(s){
+  var a=document.createElement('a');
+  a.setAttribute('data-key',s.key);
+  a.innerHTML='<span class="ic">'+s.ic+'</span><span>'+s.name+'</span>';
+  a.onclick=function(){ show(s.key); };
+  nav.appendChild(a);
+});
+function show(key){
+  SECTIONS.forEach(function(s){
+    document.querySelector('nav a[data-key="'+s.key+'"]').classList.toggle('active',s.key===key);
+  });
+  var s=SECTIONS.filter(function(x){return x.key===key;})[0];
+  document.getElementById('page-title').textContent=s.name;
+  document.getElementById('page-sub').textContent=s.sub;
+  document.getElementById('content').innerHTML=render(key);
+  afterRender(key);
+  document.getElementById('sidebar').classList.remove('open');
+}
+
+/* ============ 渲染 ============ */
+function render(key){
+  switch(key){
+    case "home": return renderHome();
+    case "servers": return renderTablePage("servers");
+    case "tasks": return renderTablePage("tasks");
+    case "reports": return renderTablePage("reports");
+    case "logs": return renderLogs();
+    case "settings": return renderSettings();
+  }
+  return "";
+}
+
+/* ---- 首页 ---- */
+function renderHome(){
+  var hw=[["CPU",98,"#3b82f6"],["内存",96,"#38bdf8"],["磁盘",92,"#22c55e"],["GPU",95,"#f59e0b"]];
+  var avg=Math.round(hw.reduce(function(a,b){return a+b[1];},0)/hw.length);
+  return ''+
+  '<div class="kpis">'+
+    kpi("服务器总数","48","较昨日 +2","c-info","up")+
+    kpi("在线","46","90 秒窗口内有心跳","c-ok","up")+
+    kpi("离线","1","超过 90 秒无心跳","c-warn","down")+
+    kpi("异常","1","需人工复核","c-bad","down")+
+  '</div>'+
+  '<div class="panel" style="margin-bottom:18px">'+
+    '<div class="row"><h2 style="margin:0">本月验收通过率</h2><span class="badge ok" style="margin-left:auto">95.8%</span></div>'+
+    '<div style="margin-top:8px;font-size:13px;color:var(--muted)">共完成 <b class="num">48</b> 台交付，通过 <b class="num" style="color:var(--ok)">46</b> 台，异常 <b class="num" style="color:var(--danger)">1</b> 台，待复核 <b class="num">1</b> 台。</div>'+
+  '</div>'+
+  '<div class="charts">'+
+    '<div class="panel"><h2>硬件检测通过率</h2><div class="donut-wrap">'+
+      donut(avg,hw)+
+    '</div></div>'+
+    '<div class="panel"><h2>近 7 天检测趋势</h2>'+
+      '<div class="legendchart"><span><i class="dot" style="background:var(--primary)"></i>检测台数</span>'+
+      '<span><i class="dot" style="background:var(--ok)"></i>通过台数</span></div>'+
+      '<div id="trend"></div>'+
+    '</div>'+
+  '</div>'+
+  '<div class="bottom">'+
+    '<div class="panel"><h2>最近下发执行</h2>'+taskTable(DATA.tasks.slice(0,6))+'</div>'+
+    '<div class="panel"><h2>系统状态</h2><div class="status-list">'+statusList()+'</div></div>'+
+  '</div>';
+}
+function kpi(label,value,delta,cls,dir){
+  return '<div class="kpi '+cls+'"><div class="label">'+label+'</div>'+
+    '<div class="value">'+value+'</div>'+
+    '<div class="delta '+dir+'">'+delta+'</div></div>';
+}
+function donut(avg,items){
+  var R=64,C=2*Math.PI*R,off=0,segs='';
+  items.forEach(function(it){
+    var len=it[1]/100*C;
+    segs+='<circle cx="75" cy="75" r="'+R+'" fill="none" stroke="'+it[2]+'" stroke-width="13" '+
+      'stroke-dasharray="'+len+' '+(C-len)+'" stroke-dashoffset="'+(-off)+'" stroke-linecap="butt"></circle>';
+    off+=len;
+  });
+  var legend='<div class="legend">';
+  items.forEach(function(it){
+    legend+='<div class="li"><span class="dot" style="background:'+it[2]+'"></span>'+it[0]+
+      '<span class="pct">'+it[1]+'%</span></div>';
+  });
+  legend+='</div>';
+  return '<div class="donut"><svg width="150" height="150" viewBox="0 0 150 150">'+
+    '<circle cx="75" cy="75" r="'+R+'" fill="none" stroke="#0f1a2e" stroke-width="13"></circle>'+segs+'</svg>'+
+    '<div class="center"><b>'+avg+'%</b><span>平均通过</span></div></div>'+legend;
+}
+function renderTrend(){
+  var days=["周一","周二","周三","周四","周五","周六","周日"];
+  var detect=[8,12,9,15,11,14,10], pass=[7,11,9,14,10,13,10];
+  var W=560,H=200,padL=30,padB=26,padT=10,max=Math.max.apply(null,detect)*1.2;
+  var iw=(W-padL)/(detect.length);
+  var s='<svg width="100%" viewBox="0 0 '+W+' '+H+'" preserveAspectRatio="xMidYMid meet">';
+  // 网格线
+  for(var g=0;g<=4;g++){
+    var y=padT+(H-padT-padB)*g/4;
+    s+='<line x1="'+padL+'" y1="'+y+'" x2="'+W+'" y2="'+y+'" stroke="#1c2a45" stroke-width="1"></line>';
+  }
+  var barW=iw*0.32;
+  for(var i=0;i<detect.length;i++){
+    var x=padL+i*iw+iw/2;
+    var h1=(detect[i]/max)*(H-padT-padB);
+    var h2=(pass[i]/max)*(H-padT-padB);
+    var y1=H-padB-h1, y2=H-padB-h2;
+    s+='<rect x="'+(x-barW)+'" y="'+y1+'" width="'+(barW*0.9)+'" height="'+h1+'" rx="3" fill="rgba(59,130,246,.35)"></rect>';
+    s+='<rect x="'+x+'" y="'+y2+'" width="'+(barW*0.9)+'" height="'+h2+'" rx="3" fill="#22c55e"></rect>';
+    s+='<text x="'+x+'" y="'+(H-8)+'" fill="#64748b" font-size="11" text-anchor="middle">'+days[i]+'</text>';
+    s+='<title>'+days[i]+'：检测 '+detect[i]+' 台 / 通过 '+pass[i]+' 台</title>';
+  }
+  s+='</svg>';
+  return s;
+}
+function taskTable(tasks){
+  var rows=tasks.map(function(t){
+    return '<tr><td class="mono">'+esc(t.id)+'</td><td class="mono">'+esc(t.cmd)+'</td><td>'+esc(t.host)+'</td>'+
+      '<td class="num">'+t.code+'</td><td class="num">'+t.dur+'</td><td class="num">'+t.time+'</td>'+
+      '<td>'+(t.ok?'<span class="badge ok">成功</span>':'<span class="badge bad">失败</span>')+'</td></tr>';
+  }).join('');
+  return '<table><thead><tr><th>ID</th><th>命令</th><th>机器</th><th>退出码</th><th>耗时</th><th>时间</th><th>状态</th></tr></thead><tbody>'+rows+'</tbody></table>';
+}
+function statusList(){
+  var items=[
+    ["服务进程","运行中","ok",100],
+    ["SQLite 存储","正常","ok",100],
+    ["心跳通道","正常","ok",92],
+    ["SSH 通道","正常","ok",88],
+    ["WebSocket 终端","正常","ok",84],
+    ["磁盘占用","62%","warn",62]
+  ];
+  var R=19,C=2*Math.PI*R;
+  return items.map(function(it){
+    var color=it[2]==="ok"?varok():("#f59e0b");
+    var len=it[3]/100*C;
+    var ring='<div class="ring"><svg width="46" height="46" viewBox="0 0 46 46">'+
+      '<circle cx="23" cy="23" r="'+R+'" fill="none" stroke="#0f1a2e" stroke-width="4"></circle>'+
+      '<circle cx="23" cy="23" r="'+R+'" fill="none" stroke="'+color+'" stroke-width="4" '+
+      'stroke-dasharray="'+len+' '+(C-len)+'" stroke-linecap="round"></circle></svg>'+
+      '<div class="v">'+it[3]+'%</div></div>';
+    var st=it[2]==="ok"?'<span class="badge ok">'+it[1]+'</span>':'<span class="badge warn">'+it[1]+'</span>';
+    return '<div class="li">'+ring+'<span class="name">'+it[0]+'</span><span class="txt">'+it[1]+'</span><span class="state">'+st+'</span></div>';
+  }).join('');
+  function varok(){return "#22c55e";}
+}
+
+/* ---- 列表页（服务器/任务/报告，共用“筛选 + 表格”骨架） ---- */
+function renderTablePage(key){
+  var cfg={
+    servers:{title:"服务器清单",hint:"被测机通过 <span class='tag'>aisuan agent</span> 主动上报心跳，90 秒窗口内为在线。",cols:["机器 ID","主机名","IP 地址","操作系统","最近心跳","状态","凭据","操作"],search:["id","host","ips","os"],build:function(s){
+      return '<tr><td><span class="tag">'+esc(s.id)+'</span></td><td>'+esc(s.host)+'</td><td>'+esc(s.ips.join(", "))+'</td><td>'+esc(s.os)+'</td>'+
+        '<td class="num">'+esc(s.last)+'</td>'+
+        '<td>'+(s.online?'<span class="badge ok">在线</span>':'<span class="badge off">离线</span>')+'</td>'+
+        '<td>'+(s.cred?'<span class="badge info">已登记</span>':'<span class="badge warn">未登记</span>')+'</td>'+
+        '<td><a href="#" onclick="return false">详情</a> · <a href="#" onclick="return false">终端</a> · <a href="#" onclick="return false">文件</a></td></tr>';
+    }},
+    tasks:{title:"下发执行记录",hint:"通过 SSH 下发命令（默认 <span class='tag'>aisuan collect --json</span>，超时上限 600 秒）。",cols:["ID","命令","机器","退出码","耗时","时间","状态"],search:["id","cmd","host"],build:function(t){
+      return '<tr><td class="mono">'+esc(t.id)+'</td><td class="mono">'+esc(t.cmd)+'</td><td>'+esc(t.host)+'</td>'+
+        '<td class="num">'+t.code+'</td><td class="num">'+t.dur+'</td><td class="num">'+t.time+'</td>'+
+        '<td>'+(t.ok?'<span class="badge ok">成功</span>':'<span class="badge bad">失败</span>')+'</td></tr>';
+    }},
+    reports:{title:"报告归档",hint:"被测机推送的 tar.gz 证据包，含 <span class='tag'>evidence-package.json</span> 清单摘要。",cols:["报告 ID","机器","文件数","大小","上传时间","操作"],search:["id","host"],build:function(r){
+      return '<tr><td class="mono">'+esc(r.id)+'</td><td>'+esc(r.host)+'</td><td class="num">'+r.files+'</td><td class="num">'+esc(r.size)+'</td>'+
+        '<td class="num">'+esc(r.time)+'</td>'+
+        '<td><a href="#" onclick="return false">查看</a> · <a href="#" onclick="return false">下载</a></td></tr>';
+    }}
+  }[key];
+  var head=cfg.cols.map(function(c){return '<th>'+c+'</th>';}).join('');
+  return '<div class="panel"><h2>'+cfg.title+'</h2><div class="desc">'+cfg.hint+'</div>'+
+    '<div class="search"><input id="q-'+key+'" placeholder="关键字筛选…" oninput="filterTable(\''+key+'\')">'+
+    '<span class="muted small" id="cnt-'+key+'"></span></div>'+
+    '<table><thead><tr>'+head+'</tr></thead><tbody id="tb-'+key+'"></tbody></table></div>';
+}
+function fillTable(key){
+  var cfg={
+    servers:{data:DATA.servers,search:["id","host","ips","os"],build:buildServer},
+    tasks:{data:DATA.tasks,search:["id","cmd","host"],build:buildTask},
+    reports:{data:DATA.reports,search:["id","host"],build:buildReport}
+  }[key];
+  window._cfg=window._cfg||{}; window._cfg[key]=cfg;
+  renderTable(key);
+}
+function renderTable(key){
+  var cfg=window._cfg[key];
+  var q=(document.getElementById('q-'+key)||{}).value||"";
+  q=q.trim().toLowerCase();
+  var rows=cfg.data.filter(function(it){
+    if(!q) return true;
+    return cfg.search.some(function(f){ return String(it[f]||"").toLowerCase().indexOf(q)>=0; });
+  });
+  var tbody=document.getElementById('tb-'+key);
+  if(!rows.length){ tbody.innerHTML='<tr><td colspan="10" class="empty">无匹配结果</td></tr>'; }
+  else { tbody.innerHTML=rows.map(cfg.build).join(''); }
+  document.getElementById('cnt-'+key).textContent='共 '+rows.length+' 条';
+}
+function buildServer(s){
+  return '<tr><td><span class="tag">'+esc(s.id)+'</span></td><td>'+esc(s.host)+'</td><td>'+esc(s.ips.join(", "))+'</td><td>'+esc(s.os)+'</td>'+
+    '<td class="num">'+esc(s.last)+'</td>'+
+    '<td>'+(s.online?'<span class="badge ok">在线</span>':'<span class="badge off">离线</span>')+'</td>'+
+    '<td>'+(s.cred?'<span class="badge info">已登记</span>':'<span class="badge warn">未登记</span>')+'</td>'+
+    '<td><a href="#" onclick="return false">详情</a> · <a href="#" onclick="return false">终端</a> · <a href="#" onclick="return false">文件</a></td></tr>';
+}
+function buildTask(t){
+  return '<tr><td class="mono">'+esc(t.id)+'</td><td class="mono">'+esc(t.cmd)+'</td><td>'+esc(t.host)+'</td>'+
+    '<td class="num">'+t.code+'</td><td class="num">'+t.dur+'</td><td class="num">'+t.time+'</td>'+
+    '<td>'+(t.ok?'<span class="badge ok">成功</span>':'<span class="badge bad">失败</span>')+'</td></tr>';
+}
+function buildReport(r){
+  return '<tr><td class="mono">'+esc(r.id)+'</td><td>'+esc(r.host)+'</td><td class="num">'+r.files+'</td><td class="num">'+esc(r.size)+'</td>'+
+    '<td class="num">'+esc(r.time)+'</td>'+
+    '<td><a href="#" onclick="return false">查看</a> · <a href="#" onclick="return false">下载</a></td></tr>';
+}
+function filterTable(key){ renderTable(key); }
+
+/* ---- 采集日志 ---- */
+function renderLogs(){
+  return '<div class="panel"><h2>采集日志</h2>'+
+    '<div class="desc">采集 / 执行 / 服务日志（演示数据，可按级别与关键字筛选）。</div>'+
+    '<div class="search">'+
+      '<input id="q-logs" placeholder="关键字筛选…" oninput="renderLogsTable()">'+
+      '<select id="lv-logs" onchange="renderLogsTable()"><option value="">全部级别</option>'+
+      '<option value="info">INFO</option><option value="warn">WARN</option>'+
+      '<option value="error">ERROR</option><option value="debug">DEBUG</option></select>'+
+      '<span class="muted small" id="cnt-logs"></span>'+
+    '</div>'+
+    '<table><thead><tr><th style="width:90px">时间</th><th style="width:80px">级别</th><th style="width:110px">来源</th><th>消息</th></tr></thead>'+
+    '<tbody id="tb-logs"></tbody></table></div>';
+}
+function renderLogsTable(){
+  var q=(document.getElementById('q-logs').value||"").trim().toLowerCase();
+  var lv=document.getElementById('lv-logs').value;
+  var rows=DATA.logs.filter(function(l){
+    if(lv && l.lv!==lv) return false;
+    if(q && (l.msg+l.src).toLowerCase().indexOf(q)<0) return false;
+    return true;
+  });
+  var tb=document.getElementById('tb-logs');
+  if(!rows.length){ tb.innerHTML='<tr><td colspan="4" class="empty">无匹配日志</td></tr>'; }
+  else{
+    tb.innerHTML=rows.map(function(l){
+      return '<tr><td class="num mono">'+l.t+'</td><td>'+badge(l.lv)+'</td>'+
+        '<td class="muted">'+esc(l.src)+'</td><td>'+esc(l.msg)+'</td></tr>';
+    }).join('');
+  }
+  document.getElementById('cnt-logs').textContent='共 '+rows.length+' 条';
+}
+
+/* ---- 系统设置 ---- */
+function renderSettings(){
+  return '<div class="panel" style="max-width:560px"><h2>服务端配置</h2>'+
+    '<div class="desc">以下为服务端真实可配置项（演示表单，保存为假动作）。</div>'+
+    '<label>监听地址</label><input value=":8080" style="width:100%">'+
+    '<label>数据目录</label><input value="/var/lib/aisuan-server" style="width:100%">'+
+    '<label>心跳在线窗口</label><input value="90" style="width:100%"><span class="small muted">秒，超过视为离线</span>'+
+    '<label>执行超时上限</label><input value="600" style="width:100%"><span class="small muted">秒，单次下发上限</span>'+
+    '<label>SSH 凭据登记</label><input placeholder="用户名 root" style="width:100%;margin-bottom:6px"><input type="password" placeholder="密码 / 私钥" style="width:100%">'+
+    '<div class="row" style="margin-top:16px"><button class="primary" onclick="saveSettings()">保存配置</button>'+
+    '<span class="small muted" id="settings-msg"></span></div></div>';
+}
+function saveSettings(){
+  var m=document.getElementById('settings-msg');
+  m.textContent='✓ 已保存（演示，无实际写入）';
+  m.style.color='var(--ok)';
+  setTimeout(function(){ m.textContent=''; },2000);
+}
+
+/* ============ 后置渲染 ============ */
+function afterRender(key){
+  if(key==="home"){ document.getElementById('trend').innerHTML=renderTrend(); }
+  if(key==="servers"){ fillTable("servers"); }
+  if(key==="tasks"){ fillTable("tasks"); }
+  if(key==="reports"){ fillTable("reports"); }
+  if(key==="logs"){ renderLogsTable(); }
+}
+
+/* ============ 时钟 ============ */
+function tick(){
+  var d=new Date();
+  var p=function(n){return (n<10?"0":"")+n;};
+  document.getElementById('clock').textContent=
+    d.getFullYear()+"-"+p(d.getMonth()+1)+"-"+p(d.getDate())+" "+p(d.getHours())+":"+p(d.getMinutes())+":"+p(d.getSeconds());
+}
+tick(); setInterval(tick,1000);
+
+/* ============ 启动 ============ */
+show("home");
+</script>
+</body>
+</html>

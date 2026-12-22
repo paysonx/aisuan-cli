@@ -15,13 +15,15 @@ import (
 	"aisuan/internal/flow"
 )
 
-// newReviewCmd 构建 review 子命令：交互式确认复核结论与经办人并记录到交付状态。
+// newReviewCmd 构建 review 子命令：交互式确认复核结论并记录到交付状态，经办人统一为交付实施部。
+const reviewerDept = "交付实施部"
+
 func newReviewCmd(out io.Writer, in io.Reader, opts *rootOpts, rt *runtime) *cobra.Command {
 	return &cobra.Command{
 		Use:   "review",
-		Short: "人工复核：记录通过/不通过/暂缓结论与经办人",
-		Long: "交互式询问复核结论（通过/不通过/暂缓）、经办人（必填）与理由（可选）。\n" +
-			"结论不会自动生成，必须由经办人明确输入；记录写入交付状态并把 Z5 复核分区标记为已完成。",
+		Short: "人工复核：记录通过/不通过/暂缓结论",
+		Long: "交互式询问复核结论（通过/不通过/暂缓）与理由（可选）。\n" +
+			"结论不会自动生成，必须由经办人明确输入；经办人统一记为交付实施部，记录写入交付状态并把 Z5 复核分区标记为已完成。",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := runReview(in, out, rt, opts); err != nil {
@@ -48,17 +50,6 @@ func runReview(in io.Reader, out io.Writer, rt *runtime, opts *rootOpts) error {
 		return err
 	}
 
-	reviewer, err := promptRequiredLine(reader, out, "经办人: ")
-	if err != nil {
-		if errors.Is(err, errPromptEmpty) {
-			return errors.New("经办人不能为空")
-		}
-		if errors.Is(err, errPromptNoInput) {
-			return errors.New("未输入经办人，复核取消")
-		}
-		return err
-	}
-
 	reason, err := promptOptionalLine(reader, out, "理由（可选，回车跳过）: ")
 	if err != nil {
 		return err
@@ -70,7 +61,7 @@ func runReview(in io.Reader, out io.Writer, rt *runtime, opts *rootOpts) error {
 	}
 	rec := contract.ReviewRecord{
 		Verdict:    verdict,
-		Reviewer:   reviewer,
+		Reviewer:   reviewerDept,
 		Reason:     reason,
 		ReviewedAt: now.Format(time.RFC3339),
 	}

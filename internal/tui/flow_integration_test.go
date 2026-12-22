@@ -249,13 +249,6 @@ func TestAppSixPhaseFlowPersistsAndRestores(t *testing.T) {
 	mustContain(t, reviewView, "[差异] gpu.temp: 前=60 °C → 后=66 °C")
 	mustContain(t, reviewView, "A100")
 	d.key("2")
-	d.key("enter")
-	if appMustState(t, cfg).Phases[contract.PhaseReview].Status == contract.PhaseDone {
-		t.Fatal("未填写经办人时不应完成复核")
-	}
-	d.key("e")
-	d.typeText("张三")
-	d.key("enter")
 	d.key("m")
 	d.typeText("温升异常")
 	d.key("enter")
@@ -264,7 +257,7 @@ func TestAppSixPhaseFlowPersistsAndRestores(t *testing.T) {
 	if st.Phases[contract.PhaseReview].Status != contract.PhaseDone {
 		t.Fatalf("Z5 未落盘 done: %+v", st.Phases[contract.PhaseReview])
 	}
-	if st.Review == nil || st.Review.Verdict != contract.VerdictFail || st.Review.Reviewer != "张三" ||
+	if st.Review == nil || st.Review.Verdict != contract.VerdictFail || st.Review.Reviewer != "交付实施部" ||
 		st.Review.Reason != "温升异常" || st.Review.ReviewedAt != fixedNow.Format(time.RFC3339) {
 		t.Fatalf("复核记录落盘不符合预期: %+v", st.Review)
 	}

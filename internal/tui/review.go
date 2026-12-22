@@ -223,8 +223,11 @@ func secondCollectCmd(b Backend) tea.Cmd {
 	}
 }
 
-// reviewPage 是 Z5 复核页：GPU 二次采集、前后对比、人工三选一结论与经办人/理由录入。
-// 页面永不自动生成结论，必须由人工选择结论并填写经办人后提交。
+// reviewerDept 是复核经办人统一落款：不录入个人姓名，统一来自交付实施部。
+const reviewerDept = "交付实施部"
+
+// reviewPage 是 Z5 复核页：GPU 二次采集、前后对比、人工三选一结论与理由录入。
+// 页面永不自动生成结论，必须由人工选择结论后提交；经办人统一为交付实施部。
 type reviewPage struct {
 	cfg     Config
 	backend Backend
@@ -241,7 +244,7 @@ type reviewPage struct {
 	verdict   contract.Verdict
 	reviewer  string
 	reason    string
-	inputMode string // "reviewer" | "reason" | ""
+	inputMode string // "reason" | ""
 	input     textinput.Model
 	errMsg    string
 	notice    string
@@ -259,7 +262,7 @@ func newReviewPage(cfg Config) page {
 	in.Prompt = ""
 	in.CharLimit = 128
 	in.Width = 56
-	p := &reviewPage{cfg: cfg, backend: cfg.Backend, input: in}
+	p := &reviewPage{cfg: cfg, backend: cfg.Backend, reviewer: reviewerDept, input: in}
 	// 恢复现场：若 collect-2 已存在（之前已做过二次采集），直接展示对比结果。
 	if cfg.Backend != nil {
 		ctx := context.Background()
@@ -292,13 +295,6 @@ func (p *reviewPage) openInput(mode, initial string) {
 func (p *reviewPage) confirmInput() {
 	val := strings.TrimSpace(p.input.Value())
 	switch p.inputMode {
-	case "reviewer":
-		if val == "" {
-			p.errMsg = "经办人不能为空"
-			return
-		}
-		p.reviewer = val
-		p.notice = "经办人已填写: " + val
 	case "reason":
 		p.reason = val
 		p.notice = "复核理由已填写"
@@ -320,19 +316,14 @@ func (p *reviewPage) submit() (page, tea.Cmd) {
 		p.errMsg = "请先选择复核结论（1 通过 / 2 不通过 / 3 暂缓）"
 		return p, nil
 	}
-	reviewer := strings.TrimSpace(p.reviewer)
-	if reviewer == "" {
-		p.errMsg = "经办人不能为空，请按 e 输入经办人"
-		return p, nil
-	}
 	p.errMsg = ""
 	review := contract.ReviewRecord{
 		Verdict:    p.verdict,
-		Reviewer:   reviewer,
+		Reviewer:   p.reviewer,
 		Reason:     strings.TrimSpace(p.reason),
 		ReviewedAt: p.now().Format(time.RFC3339),
 	}
-	detail := fmt.Sprintf("人工复核结论: %s · 经办人: %s", review.Verdict.Label(), reviewer)
+	detail := fmt.Sprintf("人工复核结论: %s · 经办人: %s", review.Verdict.Label(), p.reviewer)
 	if review.Reason != "" {
 		detail += " · 理由: " + review.Reason
 	}
@@ -372,9 +363,6 @@ func (p *reviewPage) handleKey(k tea.KeyMsg) (page, tea.Cmd) {
 	case "3":
 		p.verdict = contract.VerdictHold
 		p.notice = "已选择结论: 暂缓（待提交）"
-		p.errMsg = ""
-	case "e":
-		p.openInput("reviewer", p.reviewer)
 		p.errMsg = ""
 	case "m":
 		p.openInput("reason", p.reason)
@@ -504,7 +492,7 @@ func (p *reviewPage) View(width, height int) string {
 	}
 	lines = append(lines, "")
 
-	lines = append(lines, sectionStyle.Render("人工复核（机器不自动生成结论，必须人工选择并填写经办人）"))
+	lines = append(lines, sectionStyle.Render("人工复核（机器不自动生成结论，经办人统一为交付实施部）"))
 	lines = append(lines, "结论:  "+p.verdictLine(contract.VerdictPass)+"   "+p.verdictLine(contract.VerdictFail)+"   "+p.verdictLine(contract.VerdictHold))
 	if p.verdict.Valid() {
 		lines = append(lines, "当前选择: "+p.verdict.Label()+"（按 Enter 提交人工复核结论）")
@@ -513,20 +501,14 @@ func (p *reviewPage) View(width, height int) string {
 	}
 
 	switch p.inputMode {
-	case "reviewer":
-		lines = append(lines, "经办人（必填，Enter 确认）: "+p.input.View())
 	case "reason":
 		lines = append(lines, "复核理由（Enter 确认）: "+p.input.View())
 	default:
-		reviewer := p.reviewer
-		if reviewer == "" {
-			reviewer = dimStyle.Render("未填写（按 e 输入）")
-		}
 		reason := p.reason
 		if reason == "" {
 			reason = dimStyle.Render("未填写（按 m 输入）")
 		}
-		lines = append(lines, "经办人: "+reviewer)
+		lines = append(lines, "经办人: "+p.reviewer)
 		lines = append(lines, "理由: "+reason)
 	}
 	if p.notice != "" {
@@ -535,7 +517,7 @@ func (p *reviewPage) View(width, height int) string {
 	if p.errMsg != "" {
 		lines = append(lines, errorStyle.Render(p.errMsg))
 	}
-	lines = append(lines, footerStyle.Render("g 二次采集 · 1/2/3 选择结论 · e 经办人 · m 理由 · Enter 提交 · ↑/↓ 滚动 · Esc 返回"))
+	lines = append(lines, footerStyle.Render("g 二次采集 · 1/2/3 选择结论 · m 理由 · Enter 提交 · ↑/↓ 滚动 · Esc 返回"))
 	_ = width
 	return strings.Join(lines, "\n")
 }

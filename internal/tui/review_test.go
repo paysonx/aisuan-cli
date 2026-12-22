@@ -134,9 +134,9 @@ func TestReviewInitialNoAutoVerdictAndValidation(t *testing.T) {
 	for _, want := range []string{
 		"Z5 复核确认", "二次采集: 尚未完成（按 g 采集 GPU 模块并写入 collect-2）",
 		"前后对比（collect-1 → collect-2，仅对比二次采集模块）", "暂无对比数据",
-		"人工复核（机器不自动生成结论，必须人工选择并填写经办人）",
+		"人工复核（机器不自动生成结论，经办人统一为交付实施部）",
 		"[ ] 通过", "[ ] 不通过", "[ ] 暂缓", "当前选择: 尚未选择",
-		"经办人: 未填写（按 e 输入）", "理由: 未填写（按 m 输入）",
+		"经办人: 交付实施部", "理由: 未填写（按 m 输入）",
 	} {
 		if !strings.Contains(v, want) {
 			t.Fatalf("初始视图缺少 %q:\n%s", want, v)
@@ -145,18 +145,13 @@ func TestReviewInitialNoAutoVerdictAndValidation(t *testing.T) {
 	if p.verdict != "" {
 		t.Fatalf("不得自动生成结论，got verdict=%q", p.verdict)
 	}
+	if p.reviewer != "交付实施部" {
+		t.Fatalf("经办人应固定为交付实施部，got reviewer=%q", p.reviewer)
+	}
 	// 未二次采集直接 Enter 应拒绝。
 	p, cmd := reviewKey(t, p, tea.KeyMsg{Type: tea.KeyEnter})
 	if cmd != nil || !strings.Contains(p.View(120, 30), "请先完成 GPU 二次采集（按 g）") {
 		t.Fatalf("未二次采集不应允许提交:\n%s", p.View(120, 30))
-	}
-	// 选结论未填经办人时应拒绝（需要先有二次采集）。
-	fb := &fakeBackend{reports: map[string]*contract.Report{}}
-	p2 := reviewReadyPage(t, fb)
-	p2, _ = reviewRune(t, p2, "2")
-	p2, cmd = reviewKey(t, p2, tea.KeyMsg{Type: tea.KeyEnter})
-	if cmd != nil || !strings.Contains(p2.View(120, 30), "经办人不能为空，请按 e 输入经办人") {
-		t.Fatalf("缺经办人不应允许提交:\n%s", p2.View(120, 30))
 	}
 }
 
@@ -201,9 +196,9 @@ func TestReviewSecondCollectFlowAndDiffView(t *testing.T) {
 			t.Fatalf("二次采集后视图缺少 %q:\n%s", want, v)
 		}
 	}
-	// 二次采集不得自动生成结论。
-	if p.verdict != "" || p.reviewer != "" {
-		t.Fatalf("二次采集后不得自动填结论或经办人: verdict=%q reviewer=%q", p.verdict, p.reviewer)
+	// 二次采集不得自动生成结论；经办人固定为交付实施部。
+	if p.verdict != "" || p.reviewer != "交付实施部" {
+		t.Fatalf("二次采集后结论不得自动填写、经办人应为交付实施部: verdict=%q reviewer=%q", p.verdict, p.reviewer)
 	}
 }
 
@@ -268,30 +263,15 @@ func TestReviewVerdictInputsSubmitAndRecord(t *testing.T) {
 			if p.verdict != tc.want {
 				t.Fatalf("按 %s 后 verdict=%q, want %q", tc.key, p.verdict, tc.want)
 			}
-			// 选择结论后还应有经办人，不得自动提交。
-			if p.reviewer != "" {
-				t.Fatalf("不得自动填写经办人")
+			// 经办人固定为交付实施部，不得自动提交。
+			if p.reviewer != "交付实施部" {
+				t.Fatalf("经办人应固定为交付实施部，got %q", p.reviewer)
 			}
 			v := p.View(120, 30)
 			if !strings.Contains(v, "当前选择: "+tc.want.Label()) {
 				t.Fatalf("视图未显示当前选择:\n%s", v)
 			}
 
-			// 经办人输入：空值被拒绝。
-			p, _ = reviewRune(t, p, "e")
-			if p.inputMode != "reviewer" {
-				t.Fatalf("e 应进入经办人输入")
-			}
-			p.input.SetValue("   ")
-			p, _ = reviewKey(t, p, tea.KeyMsg{Type: tea.KeyEnter})
-			if p.inputMode != "reviewer" || p.reviewer != "" || !strings.Contains(p.View(120, 30), "经办人不能为空") {
-				t.Fatalf("空经办人应被拒绝并保留输入:\n%s", p.View(120, 30))
-			}
-			p.input.SetValue("  张三 ")
-			p, _ = reviewKey(t, p, tea.KeyMsg{Type: tea.KeyEnter})
-			if p.inputMode != "" || p.reviewer != "张三" {
-				t.Fatalf("经办人应去空白后保存，got mode=%q reviewer=%q", p.inputMode, p.reviewer)
-			}
 			// 理由输入。
 			p, _ = reviewRune(t, p, "m")
 			if p.inputMode != "reason" {
@@ -303,7 +283,7 @@ func TestReviewVerdictInputsSubmitAndRecord(t *testing.T) {
 				t.Fatalf("理由保存失败: mode=%q reason=%q", p.inputMode, p.reason)
 			}
 			v = p.View(120, 30)
-			for _, want := range []string{"经办人: 张三", "理由: 显卡温度偏高", "当前选择: " + tc.want.Label()} {
+			for _, want := range []string{"经办人: 交付实施部", "理由: 显卡温度偏高", "当前选择: " + tc.want.Label()} {
 				if !strings.Contains(v, want) {
 					t.Fatalf("填写后视图缺少 %q:\n%s", want, v)
 				}
@@ -320,13 +300,13 @@ func TestReviewVerdictInputsSubmitAndRecord(t *testing.T) {
 			if comp.phase != contract.PhaseReview || comp.review == nil {
 				t.Fatalf("phaseCompleteMsg 错误: %+v", comp)
 			}
-			if comp.review.Verdict != tc.want || comp.review.Reviewer != "张三" || comp.review.Reason != "显卡温度偏高" {
+			if comp.review.Verdict != tc.want || comp.review.Reviewer != "交付实施部" || comp.review.Reason != "显卡温度偏高" {
 				t.Fatalf("ReviewRecord 错误: %+v", comp.review)
 			}
 			if comp.review.ReviewedAt != "2026-12-22T10:30:00Z" {
 				t.Fatalf("ReviewedAt 应使用注入时钟，got %q", comp.review.ReviewedAt)
 			}
-			if !strings.Contains(comp.detail, "人工复核结论: "+tc.want.Label()) || !strings.Contains(comp.detail, "经办人: 张三") || !strings.Contains(comp.detail, "理由: 显卡温度偏高") {
+			if !strings.Contains(comp.detail, "人工复核结论: "+tc.want.Label()) || !strings.Contains(comp.detail, "经办人: 交付实施部") || !strings.Contains(comp.detail, "理由: 显卡温度偏高") {
 				t.Fatalf("detail 错误: %q", comp.detail)
 			}
 		})

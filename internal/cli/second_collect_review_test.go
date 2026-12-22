@@ -158,39 +158,34 @@ func TestRunReviewInputsRecordState(t *testing.T) {
 		name       string
 		input      string
 		want       contract.Verdict
-		reviewer   string
 		reason     string
 		wantOutput []string
 	}{
 		{
 			name:       "数字1通过",
-			input:      "1\n张三\n\n",
+			input:      "1\n\n",
 			want:       contract.VerdictPass,
-			reviewer:   "张三",
-			wantOutput: []string{"复核已记录", "通过", "张三", "Z5 人工复核 已完成"},
+			wantOutput: []string{"复核已记录", "通过", "交付实施部", "Z5 人工复核 已完成"},
 		},
 		{
 			name:       "数字2不通过带理由",
-			input:      "2\n李四\n显存温度偏高需复测\n",
+			input:      "2\n显存温度偏高需复测\n",
 			want:       contract.VerdictFail,
-			reviewer:   "李四",
 			reason:     "显存温度偏高需复测",
-			wantOutput: []string{"不通过", "李四", "显存温度偏高需复测"},
+			wantOutput: []string{"不通过", "交付实施部", "显存温度偏高需复测"},
 		},
 		{
 			name:       "中文暂缓",
-			input:      "暂缓\n王五\n\n",
+			input:      "暂缓\n\n",
 			want:       contract.VerdictHold,
-			reviewer:   "王五",
-			wantOutput: []string{"暂缓", "王五"},
+			wantOutput: []string{"暂缓", "交付实施部"},
 		},
 		{
 			name:       "非法输入重问后通过",
-			input:      "9\npass\n赵六\n复测完成\n",
+			input:      "9\npass\n复测完成\n",
 			want:       contract.VerdictPass,
-			reviewer:   "赵六",
 			reason:     "复测完成",
-			wantOutput: []string{"无法识别的复核结论", "通过", "赵六"},
+			wantOutput: []string{"无法识别的复核结论", "通过", "交付实施部"},
 		},
 	}
 	for _, tc := range cases {
@@ -216,8 +211,8 @@ func TestRunReviewInputsRecordState(t *testing.T) {
 			if state.Review.Verdict != tc.want {
 				t.Errorf("Verdict = %q，期望 %q", state.Review.Verdict, tc.want)
 			}
-			if state.Review.Reviewer != tc.reviewer {
-				t.Errorf("Reviewer = %q，期望 %q", state.Review.Reviewer, tc.reviewer)
+			if state.Review.Reviewer != "交付实施部" {
+				t.Errorf("Reviewer = %q，期望统一为交付实施部", state.Review.Reviewer)
 			}
 			if state.Review.Reason != tc.reason {
 				t.Errorf("Reason = %q，期望 %q", state.Review.Reason, tc.reason)
@@ -239,8 +234,6 @@ func TestRunReviewRejectsMissingInputs(t *testing.T) {
 		want  string
 	}{
 		{name: "空输入不自动生成结论", input: "", want: "未输入复核结论"},
-		{name: "经办人为空", input: "1\n\n", want: "经办人不能为空"},
-		{name: "经办人EOF", input: "1\n", want: "未输入经办人"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -267,7 +260,7 @@ func TestRunReviewRejectsMissingInputs(t *testing.T) {
 func TestReviewCommandWiring(t *testing.T) {
 	rt := testRuntime(t)
 	var out bytes.Buffer
-	code := executeWithRuntime([]string{"--machine-id", "node-review-cmd", "review"}, &out, strings.NewReader("1\n张三\n\n"), rt)
+	code := executeWithRuntime([]string{"--machine-id", "node-review-cmd", "review"}, &out, strings.NewReader("1\n\n"), rt)
 	if code != 0 {
 		t.Fatalf("review 命令退出码 = %d，输出:\n%s", code, out.String())
 	}
@@ -275,7 +268,7 @@ func TestReviewCommandWiring(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadState error = %v", err)
 	}
-	if state.Review == nil || state.Review.Verdict != contract.VerdictPass || state.Review.Reviewer != "张三" {
+	if state.Review == nil || state.Review.Verdict != contract.VerdictPass || state.Review.Reviewer != "交付实施部" {
 		t.Fatalf("review 未正确写入: %+v", state.Review)
 	}
 }

@@ -138,6 +138,7 @@ func newRootCmdWithRuntime(out io.Writer, in io.Reader, rt *runtime) *cobra.Comm
 		newSecondCollectCmd(out, &opts, rt),
 		newReviewCmd(out, in, &opts, rt),
 		newReportCmd(out, &opts, rt),
+		newAgentCmd(out, &opts, rt),
 	)
 	return root
 }

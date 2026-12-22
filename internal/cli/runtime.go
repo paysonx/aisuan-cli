@@ -20,6 +20,8 @@ type runtime struct {
 	FollowInterval time.Duration
 	// LookPath 是工具预检的 PATH 查找函数（nil 时使用 exec.LookPath）。
 	LookPath checktools.LookPathFn
+	// AgentTransport 是节点心跳上报传输（nil 时使用真实 HTTP 传输）。
+	AgentTransport agentTransport
 }
 
 // defaultRuntime 返回使用真实实现的运行时。

@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AISUAN 交付服务端 · 文件管理</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="topbar">
+  <span class="brand">AISUAN 交付服务端</span>
+  <nav>
+    <a href="/">机器列表</a>
+    <a href="/reports.html">报告归档</a>
+  </nav>
+</header>
+<main>
+  <div class="row">
+    <h1>文件管理 · <span id="node-label"></span></h1>
+    <span class="spacer"></span>
+    <a class="btn" id="link-node">节点详情</a>
+    <a class="btn" id="link-terminal">打开终端</a>
+  </div>
+  <div id="load-msg" class="msg"></div>
+
+  <div class="panel">
+    <div class="row">
+      <button id="up-btn">返回上级</button>
+      <input type="text" id="path-input" value="." style="flex:1;min-width:240px" placeholder="相对 SSH 用户家目录的路径，例如 . 或 testdata">
+      <button id="go-btn">前往</button>
+      <button id="refresh-btn">刷新</button>
+    </div>
+    <div class="muted small" style="margin-top:6px">路径相对于远端 SSH 用户的家目录（家目录：<code id="home-label">…</code>）。</div>
+  </div>
+
+  <div class="panel">
+    <table>
+      <thead><tr><th>名称</th><th>大小</th><th>类型</th><th>修改时间</th><th>操作</th></tr></thead>
+      <tbody id="file-rows"><tr><td colspan="5" class="empty">加载中…</td></tr></tbody>
+    </table>
+  </div>
+
+  <div class="panel">
+    <h2 style="margin-top:0">上传文件</h2>
+    <form id="upload-form" class="inline-form">
+      <div class="field"><label for="file-input">选择本地文件</label><input type="file" id="file-input" required></div>
+      <div class="field" style="flex:1;min-width:240px"><label for="target-input">远端相对路径（留空 = 当前目录/原文件名）</label><input type="text" id="target-input" placeholder="例如 evidence/test.tar.gz"></div>
+      <button type="submit" class="primary">上传</button>
+    </form>
+    <div class="msg" id="upload-msg"></div>
+  </div>
+</main>
+<script src="/common.js"></script>
+<script>
+var nodeId = qs('node');
+var currentPath = '.';
+if (!nodeId) { setMsg(document.getElementById('load-msg'), '缺少节点参数 node', 'error'); }
+if (nodeId) document.getElementById('node-label').textContent = nodeId;
+
+function syncLinks() {
+  if (!nodeId) return;
+  document.getElementById('link-node').href = '/node.html?id=' + encodeURIComponent(nodeId);
+  document.getElementById('link-terminal').href = '/terminal.html?node=' + encodeURIComponent(nodeId);
+}
+syncLinks();
+
+async function loadFiles() {
+  if (!nodeId) return;
+  setMsg(document.getElementById('load-msg'), '');
+  var tbody = document.getElementById('file-rows');
+  try {
+    var data = await api('/api/v1/nodes/' + encodeURIComponent(nodeId) + '/files?path=' + encodeURIComponent(currentPath));
+    currentPath = data.path || currentPath;
+    document.getElementById('path-input').value = currentPath;
+    document.getElementById('home-label').textContent = data.home || '—';
+    var entries = data.entries || [];
+    if (!entries.length) {
+      tbody.innerHTML = '<tr><td colspan="5" class="empty">此目录为空</td></tr>';
+      return;
+    }
+    tbody.innerHTML = entries.map(function (e) {
+      var rel = joinRel(currentPath, e.name);
+      var nameCell = e.is_dir
+        ? '<a href="#" data-dir="' + esc(rel) + '">📁 ' + esc(e.name) + '</a>'
+        : '📄 ' + esc(e.name);
+      var op = e.is_dir ? '—' : '<a href="/api/v1/nodes/' + encodeURIComponent(nodeId) + '/files/download?path=' + encodeURIComponent(rel) + '">下载</a>';
+      return '<tr><td>' + nameCell + '</td><td>' + (e.is_dir ? '—' : esc(fmtSize(e.size))) + '</td><td>' + (e.is_dir ? '目录' : '文件') + '</td><td>' + esc(fmtTime(e.mod_time)) + '</td><td>' + op + '</td></tr>';
+    }).join('');
+    tbody.querySelectorAll('a[data-dir]').forEach(function (a) {
+      a.onclick = function (ev) {
+        ev.preventDefault();
+        currentPath = a.getAttribute('data-dir');
+        loadFiles();
+      };
+    });
+  } catch (e) {
+    tbody.innerHTML = '<tr><td colspan="5" class="empty">加载失败：' + esc(e.message) + '</td></tr>';
+  }
+}
+
+document.getElementById('go-btn').onclick = function () {
+  currentPath = document.getElementById('path-input').value.trim() || '.';
+  loadFiles();
+};
+document.getElementById('path-input').addEventListener('keydown', function (ev) {
+  if (ev.key === 'Enter') { currentPath = this.value.trim() || '.'; loadFiles(); }
+});
+document.getElementById('up-btn').onclick = function () { currentPath = parentRel(currentPath); loadFiles(); };
+document.getElementById('refresh-btn').onclick = loadFiles;
+
+document.getElementById('upload-form').onsubmit = async function (ev) {
+  ev.preventDefault();
+  var msg = document.getElementById('upload-msg');
+  var fileInput = document.getElementById('file-input');
+  if (!fileInput.files.length) { setMsg(msg, '请选择文件', 'error'); return; }
+  var file = fileInput.files[0];
+  var target = document.getElementById('target-input').value.trim() || joinRel(currentPath, file.name);
+  var fd = new FormData();
+  fd.append('path', target);
+  fd.append('file', file, file.name);
+  setMsg(msg, '上传中…');
+  try {
+    var r = await api('/api/v1/nodes/' + encodeURIComponent(nodeId) + '/files/upload', { method: 'POST', body: fd });
+    setMsg(msg, '上传成功：' + r.path + '（' + fmtSize(r.size) + '）', 'ok');
+    document.getElementById('target-input').value = '';
+    fileInput.value = '';
+    await loadFiles();
+  } catch (e) {
+    setMsg(msg, '上传失败：' + e.message, 'error');
+  }
+};
+
+loadFiles();
+</script>
+</body>
+</html>

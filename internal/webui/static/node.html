@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AISUAN 交付服务端 · 节点详情</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="topbar">
+  <span class="brand">AISUAN 交付服务端</span>
+  <nav>
+    <a href="/">机器列表</a>
+    <a href="/reports.html">报告归档</a>
+  </nav>
+</header>
+<main>
+  <div class="row">
+    <h1 id="title">节点详情</h1>
+    <span class="spacer"></span>
+    <a class="btn" id="link-terminal">打开终端</a>
+    <a class="btn" id="link-files">文件管理</a>
+  </div>
+  <div id="load-msg" class="msg"></div>
+
+  <div class="panel">
+    <h2 style="margin-top:0">基本信息</h2>
+    <dl class="kv" id="info"></dl>
+  </div>
+
+  <div class="panel">
+    <h2 style="margin-top:0">SSH 凭据登记</h2>
+    <div class="hint" id="cred-hint">尚未登记 SSH 凭据。Web 终端、下发执行与文件传输都需要先在这里登记凭据。</div>
+    <form id="cred-form" style="margin-top:12px">
+      <div class="inline-form">
+        <div class="field"><label for="username">SSH 用户名</label><input type="text" id="username" placeholder="例如 root" required></div>
+        <div class="field"><label for="auth-type">认证方式</label>
+          <select id="auth-type">
+            <option value="password">密码（优先）</option>
+            <option value="key">私钥</option>
+          </select>
+        </div>
+        <div class="field" id="password-field"><label for="password">密码</label><input type="password" id="password" autocomplete="new-password"></div>
+      </div>
+      <div id="key-field" style="display:none">
+        <label for="private-key">私钥内容（PEM，OpenSSH 或 RSA 格式，无口令）</label>
+        <textarea id="private-key" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"></textarea>
+      </div>
+      <div style="margin-top:12px"><button type="submit" class="primary">保存凭据</button></div>
+      <div class="msg" id="cred-msg"></div>
+    </form>
+    <div class="muted small" style="margin-top:8px">凭据仅保存在服务端本地 SQLite 文件中（数据目录权限 0700），接口不会回显密码或私钥。</div>
+  </div>
+
+  <div class="panel">
+    <h2 style="margin-top:0">SSH 下发执行</h2>
+    <form id="exec-form">
+      <div class="inline-form">
+        <div class="field" style="flex:1;min-width:280px"><label for="cmd">命令</label><input type="text" id="cmd" value="aisuan collect --json" style="width:100%" required></div>
+        <div class="field"><label for="timeout">超时（秒）</label><input type="number" id="timeout" value="60" min="1" max="600" style="width:90px"></div>
+        <button type="submit" class="primary">执行</button>
+      </div>
+    </form>
+    <div class="msg" id="exec-msg"></div>
+    <div id="exec-result" style="display:none;margin-top:10px">
+      <div class="muted small" id="exec-summary"></div>
+      <div class="small" style="margin-top:6px">标准输出</div>
+      <pre class="code" id="exec-stdout"></pre>
+      <div class="small" style="margin-top:6px">标准错误</div>
+      <pre class="code" id="exec-stderr"></pre>
+    </div>
+    <h2>执行历史</h2>
+    <table>
+      <thead><tr><th>时间</th><th>命令</th><th>退出码</th><th>耗时</th><th>标准输出摘要</th></tr></thead>
+      <tbody id="exec-rows"><tr><td colspan="5" class="empty">暂无执行历史</td></tr></tbody>
+    </table>
+  </div>
+
+  <div class="panel">
+    <h2 style="margin-top:0">最近报告</h2>
+    <table>
+      <thead><tr><th>ID</th><th>机器 ID</th><th>文件名</th><th>大小</th><th>上传时间</th><th>操作</th></tr></thead>
+      <tbody id="report-rows"><tr><td colspan="6" class="empty">暂无报告</td></tr></tbody>
+    </table>
+    <div style="margin-top:8px"><a href="/reports.html">查看全部报告与上传</a></div>
+  </div>
+</main>
+<script src="/common.js"></script>
+<script>
+var nodeId = qs('id');
+if (!nodeId) { document.getElementById('load-msg').textContent = '缺少节点参数 id'; }
+
+function renderDetail(d) {
+  document.getElementById('title').textContent = '节点详情 · ' + d.machine_id;
+  document.getElementById('link-terminal').href = '/terminal.html?node=' + encodeURIComponent(d.machine_id);
+  document.getElementById('link-files').href = '/files.html?node=' + encodeURIComponent(d.machine_id);
+  var badge = d.online ? '<span class="badge online">在线</span>' : '<span class="badge offline">离线</span>';
+  document.getElementById('info').innerHTML =
+    '<dt>机器 ID</dt><dd>' + esc(d.machine_id) + '</dd>' +
+    '<dt>主机名</dt><dd>' + esc(d.hostname || '—') + '</dd>' +
+    '<dt>IP 地址</dt><dd>' + esc((d.ips || []).join(', ') || '—') + '</dd>' +
+    '<dt>操作系统</dt><dd>' + esc(d.os || '—') + '</dd>' +
+    '<dt>状态</dt><dd>' + badge + '</dd>' +
+    '<dt>最近心跳</dt><dd>' + esc(fmtTime(d.last_seen)) + '</dd>' +
+    '<dt>首次上报</dt><dd>' + esc(fmtTime(d.created_at)) + '</dd>' +
+    '<dt>SSH 凭据</dt><dd>' + (d.has_credentials ? ('已登记：' + esc(d.credential_username) + '（' + (d.credential_auth_type === 'key' ? '私钥' : '密码') + '，更新于 ' + esc(fmtTime(d.credential_updated_at)) + '）') : '未登记') + '</dd>';
+  document.getElementById('cred-hint').style.display = d.has_credentials ? 'none' : '';
+  if (d.has_credentials) {
+    document.getElementById('username').value = d.credential_username || '';
+    document.getElementById('auth-type').value = d.credential_auth_type === 'key' ? 'key' : 'password';
+    toggleAuth();
+  }
+  var reports = d.recent_reports || [];
+  document.getElementById('report-rows').innerHTML = reports.length ? reports.map(function (r) {
+    return '<tr><td>' + r.id + '</td><td>' + esc(r.machine_id) + '</td><td>' + esc(r.filename) + '</td><td>' + esc(fmtSize(r.size)) + '</td><td>' + esc(fmtTime(r.uploaded_at)) + '</td><td><a href="/api/v1/reports/' + r.id + '/download">下载</a> · <a href="/reports.html#report-' + r.id + '">查看清单</a></td></tr>';
+  }).join('') : '<tr><td colspan="6" class="empty">暂无报告</td></tr>';
+  renderExecs(d.recent_execs || []);
+}
+
+function renderExecs(list) {
+  var el = document.getElementById('exec-rows');
+  if (!list.length) { el.innerHTML = '<tr><td colspan="5" class="empty">暂无执行历史</td></tr>'; return; }
+  el.innerHTML = list.map(function (r) {
+    var brief = (r.stdout || r.stderr || '').slice(0, 80).replace(/\s+/g, ' ');
+    return '<tr><td>' + esc(fmtTime(r.created_at)) + '</td><td><code>' + esc(r.cmd) + '</code></td><td>' + r.exit_code + '</td><td>' + r.duration_ms + ' ms</td><td title="' + esc(brief) + '">' + esc(brief || '—') + '</td></tr>';
+  }).join('');
+}
+
+async function loadDetail() {
+  if (!nodeId) return;
+  try {
+    var d = await api('/api/v1/nodes/' + encodeURIComponent(nodeId));
+    renderDetail(d);
+  } catch (e) {
+    setMsg(document.getElementById('load-msg'), '加载失败：' + e.message, 'error');
+  }
+}
+
+function toggleAuth() {
+  var key = document.getElementById('auth-type').value === 'key';
+  document.getElementById('password-field').style.display = key ? 'none' : '';
+  document.getElementById('key-field').style.display = key ? '' : 'none';
+}
+document.getElementById('auth-type').onchange = toggleAuth;
+
+document.getElementById('cred-form').onsubmit = async function (ev) {
+  ev.preventDefault();
+  var msg = document.getElementById('cred-msg');
+  var authType = document.getElementById('auth-type').value;
+  var body = {
+    username: document.getElementById('username').value.trim(),
+    auth_type: authType,
+    password: authType === 'password' ? document.getElementById('password').value : '',
+    private_key: authType === 'key' ? document.getElementById('private-key').value : ''
+  };
+  if (!body.username) { setMsg(msg, '请填写 SSH 用户名', 'error'); return; }
+  if (authType === 'password' && !body.password) { setMsg(msg, '请填写密码', 'error'); return; }
+  if (authType === 'key' && !body.private_key.trim()) { setMsg(msg, '请粘贴私钥内容', 'error'); return; }
+  try {
+    await api('/api/v1/nodes/' + encodeURIComponent(nodeId) + '/credentials', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+    });
+    setMsg(msg, '凭据已保存', 'ok');
+    document.getElementById('password').value = '';
+    document.getElementById('private-key').value = '';
+    await loadDetail();
+  } catch (e) {
+    setMsg(msg, '保存失败：' + e.message, 'error');
+  }
+};
+
+document.getElementById('exec-form').onsubmit = async function (ev) {
+  ev.preventDefault();
+  var msg = document.getElementById('exec-msg');
+  setMsg(msg, '执行中…');
+  var body = {
+    cmd: document.getElementById('cmd').value.trim(),
+    timeout_s: Number(document.getElementById('timeout').value) || 60
+  };
+  try {
+    var r = await api('/api/v1/nodes/' + encodeURIComponent(nodeId) + '/exec', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+    });
+    setMsg(msg, '执行完成', 'ok');
+    document.getElementById('exec-result').style.display = '';
+    document.getElementById('exec-summary').textContent = '退出码 ' + r.exit_code + ' · 耗时 ' + r.duration_ms + ' ms';
+    document.getElementById('exec-stdout').textContent = r.stdout || '（空）';
+    document.getElementById('exec-stderr').textContent = r.stderr || '（空）';
+    var hist = await api('/api/v1/nodes/' + encodeURIComponent(nodeId) + '/exec');
+    renderExecs(hist.results || []);
+  } catch (e) {
+    setMsg(msg, '执行失败：' + e.message, 'error');
+    try {
+      var hist2 = await api('/api/v1/nodes/' + encodeURIComponent(nodeId) + '/exec');
+      renderExecs(hist2.results || []);
+    } catch (_) {}
+  }
+};
+
+loadDetail();
+setInterval(loadDetail, 15000);
+</script>
+</body>
+</html>

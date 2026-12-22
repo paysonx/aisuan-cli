@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AISUAN 交付服务端 · 网页终端</title>
+<link rel="stylesheet" href="/xterm.css">
+<link rel="stylesheet" href="/style.css">
+<style>
+  html, body { height: 100%; }
+  body { display: flex; flex-direction: column; background: #0f172a; overflow: hidden; }
+  #term-toolbar {
+    display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+    padding: 8px 16px; background: #1e293b; color: #e2e8f0; font-size: 13px;
+  }
+  #term-toolbar .brand { font-weight: 700; margin-right: 8px; }
+  #term-toolbar a { color: #93c5fd; }
+  #term-toolbar input, #term-toolbar select {
+    background: #0f172a; color: #e2e8f0; border: 1px solid #334155; border-radius: 5px; padding: 4px 8px; font-size: 13px;
+  }
+  #term-status { color: #94a3b8; }
+  #term-status.ok { color: #4ade80; }
+  #term-status.err { color: #f87171; }
+  #terminal-wrap { flex: 1; min-height: 0; padding: 6px 8px; overflow: hidden; }
+  #terminal { width: 100%; height: 100%; }
+</style>
+</head>
+<body>
+<div id="term-toolbar">
+  <span class="brand">AISUAN 网页终端</span>
+  <span>节点：<code id="node-label"></code></span>
+  <label style="display:inline;color:#94a3b8;margin:0">用户</label>
+  <input type="text" id="user-input" placeholder="留空用已登记凭据用户名" style="width:180px">
+  <button id="connect-btn" class="primary">连接</button>
+  <button id="disconnect-btn">断开</button>
+  <span id="term-status" style="margin-left:auto">未连接</span>
+  <a href="/">返回机器列表</a>
+</div>
+<div id="terminal-wrap"><div id="terminal"></div></div>
+
+<script src="/xterm.js"></script>
+<script src="/addon-fit.js"></script>
+<script src="/common.js"></script>
+<script>
+(function () {
+  var nodeId = qs('node');
+  document.getElementById('node-label').textContent = nodeId || '（缺少 node 参数）';
+  var statusEl = document.getElementById('term-status');
+  function setStatus(text, cls) {
+    statusEl.textContent = text;
+    statusEl.className = cls || '';
+  }
+
+  var term = new Terminal({
+    cursorBlink: true,
+    fontSize: 14,
+    scrollback: 5000,
+    theme: { background: '#0f172a', foreground: '#e2e8f0', cursor: '#93c5fd', selectionBackground: '#334155' }
+  });
+  var fitAddon = new FitAddon.FitAddon();
+  term.loadAddon(fitAddon);
+  term.open(document.getElementById('terminal'));
+
+  var ws = null;
+  var decoder = new TextDecoder('utf-8');
+  var encoder = new TextEncoder();
+  var fitPending = false;
+
+  function safeFit() {
+    try { fitAddon.fit(); } catch (e) { /* 容器尚未布局时忽略 */ }
+  }
+  function sendResize() {
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: 'resize', cols: term.cols, rows: term.rows }));
+    }
+  }
+  // 窗口尺寸变化去抖后再 fit 并通知远端调整 PTY（避免抖屏与大量 resize 帧）。
+  var onViewportChange = debounce(function () {
+    safeFit();
+    sendResize();
+  }, 150);
+  var ro = new ResizeObserver(onViewportChange);
+  ro.observe(document.getElementById('terminal-wrap'));
+  window.addEventListener('resize', onViewportChange);
+
+  // 用户键盘输入 → 文本帧 JSON {type:"data", data:"..."}。
+  term.onData(function (data) {
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: 'data', data: data }));
+    }
+  });
+
+  function connect() {
+    if (!nodeId) { setStatus('缺少 node 参数', 'err'); return; }
+    if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
+    safeFit();
+    var proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
+    var user = document.getElementById('user-input').value.trim();
+    var url = proto + location.host + '/api/v1/ws/ssh?node=' + encodeURIComponent(nodeId) +
+      '&user=' + encodeURIComponent(user) + '&term=' + encodeURIComponent('xterm-256color');
+    setStatus('正在连接…');
+    term.writeln('\x1b[90m正在连接 ' + nodeId + ' …\x1b[0m');
+    ws = new WebSocket(url);
+    ws.binaryType = 'arraybuffer';
+
+    ws.onopen = function () {
+      // 先 fit() 并把初始行列发给服务端，服务端据此 RequestPty 后再启动 Shell。
+      safeFit();
+      sendResize();
+      setStatus('已连接', 'ok');
+      term.focus();
+    };
+    ws.onmessage = function (ev) {
+      if (typeof ev.data === 'string') {
+        try {
+          var m = JSON.parse(ev.data);
+          if (m.type === 'error') {
+            term.writeln('\r\n\x1b[31m' + (m.error || m.message || '连接出错') + '\x1b[0m');
+            setStatus(m.error || m.message || '连接出错', 'err');
+          } else if (m.type === 'pong') {
+            // 心跳应答，无需处理
+          }
+        } catch (e) {
+          term.write(ev.data);
+        }
+        return;
+      }
+      var bytes = ev.data instanceof ArrayBuffer ? new Uint8Array(ev.data) : encoder.encode(String(ev.data));
+      term.write(decoder.decode(bytes, { stream: true }));
+    };
+    ws.onerror = function () {
+      setStatus('连接错误（请确认已登记 SSH 凭据且节点可达）', 'err');
+    };
+    ws.onclose = function (ev) {
+      var was = ws;
+      ws = null;
+      document.getElementById('disconnect-btn').disabled = false;
+      if (statusEl.className !== 'err') setStatus('连接已断开', '');
+      term.writeln('\r\n\x1b[90m连接已关闭\x1b[0m');
+      try { if (was) was.close(); } catch (e) {}
+    };
+  }
+
+  function disconnect() {
+    if (!ws) { setStatus('未连接'); return; }
+    ws.close(1000, '用户断开');
+  }
+
+  document.getElementById('connect-btn').onclick = connect;
+  document.getElementById('disconnect-btn').onclick = disconnect;
+  document.getElementById('user-input').addEventListener('keydown', function (ev) {
+    if (ev.key === 'Enter') connect();
+  });
+  safeFit();
+  if (nodeId) connect();
+})();
+</script>
+</body>
+</html>

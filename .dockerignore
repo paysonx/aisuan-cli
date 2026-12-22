@@ -1,0 +1,8 @@
+.git
+.gitignore
+.superpowers
+aisuan-server
+*.log
+data
+.vscode
+.idea

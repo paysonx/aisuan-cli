@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AISUAN 交付服务端 · 机器列表</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="topbar">
+  <span class="brand">AISUAN 交付服务端</span>
+  <nav>
+    <a href="/" class="active">机器列表</a>
+    <a href="/reports.html">报告归档</a>
+  </nav>
+</header>
+<main>
+  <div class="row">
+    <h1>机器列表</h1>
+    <span class="spacer"></span>
+    <span class="muted small" id="update-time"></span>
+    <button id="refresh">刷新</button>
+  </div>
+  <div class="hint">服务器端不主动发现节点：请在被测机运行 <code>aisuan agent</code> 定时上报心跳（systemd 托管）。超过 90 秒无心跳显示为离线。</div>
+  <div class="panel" style="margin-top:16px">
+    <table>
+      <thead>
+        <tr><th>机器 ID</th><th>主机名</th><th>IP 地址</th><th>操作系统</th><th>最近心跳</th><th>状态</th><th>操作</th></tr>
+      </thead>
+      <tbody id="rows"><tr><td colspan="7" class="empty">加载中…</td></tr></tbody>
+    </table>
+  </div>
+</main>
+<script src="/common.js"></script>
+<script>
+async function load() {
+  var tbody = document.getElementById('rows');
+  try {
+    var data = await api('/api/v1/nodes');
+    var nodes = data.nodes || [];
+    document.getElementById('update-time').textContent = '更新于 ' + new Date().toLocaleTimeString('zh-CN', { hour12: false });
+    if (!nodes.length) {
+      tbody.innerHTML = '<tr><td colspan="7" class="empty">暂无节点上报。在被测机执行 <code>aisuan agent</code> 后会自动出现在这里。</td></tr>';
+      return;
+    }
+    tbody.innerHTML = nodes.map(function (n) {
+      var id = encodeURIComponent(n.machine_id);
+      var badge = n.online ? '<span class="badge online">在线</span>' : '<span class="badge offline">离线</span>';
+      return '<tr>' +
+        '<td><a href="/node.html?id=' + id + '">' + esc(n.machine_id) + '</a></td>' +
+        '<td>' + esc(n.hostname || '—') + '</td>' +
+        '<td>' + esc((n.ips || []).join(', ') || '—') + '</td>' +
+        '<td>' + esc(n.os || '—') + '</td>' +
+        '<td>' + esc(fmtTime(n.last_seen)) + '</td>' +
+        '<td>' + badge + '</td>' +
+        '<td><a href="/node.html?id=' + id + '">详情</a> · <a href="/terminal.html?node=' + id + '">终端</a> · <a href="/files.html?node=' + id + '">文件</a></td>' +
+        '</tr>';
+    }).join('');
+  } catch (e) {
+    tbody.innerHTML = '<tr><td colspan="7" class="empty">加载失败：' + esc(e.message) + '</td></tr>';
+  }
+}
+document.getElementById('refresh').onclick = load;
+load();
+setInterval(load, 10000);
+</script>
+</body>
+</html>

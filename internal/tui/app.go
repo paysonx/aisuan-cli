@@ -95,7 +95,8 @@ const (
 	screenRuns
 	screenRunDetail
 	screenTasks
-	screenPage // 六个现有交付分区页面
+	screenPage     // 六个现有交付分区页面
+	screenHWResult // 只读硬件查询结果页
 )
 
 // escHandler 是可选的输入态 Esc 取消接口：页面实现后，输入编辑态第一次 Esc
@@ -121,6 +122,9 @@ type appModel struct {
 	flowMenu    *flowMenuModel
 	placeholder *placeholderScreen
 	page        page
+	systemMenu  *systemMenuModel
+	gpuMenu     *gpuMenuModel
+	hwPage      *hardwareResultPage
 	screen      screen
 	notice      string
 	width       int
@@ -154,6 +158,18 @@ func (m appModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
+		if m.screen == screenHWResult && m.hwPage != nil {
+			p, cmd := m.hwPage.Update(msg)
+			m.hwPage = p
+			return m, cmd
+		}
+		return m, nil
+	case hardwareQueryMsg:
+		if m.screen == screenHWResult && m.hwPage != nil {
+			p, cmd := m.hwPage.Update(msg)
+			m.hwPage = p
+			return m, cmd
+		}
 		return m, nil
 	case phaseCompleteMsg:
 		return m.completePhase(msg)
@@ -180,7 +196,13 @@ func (m appModel) routeKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.updateFlowMenu(msg)
 	case screenPage:
 		return m.updatePage(msg)
-	case screenSystem, screenGPU, screenTools, screenToolForm, screenTaskLog,
+	case screenSystem:
+		return m.updateSystemMenu(msg)
+	case screenGPU:
+		return m.updateGPUMenu(msg)
+	case screenHWResult:
+		return m.updateHWResult(msg)
+	case screenTools, screenToolForm, screenTaskLog,
 		screenHistory, screenRuns, screenRunDetail, screenTasks:
 		return m.updatePlaceholder(msg)
 	}
@@ -212,7 +234,7 @@ func (m appModel) updateMainMenu(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.openPlaceholder(screenTools, "测试工具")
 	case "s":
 		m.cursor = 2
-		return m.openPlaceholder(screenSystem, "系统信息")
+		return m.openSystemMenu()
 	case "l":
 		m.cursor = 3
 		return m.openPlaceholder(screenHistory, "历史日志")
@@ -230,7 +252,7 @@ func (m appModel) openMainCurrent() (tea.Model, tea.Cmd) {
 	case 1:
 		return m.openPlaceholder(screenTools, "测试工具")
 	case 2:
-		return m.openPlaceholder(screenSystem, "系统信息")
+		return m.openSystemMenu()
 	case 3:
 		return m.openPlaceholder(screenHistory, "历史日志")
 	case 4:
@@ -253,6 +275,36 @@ func (m appModel) openPlaceholder(s screen, title string) (tea.Model, tea.Cmd) {
 	m.flowMenu = nil
 	m.notice = ""
 	return m, nil
+}
+
+// openSystemMenu 打开系统信息二级菜单。
+func (m appModel) openSystemMenu() (tea.Model, tea.Cmd) {
+	m.screen = screenSystem
+	m.systemMenu = &systemMenuModel{}
+	m.gpuMenu = nil
+	m.hwPage = nil
+	m.placeholder = nil
+	m.flowMenu = nil
+	m.notice = ""
+	return m, nil
+}
+
+// openGPUMenu 打开 GPU 子菜单（保留 systemMenu 以便 Esc 返回）。
+func (m appModel) openGPUMenu() (tea.Model, tea.Cmd) {
+	m.screen = screenGPU
+	m.gpuMenu = &gpuMenuModel{}
+	m.hwPage = nil
+	m.notice = ""
+	return m, nil
+}
+
+// openHWResult 进入只读硬件查询结果页并返回首次查询命令。
+func (m appModel) openHWResult(module, section, title string, parent screen) (tea.Model, tea.Cmd) {
+	m.screen = screenHWResult
+	p := newHardwareResultPage(m.cfg.Backend, module, section, title, parent)
+	m.hwPage = p
+	m.notice = ""
+	return m, p.startQuery()
 }
 
 func (m appModel) updateFlowMenu(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
@@ -329,6 +381,99 @@ func (m appModel) updatePlaceholder(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+// updateSystemMenu 处理系统信息菜单按键。
+func (m appModel) updateSystemMenu(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if m.systemMenu == nil {
+		m.systemMenu = &systemMenuModel{}
+	}
+	switch msg.String() {
+	case "esc":
+		m.screen = screenMain
+		m.systemMenu = nil
+		m.notice = ""
+		return m, nil
+	case "up", "k":
+		if m.systemMenu.cursor > 0 {
+			m.systemMenu.cursor--
+		}
+		return m, nil
+	case "down", "j":
+		if m.systemMenu.cursor < len(systemMenuItems)-1 {
+			m.systemMenu.cursor++
+		}
+		return m, nil
+	case "enter":
+		c := m.systemMenu.cursor
+		if c < 0 || c >= len(systemMenuItems) {
+			return m, nil
+		}
+		item := systemMenuItems[c]
+		if item.hasSub {
+			return m.openGPUMenu()
+		}
+		return m.openHWResult(item.module, "", "系统信息 › "+item.label, screenSystem)
+	}
+	return m, nil
+}
+
+// updateGPUMenu 处理 GPU 子菜单按键。
+func (m appModel) updateGPUMenu(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if m.gpuMenu == nil {
+		m.gpuMenu = &gpuMenuModel{}
+	}
+	switch msg.String() {
+	case "esc":
+		m.screen = screenSystem
+		m.gpuMenu = nil
+		m.notice = ""
+		return m, nil
+	case "up", "k":
+		if m.gpuMenu.cursor > 0 {
+			m.gpuMenu.cursor--
+		}
+		return m, nil
+	case "down", "j":
+		if m.gpuMenu.cursor < len(gpuMenuItems)-1 {
+			m.gpuMenu.cursor++
+		}
+		return m, nil
+	case "enter":
+		c := m.gpuMenu.cursor
+		if c < 0 || c >= len(gpuMenuItems) {
+			return m, nil
+		}
+		item := gpuMenuItems[c]
+		return m.openHWResult("gpu", item.section, "系统信息 › GPU 显卡 › "+item.label, screenGPU)
+	}
+	return m, nil
+}
+
+// updateHWResult 处理结果页按键；Esc 返回其父级界面（GPU 分段回 GPU 子菜单）。
+func (m appModel) updateHWResult(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if msg.Type == tea.KeyEsc {
+		parent := screenSystem
+		if m.hwPage != nil {
+			parent = m.hwPage.parent
+		}
+		m.hwPage = nil
+		m.screen = parent
+		if parent == screenGPU && m.gpuMenu == nil {
+			m.gpuMenu = &gpuMenuModel{}
+		}
+		if parent == screenSystem && m.systemMenu == nil {
+			m.systemMenu = &systemMenuModel{}
+		}
+		m.notice = ""
+		return m, nil
+	}
+	if m.hwPage != nil {
+		p, cmd := m.hwPage.Update(msg)
+		m.hwPage = p
+		return m, cmd
+	}
+	return m, nil
+}
+
 // cloneState 深拷贝交付状态，保证先落盘成功再替换内存状态。
 func cloneState(st *contract.DeliveryState, cfg Config) *contract.DeliveryState {
 	if st == nil {
@@ -397,7 +542,23 @@ func (m appModel) View() string {
 		if m.flowMenu != nil {
 			return renderTopBar(m.cfg, m.state) + "\n" + renderFlowMenuBody(m)
 		}
-	case screenSystem, screenGPU, screenTools, screenToolForm, screenTaskLog,
+	case screenSystem:
+		if m.systemMenu != nil {
+			return renderTopBar(m.cfg, m.state) + "\n" + renderSystemMenuBody(m)
+		}
+	case screenGPU:
+		if m.gpuMenu != nil {
+			return renderTopBar(m.cfg, m.state) + "\n" + renderGPUMenuBody(m)
+		}
+	case screenHWResult:
+		if m.hwPage != nil {
+			h := m.height - 5
+			if h < 5 {
+				h = 5
+			}
+			return renderTopBar(m.cfg, m.state) + "\n" + m.hwPage.View(m.width, h)
+		}
+	case screenTools, screenToolForm, screenTaskLog,
 		screenHistory, screenRuns, screenRunDetail, screenTasks:
 		if m.placeholder != nil {
 			return renderTopBar(m.cfg, m.state) + "\n" + m.placeholder.View(m.width, m.height)

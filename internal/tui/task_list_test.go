@@ -2,6 +2,7 @@ package tui
 
 import (
 	"errors"
+	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -10,6 +11,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"aisuan/internal/contract"
+	"aisuan/internal/task"
 )
 
 // enterTaskList 从主菜单进入历史日志二级菜单再进入压测任务列表，返回列表模型与加载命令。
@@ -46,6 +48,36 @@ func twoTaskSummaries() []TaskSummary {
 		{ID: "task-bbb", Type: "stress", Status: contract.TaskCompleted, StartedAt: start, FinishedAt: &end},
 		{ID: "task-aaa", Type: "gpuburn", Status: contract.TaskRunning, StartedAt: start},
 	}
+}
+
+// lineContaining 返回包含子串的第一行（含 ANSI 转义），无匹配返回空串。
+func lineContaining(s, sub string) string {
+	for _, ln := range strings.Split(s, "\n") {
+		if strings.Contains(ln, sub) {
+			return ln
+		}
+	}
+	return ""
+}
+
+// readTaskFile 读取任务状态文件全文（测试失败时直接 fatal）。
+func readTaskFile(t *testing.T, path string) string {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("读取 %s: %v", path, err)
+	}
+	return string(b)
+}
+
+// mtimeOf 返回文件修改时间（测试失败时直接 fatal）。
+func mtimeOf(t *testing.T, path string) time.Time {
+	t.Helper()
+	fi, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("stat %s: %v", path, err)
+	}
+	return fi.ModTime()
 }
 
 func TestTaskListEmptyStateNoWrite(t *testing.T) {
@@ -111,9 +143,13 @@ func TestTaskListShowsFieldsAndOrder(t *testing.T) {
 	if strings.Index(view, "❯ task-bbb") < 0 || strings.Index(view, "❯ task-bbb") > strings.Index(view, "  task-aaa") {
 		t.Fatalf("列表应按后端顺序展示:\n%s", view)
 	}
-	// 运行中任务无结束时间：不应出现多余占位或伪造时间。
-	if strings.Contains(view, "task-aaa  GPU Burn 压力测试 (gpuburn)  运行中  2026-01-02T03:04:05Z  ") {
-		t.Fatalf("运行中任务不应显示结束时间:\n%s", view)
+	// 运行中任务无结束时间：该行以开始时间结尾，且不含结束时间。
+	runningRow := lineContaining(view, "task-aaa")
+	if !strings.HasSuffix(strings.TrimSpace(runningRow), "2026-01-02T03:04:05Z") {
+		t.Fatalf("运行中任务行应以开始时间结尾（无结束时间）: %q", runningRow)
+	}
+	if strings.Contains(runningRow, "2026-01-02T03:05:05Z") {
+		t.Fatalf("运行中任务行不应出现结束时间: %q", runningRow)
 	}
 }
 
@@ -127,6 +163,15 @@ func TestTaskListRunningShowsStatusAndNoEndTime(t *testing.T) {
 	view := m.View()
 	if !strings.Contains(view, "运行中") || !strings.Contains(view, "DCGM 诊断 (dcgm)") {
 		t.Fatalf("运行中任务应显示状态与工具名:\n%s", view)
+	}
+	// 无 FinishedAt：该行以开始时间结尾，不得追加任何结束时间文本。
+	row := lineContaining(view, "task-run")
+	if !strings.HasSuffix(strings.TrimSpace(row), start.Format(time.RFC3339)) {
+		t.Fatalf("运行中任务行应以开始时间结尾（无结束时间）: %q", row)
+	}
+	// 行内只允许一个时间戳（开始时间），结束时间不应出现。
+	if strings.Count(row, "2026-") != 1 {
+		t.Fatalf("运行中任务行应只有一个时间戳: %q", row)
 	}
 }
 
@@ -285,5 +330,154 @@ func TestTaskListLoadingState(t *testing.T) {
 	}
 	if !strings.Contains(m.View(), "状态: 加载中…") {
 		t.Fatalf("列表 loading 状态应可见:\n%s", m.View())
+	}
+}
+
+// —— 真实 task store + default backend 的 TUI 级测试 ——
+
+// realTaskListCfg 返回用真实默认后端（task.NewStore(root).ListReadOnly）驱动的配置。
+func realTaskListCfg(root string) Config {
+	return Config{Root: root, MachineID: "m1", RunID: "run-1"}
+}
+
+func TestTaskListRealBackendShowsOrderAndFields(t *testing.T) {
+	root := t.TempDir()
+	st := task.NewStore(root)
+	start := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	end := time.Date(2026, 1, 2, 3, 5, 5, 0, time.UTC)
+	older := time.Date(2025, 12, 31, 0, 0, 0, 0, time.UTC)
+	idCompleted := "task-00000000-0000-4000-8000-000000000001"
+	idRunning := "task-00000000-0000-4000-8000-000000000002"
+	if err := st.Save(&task.Task{ID: idCompleted, Type: "stress", Status: contract.TaskCompleted, StartedAt: start, FinishedAt: &end, Params: task.Params{}, Summary: map[string]any{}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Save(&task.Task{ID: idRunning, Type: "gpuburn", Status: contract.TaskRunning, StartedAt: older, Params: task.Params{}, Summary: map[string]any{}}); err != nil {
+		t.Fatal(err)
+	}
+
+	m, cmd := enterTaskList(t, realTaskListCfg(root))
+	m = finishTaskList(t, m, cmd)
+	view := m.View()
+
+	// 后端排序 StartedAt 倒序：completed(start) 在前，running(older) 在后。
+	if strings.Index(view, idCompleted) < 0 || strings.Index(view, idRunning) < 0 {
+		t.Fatalf("列表应显示真实任务:\n%s", view)
+	}
+	if strings.Index(view, idCompleted) > strings.Index(view, idRunning) {
+		t.Fatalf("应按 StartedAt 倒序展示:\n%s", view)
+	}
+	for _, want := range []string{"压测计划 (stress)", "GPU Burn 压力测试 (gpuburn)", "已完成", "运行中"} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("列表缺少 %q:\n%s", want, view)
+		}
+	}
+	// 已完成任务显示结束时间；运行中任务行以开始时间结尾、无结束时间。
+	completedRow := lineContaining(view, idCompleted)
+	if !strings.Contains(completedRow, end.Format(time.RFC3339)) {
+		t.Fatalf("已完成任务应显示结束时间: %q", completedRow)
+	}
+	runningRow := lineContaining(view, idRunning)
+	if !strings.HasSuffix(strings.TrimSpace(runningRow), older.Format(time.RFC3339)) {
+		t.Fatalf("运行中任务行应以开始时间结尾（无结束时间）: %q", runningRow)
+	}
+}
+
+func TestTaskListRealBackendBadJSONShowsPathAndRetry(t *testing.T) {
+	root := t.TempDir()
+	st := task.NewStore(root)
+	id := "task-00000000-0000-4000-8000-000000000003"
+	if err := st.Save(&task.Task{ID: id, Type: "stress", Status: contract.TaskCompleted, StartedAt: time.Now(), Params: task.Params{}, Summary: map[string]any{}}); err != nil {
+		t.Fatal(err)
+	}
+	// 破坏 JSON：损坏内容 + 保留合法 task-*.json 文件名。
+	if err := os.WriteFile(st.TaskPath(id), []byte("{bad json"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	m, cmd := enterTaskList(t, realTaskListCfg(root))
+	m = finishTaskList(t, m, cmd)
+	wantPath := st.TaskPath(id)
+	if !strings.Contains(m.View(), wantPath) {
+		t.Fatalf("损坏 JSON 错误应包含文件路径 %s:\n%s", wantPath, m.View())
+	}
+	// r 重试仍显示含路径的错误。
+	out, retry := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("r")})
+	m = out.(appModel)
+	if retry == nil {
+		t.Fatal("r 应返回重试命令")
+	}
+	m = finishTaskList(t, m, retry)
+	if !strings.Contains(m.View(), wantPath) {
+		t.Fatalf("重试后仍应显示含路径的错误:\n%s", m.View())
+	}
+}
+
+func TestTaskListRealBackendRefreshDoesNotRewriteRunning(t *testing.T) {
+	root := t.TempDir()
+	st := task.NewStore(root)
+	id := "task-00000000-0000-4000-8000-000000000004"
+	start := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	if err := st.Save(&task.Task{ID: id, Type: "stress", Status: contract.TaskRunning, StartedAt: start, Params: task.Params{}, Summary: map[string]any{}}); err != nil {
+		t.Fatal(err)
+	}
+
+	m, cmd := enterTaskList(t, realTaskListCfg(root))
+	m = finishTaskList(t, m, cmd)
+	if !strings.Contains(m.View(), "运行中") {
+		t.Fatalf("初始应显示运行中:\n%s", m.View())
+	}
+
+	// 模拟外部进程推进 running 任务：直接改写磁盘 JSON 的 status 字段。
+	path := st.TaskPath(id)
+	data := readTaskFile(t, path)
+	modified := strings.Replace(data, `"status": "running"`, `"status": "completed"`, 1)
+	if modified == data {
+		t.Fatalf("未找到 running 状态字段，无法模拟外部改写:\n%s", data)
+	}
+	if err := os.WriteFile(path, []byte(modified), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	beforeBytes := readTaskFile(t, path)
+	beforeMtime := mtimeOf(t, path)
+
+	out, refresh := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("r")})
+	m = out.(appModel)
+	if refresh == nil {
+		t.Fatal("r 应返回刷新命令")
+	}
+	m = finishTaskList(t, m, refresh)
+
+	if !strings.Contains(m.View(), "已完成") {
+		t.Fatalf("刷新应显示外部修改后的状态:\n%s", m.View())
+	}
+	// 刷新必须只读：running 任务状态文件字节与 mtime 均不得改变。
+	if readTaskFile(t, path) != beforeBytes {
+		t.Fatalf("刷新不应改写任务状态文件:\nbefore=%s\nafter=%s", beforeBytes, readTaskFile(t, path))
+	}
+	if afterMtime := mtimeOf(t, path); !beforeMtime.Equal(afterMtime) {
+		t.Fatalf("刷新不应改变任务状态文件 mtime: before=%v after=%v", beforeMtime, afterMtime)
+	}
+}
+
+// TestTaskListFallbackReloadOnEscReconstruction 覆盖 Esc 返回时 taskList 已被清空的
+// 防御分支：重建列表必须返回加载命令，避免误渲染「尚无压测任务」的空态。
+func TestTaskListFallbackReloadOnEscReconstruction(t *testing.T) {
+	fb := &fakeBackend{listTasks: twoTaskSummaries()}
+	m := appResize(t, NewApp(newTestConfig(t, fb)), 120, 40)
+	m.screen = screenTaskLog
+	m.taskLog = &taskLogPage{origin: screenTasks}
+	m.taskList = nil
+
+	out, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	m = out.(appModel)
+	if m.screen != screenTasks || m.taskList == nil || m.taskLog != nil {
+		t.Fatalf("Esc 应回任务列表并清空日志页: screen=%v", m.screen)
+	}
+	if cmd == nil {
+		t.Fatal("重建列表应返回加载命令（避免误渲染空态）")
+	}
+	m = finishTaskList(t, m, cmd)
+	if !strings.Contains(m.View(), "task-bbb") {
+		t.Fatalf("重建后应加载并显示任务:\n%s", m.View())
 	}
 }

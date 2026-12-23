@@ -659,14 +659,17 @@ func (m appModel) updateTaskLog(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		origin := p.origin
 		m.taskLog = nil
 		m.screen = origin
+		var cmd tea.Cmd
 		if origin == screenTools && m.toolsMenu == nil {
 			m.toolsMenu = &toolMenuModel{}
 		}
 		if origin == screenTasks && m.taskList == nil {
-			m.taskList = newTaskListPage(m.cfg.Backend)
+			tp := newTaskListPage(m.cfg.Backend)
+			m.taskList = tp
+			cmd = tp.load()
 		}
 		m.notice = ""
-		return m, nil
+		return m, cmd
 	}
 	np, cmd := p.Update(msg)
 	m.taskLog = np

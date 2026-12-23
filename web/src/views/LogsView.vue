@@ -38,6 +38,14 @@
         <span class="auto-refresh-label">自动刷新</span>
         <el-switch v-model="autoRefresh" aria-label="自动刷新" />
       </span>
+      <span
+        v-if="refreshError && !error"
+        class="refresh-hint"
+        role="status"
+        :title="refreshError"
+      >
+        自动刷新失败，将自动重试
+      </span>
       <el-button
         class="refresh-btn"
         type="primary"
@@ -137,6 +145,7 @@ const page = ref(1)
 const pageSize = ref(DEFAULT_PAGE_SIZE)
 const loading = ref(false)
 const error = ref('')
+const refreshError = ref('')
 
 const searchInput = ref('')
 const q = ref('')
@@ -181,6 +190,7 @@ async function load(options: { silent?: boolean } = {}): Promise<void> {
   if (!silent) {
     loading.value = true
     error.value = ''
+    refreshError.value = ''
   }
   try {
     const params: LogListParams = {
@@ -195,15 +205,21 @@ async function load(options: { silent?: boolean } = {}): Promise<void> {
     rows.value = res.logs
     total.value = res.total
     error.value = ''
+    refreshError.value = ''
     if (res.logs.length === 0 && page.value > 1) {
       const maxPage = Math.max(1, Math.ceil(res.total / pageSize.value))
       if (page.value !== maxPage) {
         page.value = maxPage
-        void load({ silent })
+        await load({ silent })
       }
     }
   } catch (err) {
     if (seq !== requestSeq) return
+    if (silent) {
+      // 后台自动刷新失败时保留已展示的列表与分页，仅给出非阻塞提示
+      refreshError.value = errorText(err, '加载失败，请稍后重试')
+      return
+    }
     rows.value = []
     total.value = 0
     error.value = errorText(err, '加载失败，请稍后重试')
@@ -217,6 +233,7 @@ async function loadSources(): Promise<void> {
   try {
     const res = await fetchLogs({ page: 1, page_size: 100 })
     if (seq !== sourceSeq) return
+    if (res.logs.length === 0) return
     sourceOptions.value = Array.from(
       new Set(res.logs.map((entry) => entry.source).filter((item) => item !== '')),
     ).sort()
@@ -368,6 +385,13 @@ onUnmounted(() => {
 
 .auto-refresh-label {
   line-height: 1;
+}
+
+.refresh-hint {
+  font-size: 12px;
+  line-height: 1.4;
+  color: #b45309;
+  white-space: nowrap;
 }
 
 .refresh-btn {

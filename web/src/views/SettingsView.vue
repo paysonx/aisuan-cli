@@ -23,6 +23,7 @@
               placeholder="90"
               inputmode="numeric"
               aria-label="在线判定窗口（秒）"
+              :disabled="loading || saving"
             />
             <p class="field-hint">在线判定窗口（秒），范围 10–604800（最长 7 天）。心跳距今不超过该值视为在线；默认 90 秒。演示时可调大以冻结种子节点在线状态。</p>
           </el-form-item>
@@ -33,15 +34,23 @@
               placeholder="60"
               inputmode="numeric"
               aria-label="执行超时（秒）"
+              :disabled="loading || saving"
             />
             <p class="field-hint">单次 SSH 重跑命令的超时（秒），范围 5–3600。</p>
           </el-form-item>
 
           <div class="form-actions">
-            <el-button type="primary" native-type="submit" :loading="saving" :disabled="saving">
+            <el-button
+              type="primary"
+              native-type="submit"
+              :loading="saving"
+              :disabled="saving || loading"
+            >
               保存
             </el-button>
-            <el-button :disabled="saving" @click="handleReset">重置</el-button>
+            <el-button :disabled="saving || loading || !appStore.config" @click="handleReset">
+              重置
+            </el-button>
           </div>
         </el-form>
       </section>
@@ -60,7 +69,14 @@
           :title="`配置加载失败：${error}`"
           class="load-error"
         >
-          <el-button size="small" type="primary" plain :loading="loading" @click="load">
+          <el-button
+            size="small"
+            type="primary"
+            plain
+            :loading="loading"
+            :disabled="loading || saving"
+            @click="load"
+          >
             重试
           </el-button>
         </el-alert>
@@ -169,18 +185,19 @@ function fillForm(cfg: ConfigView): void {
 let loadSeq = 0
 
 async function load(): Promise<void> {
+  if (saving.value) return
   const seq = ++loadSeq
   loading.value = true
   error.value = ''
   try {
     const cfg = await fetchConfig()
-    if (seq !== loadSeq) return
+    if (seq !== loadSeq || saving.value) return
     uidata.value = cfg
     appStore.config = cfg
     fillForm(cfg)
     formRef.value?.clearValidate()
   } catch (err) {
-    if (seq !== loadSeq) return
+    if (seq !== loadSeq || saving.value) return
     error.value = errorText(err, '加载失败，请稍后重试')
   } finally {
     if (seq === loadSeq) loading.value = false
@@ -188,19 +205,24 @@ async function load(): Promise<void> {
 }
 
 async function handleSave(): Promise<void> {
-  if (!formRef.value || saving.value) return
+  if (!formRef.value || saving.value || loading.value) return
   try {
     await formRef.value.validate()
   } catch {
     return
   }
+  if (saving.value || loading.value) return
 
   saving.value = true
+  // 使仍在途的加载失效，避免旧配置在保存期间或保存后回填覆盖表单。
+  loadSeq += 1
+  loading.value = false
   try {
     const saved = await updateConfig({
       online_window_s: Number(form.online_window_s),
       exec_timeout_s: Number(form.exec_timeout_s),
     })
+    error.value = ''
     uidata.value = saved
     appStore.config = saved
     fillForm(saved)
@@ -209,6 +231,7 @@ async function handleSave(): Promise<void> {
     try {
       await appStore.loadConfig()
       if (appStore.config) {
+        error.value = ''
         uidata.value = appStore.config
       }
     } catch {

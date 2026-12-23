@@ -125,6 +125,9 @@ type appModel struct {
 	systemMenu  *systemMenuModel
 	gpuMenu     *gpuMenuModel
 	hwPage      *hardwareResultPage
+	toolsMenu   *toolMenuModel
+	toolForm    *toolFormModel
+	taskLog     *taskLogModel
 	screen      screen
 	notice      string
 	width       int
@@ -171,6 +174,8 @@ func (m appModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, cmd
 		}
 		return m, nil
+	case toolStartMsg:
+		return m.handleToolStart(msg)
 	case phaseCompleteMsg:
 		return m.completePhase(msg)
 	case tea.KeyMsg:
@@ -202,8 +207,13 @@ func (m appModel) routeKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.updateGPUMenu(msg)
 	case screenHWResult:
 		return m.updateHWResult(msg)
-	case screenTools, screenToolForm, screenTaskLog,
-		screenHistory, screenRuns, screenRunDetail, screenTasks:
+	case screenTools:
+		return m.updateToolsMenu(msg)
+	case screenToolForm:
+		return m.updateToolForm(msg)
+	case screenTaskLog:
+		return m.updateTaskLog(msg)
+	case screenHistory, screenRuns, screenRunDetail, screenTasks:
 		return m.updatePlaceholder(msg)
 	}
 	return m, nil
@@ -231,7 +241,7 @@ func (m appModel) updateMainMenu(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.openFlow()
 	case "t":
 		m.cursor = 1
-		return m.openPlaceholder(screenTools, "测试工具")
+		return m.openToolsMenu()
 	case "s":
 		m.cursor = 2
 		return m.openSystemMenu()
@@ -250,7 +260,7 @@ func (m appModel) openMainCurrent() (tea.Model, tea.Cmd) {
 	case 0:
 		return m.openFlow()
 	case 1:
-		return m.openPlaceholder(screenTools, "测试工具")
+		return m.openToolsMenu()
 	case 2:
 		return m.openSystemMenu()
 	case 3:
@@ -305,6 +315,40 @@ func (m appModel) openHWResult(module, section, title string, parent screen) (te
 	m.hwPage = p
 	m.notice = ""
 	return m, p.startQuery()
+}
+
+// openToolsMenu 打开测试工具二级菜单。
+func (m appModel) openToolsMenu() (tea.Model, tea.Cmd) {
+	m.screen = screenTools
+	m.toolsMenu = &toolMenuModel{}
+	m.toolForm = nil
+	m.taskLog = nil
+	m.placeholder = nil
+	m.flowMenu = nil
+	m.notice = ""
+	return m, nil
+}
+
+// openToolForm 打开指定工具的参数表单（保留 toolsMenu 以便 Esc 返回）。
+func (m appModel) openToolForm(tool string) (tea.Model, tea.Cmd) {
+	m.screen = screenToolForm
+	m.toolForm = newToolFormModel(tool, m.cfg.Backend)
+	m.notice = ""
+	return m, nil
+}
+
+// openTaskLog 进入任务日志页（最小标题/加载态，Task 9 接入日志与取消）。
+func (m appModel) openTaskLog(tool, label, taskID string, origin screen, notice string) (tea.Model, tea.Cmd) {
+	m.screen = screenTaskLog
+	m.taskLog = &taskLogModel{
+		title:   "测试工具 › " + label + " · 任务 " + taskID,
+		origin:  origin,
+		notice:  notice,
+		loading: true,
+	}
+	m.toolForm = nil
+	m.notice = ""
+	return m, nil
 }
 
 func (m appModel) updateFlowMenu(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
@@ -375,6 +419,90 @@ func (m appModel) updatePlaceholder(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if msg.Type == tea.KeyEsc {
 		m.screen = screenMain
 		m.placeholder = nil
+		m.notice = ""
+		return m, nil
+	}
+	return m, nil
+}
+
+// updateToolsMenu 处理测试工具菜单按键。
+func (m appModel) updateToolsMenu(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if m.toolsMenu == nil {
+		m.toolsMenu = &toolMenuModel{}
+	}
+	switch msg.String() {
+	case "esc":
+		m.screen = screenMain
+		m.toolsMenu = nil
+		m.notice = ""
+		return m, nil
+	case "up", "k":
+		if m.toolsMenu.cursor > 0 {
+			m.toolsMenu.cursor--
+		}
+		return m, nil
+	case "down", "j":
+		if m.toolsMenu.cursor < len(toolMenuItems)-1 {
+			m.toolsMenu.cursor++
+		}
+		return m, nil
+	case "enter":
+		c := m.toolsMenu.cursor
+		if c < 0 || c >= len(toolMenuItems) {
+			return m, nil
+		}
+		return m.openToolForm(toolMenuItems[c].name)
+	}
+	return m, nil
+}
+
+// updateToolForm 处理参数表单按键：Esc 先交给表单的 escHandler，未消费时返回工具列表。
+func (m appModel) updateToolForm(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if m.toolForm == nil {
+		m.screen = screenTools
+		return m, nil
+	}
+	if msg.Type == tea.KeyEsc {
+		if consumed, cmd := m.toolForm.HandleEsc(); consumed {
+			return m, cmd
+		}
+		m.screen = screenTools
+		m.toolForm = nil
+		m.notice = ""
+		return m, nil
+	}
+	f, cmd := m.toolForm.Update(msg)
+	m.toolForm = f
+	return m, cmd
+}
+
+// handleToolStart 处理 StartTestTool 异步结果：令牌匹配才生效，成功切任务日志页。
+func (m appModel) handleToolStart(msg toolStartMsg) (tea.Model, tea.Cmd) {
+	f := m.toolForm
+	if m.screen != screenToolForm || f == nil || msg.form != f || msg.token != f.token {
+		return m, nil // 离开页面或过期响应丢弃
+	}
+	f.submitting = false
+	if msg.err != nil {
+		f.startErr = msg.err.Error()
+		return m, nil
+	}
+	notice := fmt.Sprintf("任务已启动: %s · 可在历史日志 › 压测任务再次查看", msg.taskID)
+	return m.openTaskLog(f.tool, f.label, msg.taskID, screenTools, notice)
+}
+
+// updateTaskLog 处理任务日志页按键：Esc 返回来源页面（Task 8 为测试工具列表）。
+func (m appModel) updateTaskLog(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if msg.Type == tea.KeyEsc {
+		origin := screenTools
+		if m.taskLog != nil {
+			origin = m.taskLog.origin
+		}
+		m.taskLog = nil
+		m.screen = origin
+		if origin == screenTools && m.toolsMenu == nil {
+			m.toolsMenu = &toolMenuModel{}
+		}
 		m.notice = ""
 		return m, nil
 	}
@@ -558,8 +686,27 @@ func (m appModel) View() string {
 			}
 			return renderTopBar(m.cfg, m.state) + "\n" + m.hwPage.View(m.width, h)
 		}
-	case screenTools, screenToolForm, screenTaskLog,
-		screenHistory, screenRuns, screenRunDetail, screenTasks:
+	case screenTools:
+		if m.toolsMenu != nil {
+			return renderTopBar(m.cfg, m.state) + "\n" + renderToolsMenuBody(m)
+		}
+	case screenToolForm:
+		if m.toolForm != nil {
+			h := m.height - 5
+			if h < 5 {
+				h = 5
+			}
+			return renderTopBar(m.cfg, m.state) + "\n" + m.toolForm.View(m.width, h)
+		}
+	case screenTaskLog:
+		if m.taskLog != nil {
+			h := m.height - 5
+			if h < 5 {
+				h = 5
+			}
+			return renderTopBar(m.cfg, m.state) + "\n" + m.taskLog.View(m.width, h)
+		}
+	case screenHistory, screenRuns, screenRunDetail, screenTasks:
 		if m.placeholder != nil {
 			return renderTopBar(m.cfg, m.state) + "\n" + m.placeholder.View(m.width, m.height)
 		}

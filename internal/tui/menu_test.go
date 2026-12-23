@@ -71,7 +71,7 @@ func TestMainMenuLetterKeysRoute(t *testing.T) {
 
 	m = appResize(t, NewApp(testConfig(t)), 120, 40)
 	m = appRune(t, m, "t")
-	if m.screen != screenTools || m.placeholder == nil {
+	if m.screen != screenTools || m.toolsMenu == nil {
 		t.Fatalf("t 应进入测试工具: screen=%v", m.screen)
 	}
 

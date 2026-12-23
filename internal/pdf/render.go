@@ -520,8 +520,10 @@ func (d *pageDoc) table(cols []string, widths []float64, rows [][]string, size f
 		d.gp.RectFromUpperLeftWithStyle(d.margin, d.y, total, headerH, "F")
 		d.gp.SetFillColor(255, 255, 255)
 		for i, lines := range headerCells {
+			blockH := float64(len(lines)) * lineH
+			blockTop := d.lastHeaderY + (headerH-blockH)/2
 			for j, ln := range lines {
-				d.y = d.lastHeaderY + 5 + float64(j)*lineH + size*0.35
+				d.y = blockTop + float64(j)*lineH + size*0.35
 				tx := centeredTextX(xs[i], colW[i], d.measureWidth(ln, size))
 				d.writeAtX(tx, ln, size, colTitle)
 				if d.err != nil {
@@ -561,8 +563,10 @@ func (d *pageDoc) table(cols []string, widths []float64, rows [][]string, size f
 		}
 		rowTop := d.y + 5
 		for i := range cols {
+			// 同一行内各单元格按最大行数垂直居中：单行值不会贴在多行行的顶部。
+			cellTop := rowTop + float64(maxLines-len(cells[i]))*lineH/2
 			for j, ln := range cells[i] {
-				d.y = rowTop + float64(j)*lineH
+				d.y = cellTop + float64(j)*lineH
 				tx := centeredTextX(xs[i], colW[i], d.measureWidth(ln, size))
 				d.writeAtX(tx, ln, size, colBody)
 				if d.err != nil {

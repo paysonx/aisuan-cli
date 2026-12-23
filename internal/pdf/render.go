@@ -407,6 +407,15 @@ func splitLongToken(tok string) []string {
 	return pieces
 }
 
+// centeredTextX 返回文本在列区域 [x, x+colW] 内水平居中的起始横坐标；
+// 文本宽度加两侧内边距仍放不下列宽时回退左对齐（x+3），避免向左溢出相邻列。
+func centeredTextX(x, colW, textW float64) float64 {
+	if textW+6 > colW {
+		return x + 3
+	}
+	return x + (colW-textW)/2
+}
+
 func (d *pageDoc) writeAtX(x float64, text string, size float64, col rgb) {
 	d.gp.SetTextColor(col.r, col.g, col.b)
 	for _, run := range splitRuns(text) {
@@ -471,8 +480,9 @@ func (d *pageDoc) subHeading(title string) {
 	d.line(title, 12.5, colAccent)
 }
 
-// table 渲染表格式列表：表头浅灰底 + 深色文字；单元格按列宽折行（左右各 4pt 内边距）；
-// 行间画浅灰分隔线；行放不下时换页并重画表头。widths 为各列比例（自动归一化到版心宽）。
+// table 渲染表格式列表：表头浅灰底 + 深色文字；单元格按列宽折行（左右各 3pt 内边距）、
+// 内容在列内水平居中；行间画浅灰分隔线；行放不下时换页并重画表头。
+// widths 为各列比例（自动归一化到版心宽）。
 func (d *pageDoc) table(cols []string, widths []float64, rows [][]string, size float64) {
 	if d.err != nil || len(cols) == 0 {
 		return
@@ -512,7 +522,8 @@ func (d *pageDoc) table(cols []string, widths []float64, rows [][]string, size f
 		for i, lines := range headerCells {
 			for j, ln := range lines {
 				d.y = d.lastHeaderY + 5 + float64(j)*lineH + size*0.35
-				d.writeAtX(xs[i]+4, ln, size, colTitle)
+				tx := centeredTextX(xs[i], colW[i], d.measureWidth(ln, size))
+				d.writeAtX(tx, ln, size, colTitle)
 				if d.err != nil {
 					return
 				}
@@ -552,7 +563,8 @@ func (d *pageDoc) table(cols []string, widths []float64, rows [][]string, size f
 		for i := range cols {
 			for j, ln := range cells[i] {
 				d.y = rowTop + float64(j)*lineH
-				d.writeAtX(xs[i]+4, ln, size, colBody)
+				tx := centeredTextX(xs[i], colW[i], d.measureWidth(ln, size))
+				d.writeAtX(tx, ln, size, colBody)
 				if d.err != nil {
 					return
 				}

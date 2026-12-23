@@ -289,3 +289,58 @@ func BackendFlowStatus(out io.Writer, cfg SeamConfig) error {
 	renderFlowStatus(out, state, rt.Store.Root(), machineID(opts))
 	return nil
 }
+
+// hardwareCollectFn 是硬件采集函数的包内注入点（生产路径恒为 collector.CollectReport，
+// 仅测试替换以覆盖错误/缺模块分支）。
+var hardwareCollectFn = collector.CollectReport
+
+// hardwareModules 是 BackendQueryHardware 允许查询的模块白名单（九模块）。
+var hardwareModules = map[string]bool{
+	"cpu": true, "memory": true, "disk": true, "network": true, "gpu": true,
+	"bmc": true, "raid": true, "oem": true, "psu": true,
+}
+
+// HardwareQueryResult 是只读硬件查询的结果。
+type HardwareQueryResult struct {
+	Status contract.ModuleStatus // 模块级状态（四种状态均作为 err==nil 的结果返回）
+	Text   string                // 模块/分区的纯文本渲染结果
+}
+
+// BackendQueryHardware 执行一次只读硬件查询（与 CLI 共用同一 collector 与渲染实现），
+// 不创建 state/delivery/run 目录、不写任何交付状态。
+// module 为九模块之一；gpuSection 仅在 module=="gpu" 时有效（info|nvlink|topo|p2p|ecc）。
+// 四种模块级状态（ok/partial/missing/error）均作为 err==nil 的结果返回；
+// 仅参数非法、采集全局错误或缺失模块记录时返回 error。
+func BackendQueryHardware(ctx context.Context, cfg SeamConfig, module, gpuSection string) (HardwareQueryResult, error) {
+	if !hardwareModules[module] {
+		return HardwareQueryResult{}, fmt.Errorf("未知模块: %q", module)
+	}
+	if gpuSection != "" {
+		if module != "gpu" {
+			return HardwareQueryResult{}, fmt.Errorf("gpuSection 仅在 module=gpu 时有效")
+		}
+		if !validGPUSection(gpuSection) {
+			return HardwareQueryResult{}, fmt.Errorf("未知 GPU 分区 %q（可选: %s）", gpuSection, gpuSectionsHelp)
+		}
+	}
+	mode := contract.ModeReal
+	if cfg.Mock {
+		mode = contract.ModeMock
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	report, err := hardwareCollectFn(ctx, mode, []string{module})
+	if err != nil {
+		return HardwareQueryResult{}, err
+	}
+	if report == nil || report.Modules == nil || report.Modules[module] == nil {
+		return HardwareQueryResult{}, fmt.Errorf("模块 %q 无采集结果", module)
+	}
+	m := report.Modules[module]
+	text := RenderModuleText(module, m)
+	if module == "gpu" && gpuSection != "" {
+		text = RenderGPUSectionText(m, gpuSection)
+	}
+	return HardwareQueryResult{Status: m.Status, Text: text}, nil
+}

@@ -127,7 +127,7 @@ type appModel struct {
 	hwPage      *hardwareResultPage
 	toolsMenu   *toolMenuModel
 	toolForm    *toolFormModel
-	taskLog     *taskLogModel
+	taskLog     *taskLogPage
 	screen      screen
 	notice      string
 	width       int
@@ -166,11 +166,37 @@ func (m appModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.hwPage = p
 			return m, cmd
 		}
+		if m.screen == screenTaskLog && m.taskLog != nil {
+			p, cmd := m.taskLog.Update(msg)
+			m.taskLog = p
+			return m, cmd
+		}
 		return m, nil
 	case hardwareQueryMsg:
 		if m.screen == screenHWResult && m.hwPage != nil && msg.page == m.hwPage {
 			p, cmd := m.hwPage.Update(msg)
 			m.hwPage = p
+			return m, cmd
+		}
+		return m, nil
+	case taskLogMsg:
+		if m.screen == screenTaskLog && m.taskLog != nil && msg.page == m.taskLog {
+			p, cmd := m.taskLog.Update(msg)
+			m.taskLog = p
+			return m, cmd
+		}
+		return m, nil
+	case taskLogTickMsg:
+		if m.screen == screenTaskLog && m.taskLog != nil && msg.page == m.taskLog {
+			p, cmd := m.taskLog.Update(msg)
+			m.taskLog = p
+			return m, cmd
+		}
+		return m, nil
+	case taskCancelMsg:
+		if m.screen == screenTaskLog && m.taskLog != nil && msg.page == m.taskLog {
+			p, cmd := m.taskLog.Update(msg)
+			m.taskLog = p
 			return m, cmd
 		}
 		return m, nil
@@ -337,18 +363,18 @@ func (m appModel) openToolForm(tool string) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// openTaskLog 进入任务日志页（最小标题/加载态，Task 9 接入日志与取消）。
+// openTaskLog 进入任务日志页（异步读取摘要与日志，Task 9 完整实现）。
 func (m appModel) openTaskLog(tool, label, taskID string, origin screen, notice string) (tea.Model, tea.Cmd) {
 	m.screen = screenTaskLog
-	m.taskLog = &taskLogModel{
-		title:   "测试工具 › " + label + " · 任务 " + taskID,
-		origin:  origin,
-		notice:  notice,
-		loading: true,
-	}
+	p := newTaskLogPage(m.cfg.Backend, taskID, origin, m.cfg.TickInterval)
+	p.tool = tool
+	p.label = label
+	p.title = taskLogTitle(origin, label, taskID)
+	p.notice = notice
+	m.taskLog = p
 	m.toolForm = nil
 	m.notice = ""
-	return m, nil
+	return m, p.load()
 }
 
 func (m appModel) updateFlowMenu(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
@@ -491,22 +517,39 @@ func (m appModel) handleToolStart(msg toolStartMsg) (tea.Model, tea.Cmd) {
 	return m.openTaskLog(f.tool, f.label, msg.taskID, screenTools, notice)
 }
 
-// updateTaskLog 处理任务日志页按键：Esc 返回来源页面（Task 8 为测试工具列表）。
+// updateTaskLog 处理任务日志页按键：Esc 先关闭确认（或禁止取消请求进行中离开），
+// 否则返回来源页面；其余按键交给任务日志页。
 func (m appModel) updateTaskLog(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	p := m.taskLog
+	if p == nil {
+		m.screen = screenTools
+		m.toolsMenu = &toolMenuModel{}
+		m.notice = ""
+		return m, nil
+	}
 	if msg.Type == tea.KeyEsc {
-		origin := screenTools
-		if m.taskLog != nil {
-			origin = m.taskLog.origin
+		if p.cancelBusy {
+			return m, nil // 取消请求进行中禁止离开
 		}
+		if p.confirming {
+			p.confirming = false
+			return m, nil
+		}
+		origin := p.origin
 		m.taskLog = nil
 		m.screen = origin
 		if origin == screenTools && m.toolsMenu == nil {
 			m.toolsMenu = &toolMenuModel{}
 		}
+		if origin == screenTasks && m.placeholder == nil {
+			m.placeholder = &placeholderScreen{title: "历史日志"}
+		}
 		m.notice = ""
 		return m, nil
 	}
-	return m, nil
+	np, cmd := p.Update(msg)
+	m.taskLog = np
+	return m, cmd
 }
 
 // updateSystemMenu 处理系统信息菜单按键。

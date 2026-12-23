@@ -472,26 +472,3 @@ func (m *toolFormModel) footerText() string {
 		return "↑/↓ 或 j/k 选择 · Enter 编辑/开始 · 空格 切换开关 · Esc 返回"
 	}
 }
-
-// taskLogModel 是任务日志页的最小模型：Task 8 仅渲染标题、启动提示与加载态；
-// Task 9 在此接入完整日志读取、滚动与取消逻辑。
-type taskLogModel struct {
-	title   string
-	origin  screen // Esc 返回来源页面
-	notice  string // 启动成功提示（任务 ID 与历史日志入口）
-	loading bool
-}
-
-// View 渲染任务日志页占位。
-func (m *taskLogModel) View(width, height int) string {
-	var b strings.Builder
-	b.WriteString(sectionStyle.Render(m.title) + "\n\n")
-	if m.notice != "" {
-		b.WriteString(okStyle.Render(m.notice) + "\n\n")
-	}
-	if m.loading {
-		b.WriteString(noticeStyle.Render("状态: 加载中…") + "\n")
-	}
-	b.WriteString("\n" + footerStyle.Render("Esc 返回"))
-	return b.String()
-}

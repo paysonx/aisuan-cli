@@ -81,6 +81,7 @@ type fakeBackend struct {
 	taskLog      string
 	taskLogErr   error
 	readLogCalls int
+	readLogIDs   []string
 
 	cancelTaskCalls int
 	cancelTaskErr   error
@@ -280,6 +281,7 @@ func (f *fakeBackend) ReadTaskLog(ctx context.Context, id string) (string, error
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.readLogCalls++
+	f.readLogIDs = append(f.readLogIDs, id)
 	return f.taskLog, f.taskLogErr
 }
 

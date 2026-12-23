@@ -165,7 +165,7 @@ func (m appModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case hardwareQueryMsg:
-		if m.screen == screenHWResult && m.hwPage != nil {
+		if m.screen == screenHWResult && m.hwPage != nil && msg.page == m.hwPage {
 			p, cmd := m.hwPage.Update(msg)
 			m.hwPage = p
 			return m, cmd

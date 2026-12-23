@@ -278,6 +278,75 @@ func TestHardwareResultLeaveDropsLateResponse(t *testing.T) {
 	}
 }
 
+func TestHardwareResultCrossPageStaleDiscarded(t *testing.T) {
+	fb := &fakeBackend{queryHWResult: HardwareResult{Status: contract.ModuleOK, Text: "旧结果"}}
+	m := appResize(t, NewApp(newTestConfig(t, fb)), 120, 40)
+	// 系统菜单 → CPU（旧页，请求在途）
+	m = appRune(t, m, "s")
+	out, cmdA := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = out.(appModel)
+	if m.screen != screenHWResult || m.hwPage == nil {
+		t.Fatalf("应进入 CPU 结果页: screen=%v", m.screen)
+	}
+	// Esc 离开（不运行 cmdA）
+	out, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	m = out.(appModel)
+	if m.screen != screenSystem {
+		t.Fatalf("Esc 应回系统菜单: screen=%v", m.screen)
+	}
+	// 下移到 memory 并进入（新页）
+	out, _ = m.Update(tea.KeyMsg{Type: tea.KeyDown})
+	m = out.(appModel)
+	out, cmdB := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = out.(appModel)
+	if m.screen != screenHWResult || m.hwPage == nil {
+		t.Fatalf("应进入 memory 结果页: screen=%v", m.screen)
+	}
+	if !m.hwPage.loading {
+		t.Fatal("memory 页应处于 loading")
+	}
+	// 投递 A 的旧响应：应被丢弃，memory 页仍在 loading 且无结果
+	out, _ = m.Update(cmdA())
+	m = out.(appModel)
+	if !m.hwPage.loading || m.hwPage.result != nil {
+		t.Fatalf("旧页响应不应污染新页: loading=%v result=%v", m.hwPage.loading, m.hwPage.result)
+	}
+	// 投递 B 的新响应：正常结束
+	out, _ = m.Update(cmdB())
+	m = out.(appModel)
+	if m.hwPage.loading || m.hwPage.result == nil || m.hwPage.result.Text != "旧结果" {
+		t.Fatalf("新页响应应正常应用: loading=%v result=%v", m.hwPage.loading, m.hwPage.result)
+	}
+}
+
+func TestHardwareResultLoadingScrollResetsOffset(t *testing.T) {
+	var lines []string
+	for i := 1; i <= 20; i++ {
+		lines = append(lines, fmt.Sprintf("第 %02d 行", i))
+	}
+	fb := &fakeBackend{queryHWResult: HardwareResult{Status: contract.ModuleOK, Text: strings.Join(lines, "\n")}}
+	p := newHardwareResultPage(fb, "cpu", "", "系统信息 › 处理器 CPU", screenSystem)
+	cmd := p.startQuery() // loading
+	// 加载中滚动下移
+	for i := 0; i < 5; i++ {
+		p2, _ := p.Update(tea.KeyMsg{Type: tea.KeyDown})
+		p = p2
+	}
+	if p.offset != 5 {
+		t.Fatalf("加载中下滚 offset=%d want 5", p.offset)
+	}
+	// 响应到达：offset 应重置为 0
+	p2, _ := p.Update(cmd())
+	p = p2
+	if p.offset != 0 {
+		t.Fatalf("响应到达后 offset=%d want 0", p.offset)
+	}
+	view := p.View(80, 30)
+	if !strings.Contains(view, "第 01 行") {
+		t.Fatalf("首个响应应从第一行展示:\n%s", view)
+	}
+}
+
 func TestHardwareResultScrollAndNarrowTerminal(t *testing.T) {
 	var lines []string
 	for i := 1; i <= 40; i++ {

@@ -54,8 +54,10 @@ type gpuMenuModel struct {
 	cursor int
 }
 
-// hardwareQueryMsg 是 QueryHardware 异步执行完成的消息；token 用于丢弃过期响应。
+// hardwareQueryMsg 是 QueryHardware 异步执行完成的消息；page 标识页面实例（跨页丢弃），
+// token 标识同一页面实例内的查询序号（重新查询丢弃旧响应）。
 type hardwareQueryMsg struct {
+	page   *hardwareResultPage
 	token  uint64
 	result HardwareResult
 	err    error
@@ -101,18 +103,19 @@ func (p *hardwareResultPage) startQuery() tea.Cmd {
 	p.notice = ""
 	return func() tea.Msg {
 		res, err := p.backend.QueryHardware(context.Background(), HardwareQuery{Module: p.module, GPUSection: p.section})
-		return hardwareQueryMsg{token: token, result: res, err: err}
+		return hardwareQueryMsg{page: p, token: token, result: res, err: err}
 	}
 }
 
 func (p *hardwareResultPage) Update(msg tea.Msg) (*hardwareResultPage, tea.Cmd) {
 	switch msg := msg.(type) {
 	case hardwareQueryMsg:
-		if msg.token != p.token {
-			return p, nil // 过期响应丢弃
+		if msg.page != p || msg.token != p.token {
+			return p, nil // 跨页或过期响应丢弃
 		}
 		p.loading = false
 		p.notice = ""
+		p.offset = 0 // 响应到达时重置滚动偏移，避免加载期滚动残留
 		if msg.err != nil {
 			p.err = msg.err
 			p.result = nil

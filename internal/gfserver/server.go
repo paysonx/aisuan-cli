@@ -375,42 +375,38 @@ func (s *Server) handleUpdateConfig(r *ghttp.Request) {
 		return
 	}
 
-	s.cfgMu.RLock()
-	online := s.cfg.OnlineWindowS
-	timeout := s.cfg.ExecTimeoutS
-	s.cfgMu.RUnlock()
-
+	// 整个读取-校验-落库-更新内存流程持写锁，避免并发 PUT 互相覆盖或丢失更新。
+	s.cfgMu.Lock()
 	if req.OnlineWindowS != nil {
 		if *req.OnlineWindowS < minOnlineWindowS || *req.OnlineWindowS > maxOnlineWindowS {
+			s.cfgMu.Unlock()
 			writeErr(r, 400, "在线判定窗口必须在 10–604800 秒之间")
 			return
 		}
-		online = *req.OnlineWindowS
 	}
 	if req.ExecTimeoutS != nil {
 		if *req.ExecTimeoutS < minExecTimeoutS || *req.ExecTimeoutS > maxExecTimeoutS {
+			s.cfgMu.Unlock()
 			writeErr(r, 400, "执行超时必须在 5–3600 秒之间")
 			return
 		}
-		timeout = *req.ExecTimeoutS
 	}
-
 	if req.OnlineWindowS != nil {
-		if err := s.store.SetSetting(settingOnlineWindowS, strconv.Itoa(online)); err != nil {
+		if err := s.store.SetSetting(settingOnlineWindowS, strconv.Itoa(*req.OnlineWindowS)); err != nil {
+			s.cfgMu.Unlock()
 			writeErr(r, 500, "保存配置失败："+err.Error())
 			return
 		}
+		s.cfg.OnlineWindowS = *req.OnlineWindowS
 	}
 	if req.ExecTimeoutS != nil {
-		if err := s.store.SetSetting(settingExecTimeoutS, strconv.Itoa(timeout)); err != nil {
+		if err := s.store.SetSetting(settingExecTimeoutS, strconv.Itoa(*req.ExecTimeoutS)); err != nil {
+			s.cfgMu.Unlock()
 			writeErr(r, 500, "保存配置失败："+err.Error())
 			return
 		}
+		s.cfg.ExecTimeoutS = *req.ExecTimeoutS
 	}
-
-	s.cfgMu.Lock()
-	s.cfg.OnlineWindowS = online
-	s.cfg.ExecTimeoutS = timeout
 	s.cfgMu.Unlock()
 	writeJSON(r, 200, s.snapshotConfig())
 }

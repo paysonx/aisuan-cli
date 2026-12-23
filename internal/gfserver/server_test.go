@@ -5,17 +5,34 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
+	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/gogf/gf/v2/frame/g"
+	"github.com/gogf/gf/v2/os/glog"
 
 	"aisuan/internal/server"
 )
+
+// TestMain 在本包测试期间静默 Go 标准日志与 GoFrame 默认 glog，保证 -v 输出只有测试结果。
+func TestMain(m *testing.M) {
+	oldLogOutput := log.Writer()
+	oldGlogLevel := glog.GetLevel()
+	log.SetOutput(io.Discard)
+	glog.SetLevel(glog.LEVEL_NONE)
+	code := m.Run()
+	log.SetOutput(oldLogOutput)
+	glog.SetLevel(oldGlogLevel)
+	os.Exit(code)
+}
 
 var testServerSeq atomic.Uint64
 
@@ -42,6 +59,11 @@ func startTestServer(t *testing.T, seed bool, now func() time.Time) (*Server, st
 	gs.SetAddr("127.0.0.1:0")
 	gs.SetAccessLogEnabled(false)
 	gs.SetErrorLogEnabled(false)
+	gs.SetDumpRouterMap(false)
+	serverLogger := glog.NewWithWriter(io.Discard)
+	serverLogger.SetStdoutPrint(false)
+	serverLogger.SetLevel(glog.LEVEL_NONE)
+	gs.SetLogger(serverLogger)
 	s.routes(gs)
 	if err := gs.Start(); err != nil {
 		t.Fatalf("启动测试服务端失败: %v", err)
@@ -208,5 +230,80 @@ func TestConfigPersistsAcrossStoredValidSettings(t *testing.T) {
 	got := s2.snapshotConfig()
 	if got.OnlineWindowS != 3600 || got.ExecTimeoutS != 120 {
 		t.Fatalf("合法设置应覆盖默认，得到 %+v", got)
+	}
+}
+
+func TestConcurrentConfigUpdatesStayConsistent(t *testing.T) {
+	fixed := time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC)
+	s, base := startTestServer(t, false, func() time.Time { return fixed })
+	client := &http.Client{Timeout: 10 * time.Second}
+
+	for round := 0; round < 5; round++ {
+		var wg sync.WaitGroup
+		errCh := make(chan string, 16)
+		put := func(payload map[string]any) {
+			defer wg.Done()
+			body, err := json.Marshal(payload)
+			if err != nil {
+				errCh <- err.Error()
+				return
+			}
+			req, err := http.NewRequest("PUT", base+"/api/v1/config", bytes.NewReader(body))
+			if err != nil {
+				errCh <- err.Error()
+				return
+			}
+			req.Header.Set("Content-Type", "application/json")
+			resp, err := client.Do(req)
+			if err != nil {
+				errCh <- err.Error()
+				return
+			}
+			defer resp.Body.Close()
+			if resp.StatusCode != 200 {
+				b, _ := io.ReadAll(resp.Body)
+				errCh <- fmt.Sprintf("PUT %v = %d %s", payload, resp.StatusCode, b)
+			}
+		}
+		for i := 0; i < 8; i++ {
+			wg.Add(2)
+			go put(map[string]any{"online_window_s": 1000 + round*100 + i})
+			go put(map[string]any{"exec_timeout_s": 100 + round*10 + i})
+		}
+		wg.Wait()
+		close(errCh)
+		for msg := range errCh {
+			t.Fatal(msg)
+		}
+
+		status, body, _ := doReq(t, "GET", base+"/api/v1/config", nil)
+		if status != 200 {
+			t.Fatalf("round %d GET config = %d %s", round, status, body)
+		}
+		got := decodeBody[configView](t, body)
+		rawOnline, err := s.store.GetSetting(settingOnlineWindowS)
+		if err != nil {
+			t.Fatalf("round %d 读取 online 设置失败: %v", round, err)
+		}
+		rawTimeout, err := s.store.GetSetting(settingExecTimeoutS)
+		if err != nil {
+			t.Fatalf("round %d 读取 exec_timeout 设置失败: %v", round, err)
+		}
+		dbOnline, err := strconv.Atoi(rawOnline)
+		if err != nil {
+			t.Fatalf("round %d 解析 online 设置失败: %v", round, err)
+		}
+		dbTimeout, err := strconv.Atoi(rawTimeout)
+		if err != nil {
+			t.Fatalf("round %d 解析 exec_timeout 设置失败: %v", round, err)
+		}
+		if got.OnlineWindowS != dbOnline || got.ExecTimeoutS != dbTimeout {
+			t.Fatalf("round %d 内存配置 (%d,%d) 与落库 (%d,%d) 不一致",
+				round, got.OnlineWindowS, got.ExecTimeoutS, dbOnline, dbTimeout)
+		}
+		if got.OnlineWindowS < 1000+round*100 || got.OnlineWindowS > 1000+round*100+7 ||
+			got.ExecTimeoutS < 100+round*10 || got.ExecTimeoutS > 100+round*10+7 {
+			t.Fatalf("round %d 配置值不是本轮提交值: %+v", round, got)
+		}
 	}
 }

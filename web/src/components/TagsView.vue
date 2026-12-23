@@ -9,7 +9,7 @@
         role="link"
         tabindex="0"
         @click="go(tab.path)"
-        @keydown.enter="go(tab.path)"
+        @keydown.enter.self="go(tab.path)"
       >
         <span class="tag-title">{{ tab.title }}</span>
         <button
@@ -18,6 +18,7 @@
           class="tag-close"
           title="关闭标签"
           aria-label="关闭标签"
+          @keydown.enter.stop
           @click.stop="close(tab.path)"
         >
           <el-icon :size="12"><Close /></el-icon>

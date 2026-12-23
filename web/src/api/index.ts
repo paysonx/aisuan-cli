@@ -16,11 +16,15 @@ import type {
 } from '@/types/api'
 import { getJSON, request } from './request'
 
-/** 过滤空串与 all（全部）值，避免向后端传无意义筛选参数。 */
-function clean(value?: string): string | undefined {
-  if (value === undefined) return undefined
+/**
+ * 过滤首尾空白与空串，返回 undefined 表示不传该参数。
+ * `omitAll` 仅用于后端将 `all` 视为“不过滤”的枚举参数（如 status），
+ * 避免丢弃自由文本 q / machine_id 以及其他参数的字面量 `all`。
+ */
+function clean(value?: string | null, omitAll = false): string | undefined {
+  if (value === undefined || value === null) return undefined
   const trimmed = value.trim()
-  if (trimmed === '' || trimmed === 'all') return undefined
+  if (trimmed === '' || (omitAll && trimmed === 'all')) return undefined
   return trimmed
 }
 
@@ -35,7 +39,7 @@ export function fetchDashboard(): Promise<DashboardData> {
 export function fetchNodes(p: NodeListParams): Promise<{ nodes: NodeView[] } & PageMeta> {
   return getJSON<{ nodes: NodeView[] } & PageMeta>('/nodes', {
     q: clean(p.q),
-    status: clean(p.status),
+    status: clean(p.status, true),
     sort: clean(p.sort),
     page: p.page ?? 1,
     page_size: p.page_size ?? 10,
@@ -66,7 +70,7 @@ export function deleteNode(id: string): Promise<{ ok: boolean }> {
 export function fetchExecs(p: ExecListParams): Promise<{ results: ExecResult[] } & PageMeta> {
   return getJSON<{ results: ExecResult[] } & PageMeta>('/exec', {
     q: clean(p.q),
-    status: clean(p.status),
+    status: clean(p.status, true),
     machine_id: clean(p.machine_id),
     sort: clean(p.sort),
     page: p.page ?? 1,

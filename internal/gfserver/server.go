@@ -7,6 +7,7 @@
 package gfserver
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -151,6 +152,9 @@ func (s *Server) routes(srv *ghttp.Server) {
 	srv.BindHandler("DELETE:/api/v1/nodes/:id", s.handleDeleteNode)
 	srv.BindHandler("POST:/api/v1/nodes/:id/credentials", s.handleSaveCredentials)
 	srv.BindHandler("GET:/api/v1/exec", s.handleListExec)
+	srv.BindHandler("GET:/api/v1/exec/:id", s.handleGetExec)
+	srv.BindHandler("DELETE:/api/v1/exec/:id", s.handleDeleteExec)
+	srv.BindHandler("POST:/api/v1/exec/:id/retry", s.handleRetryExec)
 	srv.BindHandler("GET:/api/v1/reports", s.handleListReports)
 	srv.BindHandler("GET:/api/v1/reports/:id", s.handleGetReport)
 	srv.BindHandler("GET:/api/v1/reports/:id/download", s.handleDownloadReport)
@@ -460,15 +464,200 @@ func (s *Server) handleSaveCredentials(r *ghttp.Request) {
 	})
 }
 
-// ---- 执行历史（全局最近） ----
+// ---- 执行历史 ----
+
+// execMatchesQuery 判断执行记录是否命中 q（小写子串匹配 cmd / machine_id）。
+func execMatchesQuery(r server.ExecResult, q string) bool {
+	if q == "" {
+		return true
+	}
+	return strings.Contains(strings.ToLower(r.Cmd), q) ||
+		strings.Contains(strings.ToLower(r.MachineID), q)
+}
 
 func (s *Server) handleListExec(r *ghttp.Request) {
-	results, err := s.store.ListAllExecResults(50)
+	results, err := s.store.ListAllExecResults(1000)
 	if err != nil {
 		writeErr(r, 500, "查询执行历史失败："+err.Error())
 		return
 	}
-	writeJSON(r, 200, map[string]any{"results": results})
+	q := strings.ToLower(strings.TrimSpace(r.Get("q").String()))
+	status := r.Get("status").String()
+	machineID := r.Get("machine_id").String()
+	sortKey := r.Get("sort").String()
+
+	filtered := make([]server.ExecResult, 0, len(results))
+	for _, item := range results {
+		if status == "success" && item.ExitCode != 0 {
+			continue
+		}
+		if status == "failed" && item.ExitCode == 0 {
+			continue
+		}
+		if machineID != "" && item.MachineID != machineID {
+			continue
+		}
+		if !execMatchesQuery(item, q) {
+			continue
+		}
+		filtered = append(filtered, item)
+	}
+
+	switch sortKey {
+	case "created_asc":
+		sort.SliceStable(filtered, func(i, j int) bool {
+			if filtered[i].CreatedAt.Equal(filtered[j].CreatedAt) {
+				return filtered[i].ID < filtered[j].ID
+			}
+			return filtered[i].CreatedAt.Before(filtered[j].CreatedAt)
+		})
+	case "duration_desc":
+		sort.SliceStable(filtered, func(i, j int) bool {
+			if filtered[i].DurationMs == filtered[j].DurationMs {
+				if filtered[i].CreatedAt.Equal(filtered[j].CreatedAt) {
+					return filtered[i].ID > filtered[j].ID
+				}
+				return filtered[i].CreatedAt.After(filtered[j].CreatedAt)
+			}
+			return filtered[i].DurationMs > filtered[j].DurationMs
+		})
+	case "duration_asc":
+		sort.SliceStable(filtered, func(i, j int) bool {
+			if filtered[i].DurationMs == filtered[j].DurationMs {
+				if filtered[i].CreatedAt.Equal(filtered[j].CreatedAt) {
+					return filtered[i].ID < filtered[j].ID
+				}
+				return filtered[i].CreatedAt.Before(filtered[j].CreatedAt)
+			}
+			return filtered[i].DurationMs < filtered[j].DurationMs
+		})
+	default: // created_desc 及未知排序回退
+		sort.SliceStable(filtered, func(i, j int) bool {
+			if filtered[i].CreatedAt.Equal(filtered[j].CreatedAt) {
+				return filtered[i].ID > filtered[j].ID
+			}
+			return filtered[i].CreatedAt.After(filtered[j].CreatedAt)
+		})
+	}
+
+	page, size := parsePage(r, 10)
+	writeJSON(r, 200, map[string]any{
+		"results":   pageSlice(filtered, page, size),
+		"total":     len(filtered),
+		"page":      page,
+		"page_size": size,
+	})
+}
+
+func (s *Server) handleGetExec(r *ghttp.Request) {
+	exec, err := s.store.GetExecResult(r.Get("id").Int64())
+	if errors.Is(err, server.ErrNotFound) {
+		writeErr(r, 404, "执行记录不存在")
+		return
+	}
+	if err != nil {
+		writeErr(r, 500, "查询执行记录失败："+err.Error())
+		return
+	}
+	writeJSON(r, 200, exec)
+}
+
+func (s *Server) handleDeleteExec(r *ghttp.Request) {
+	id := r.Get("id").Int64()
+	if err := s.store.DeleteExecResult(id); err != nil {
+		if errors.Is(err, server.ErrNotFound) {
+			writeErr(r, 404, "执行记录不存在")
+			return
+		}
+		writeErr(r, 500, "删除执行记录失败："+err.Error())
+		return
+	}
+	s.logf("success", "exec", "删除执行记录：#%d", id)
+	writeJSON(r, 200, map[string]any{"ok": true})
+}
+
+// handleRetryExec 使用已登记凭据对原命令发起一次真实 SSH 重跑，并保存为一条新执行记录；
+// 原记录保持不变。非零退出码视为正常结果（200 + 落库），仅拨号/执行通道错误或超时映射为 502/504。
+func (s *Server) handleRetryExec(r *ghttp.Request) {
+	orig, err := s.store.GetExecResult(r.Get("id").Int64())
+	if errors.Is(err, server.ErrNotFound) {
+		writeErr(r, 404, "执行记录不存在")
+		return
+	}
+	if err != nil {
+		writeErr(r, 500, "查询执行记录失败："+err.Error())
+		return
+	}
+
+	node, err := s.store.GetNode(orig.MachineID)
+	if errors.Is(err, server.ErrNotFound) {
+		writeErr(r, 404, "节点不存在")
+		return
+	}
+	if err != nil {
+		writeErr(r, 500, "查询节点失败："+err.Error())
+		return
+	}
+
+	creds, err := s.store.GetCredentials(orig.MachineID)
+	if errors.Is(err, server.ErrNotFound) {
+		writeErr(r, 400, "该节点尚未登记 SSH 凭据，无法重跑")
+		return
+	}
+	if err != nil {
+		writeErr(r, 500, "查询凭据失败："+err.Error())
+		return
+	}
+
+	host := ""
+	for _, ip := range node.IPs {
+		if ip = strings.TrimSpace(ip); ip != "" {
+			host = ip
+			break
+		}
+	}
+	if host == "" {
+		host = node.Hostname
+	}
+	target := server.Target{
+		MachineID:   orig.MachineID,
+		Host:        host,
+		Port:        22,
+		Username:    creds.Username,
+		Credentials: creds,
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), s.execTimeout())
+	defer cancel()
+
+	conn, err := s.dialer.Dial(ctx, target)
+	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			writeErr(r, 504, "重跑超时："+err.Error())
+			return
+		}
+		writeErr(r, 502, "SSH 连接失败："+err.Error())
+		return
+	}
+	defer conn.Close()
+
+	res, err := conn.Exec(ctx, orig.Cmd)
+	if err != nil {
+		if errors.Is(err, server.ErrExecTimeout) || errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			writeErr(r, 504, "重跑超时："+err.Error())
+			return
+		}
+		writeErr(r, 502, "SSH 执行失败："+err.Error())
+		return
+	}
+
+	saved, err := s.store.SaveExecResult(orig.MachineID, orig.Cmd, res.ExitCode, res.Stdout, res.Stderr, res.Duration.Milliseconds())
+	if err != nil {
+		writeErr(r, 500, "保存执行结果失败："+err.Error())
+		return
+	}
+	s.logf("success", "retry", "重跑执行记录 #%d → 新记录 #%d：%s（退出码 %d）", orig.ID, saved.ID, orig.MachineID, saved.ExitCode)
+	writeJSON(r, 200, saved)
 }
 
 // ---- 报告 ----

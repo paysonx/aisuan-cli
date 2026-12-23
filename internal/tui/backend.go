@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"time"
 
 	"aisuan/internal/contract"
 )
@@ -41,6 +42,71 @@ type PlanProgress struct {
 	LastErr    string              `json:"last_err,omitempty"` // 管线错误（若有）
 }
 
+// HardwareQuery 描述一次只读硬件查询（模块与可选的 GPU 分区）。
+type HardwareQuery struct {
+	Module     string
+	GPUSection string
+}
+
+// HardwareResult 是只读硬件查询的结果：模块级状态与纯文本渲染。
+type HardwareResult struct {
+	Status contract.ModuleStatus
+	Text   string
+}
+
+// TestToolRequest 汇总一次压测工具启动所需的全部参数（与 stress.StartRequest 对应）。
+type TestToolRequest struct {
+	Tool        string
+	GPUIds      []int
+	TimeoutMin  int
+	DurationSec *int
+	Doubles     bool
+	TensorCores bool
+	DCGMLevel   int
+}
+
+// TaskSummary 是单个任务状态的只读摘要（供任务列表与详情页展示）。
+type TaskSummary struct {
+	ID           string
+	Type         string
+	Tool         string
+	ToolVersion  string
+	Status       contract.TaskStatus
+	StartedAt    time.Time
+	FinishedAt   *time.Time
+	ExitCode     *int
+	Params       map[string]any
+	LogPath      string
+	EvidencePath string
+	Error        string
+}
+
+// ArtifactInfo 描述 run 目录下固定产物清单中的一项。
+type ArtifactInfo struct {
+	Name   string
+	Path   string
+	Exists bool
+	IsDir  bool
+	Files  int
+}
+
+// RunSummary 是一次交付运行目录的只读摘要。
+type RunSummary struct {
+	Name      string
+	Path      string
+	Artifacts []ArtifactInfo
+	ModTime   *time.Time
+}
+
+// RunDetail 是一次交付运行的只读详情：产物摘要 + 当前机器级交付状态。
+// 状态文件不存在时 DeliveryState 与 StateErr 均为 nil；损坏/权限错误时
+// DeliveryState 为 nil 且 StateErr 非 nil（产物信息始终保留）。
+type RunDetail struct {
+	RunSummary
+	DeliveryState *contract.DeliveryState
+	StateErr      error
+}
+
 // Backend 抽象 TUI 六分区的底层动作。测试注入假实现，集成时替换为 Track A 的
 // internal/flow + delivery + report/PDF 真实实现；页面模型只依赖本接口。
 type Backend interface {
@@ -77,4 +143,21 @@ type Backend interface {
 	GenerateReport(ctx context.Context) (ReportArtifacts, error)
 	// LoadReportResult 读取当前 run 已生成的报告产物；不存在时 exists=false。
 	LoadReportResult(ctx context.Context) (artifacts ReportArtifacts, exists bool, err error)
+
+	// QueryHardware 执行一次只读硬件查询（模块与可选 GPU 分区），不写任何状态。
+	QueryHardware(ctx context.Context, q HardwareQuery) (HardwareResult, error)
+	// StartTestTool 启动单个压测工具任务，仅启动并返回任务 ID，不写交付状态。
+	StartTestTool(ctx context.Context, req TestToolRequest) (taskID string, err error)
+	// ListTasks 只读列出全部任务（不刷新 running、不建目录/锁）。
+	ListTasks(ctx context.Context) ([]TaskSummary, error)
+	// LoadTask 只读加载单个任务。
+	LoadTask(ctx context.Context, id string) (TaskSummary, error)
+	// ReadTaskLog 只读读取任务日志全文。
+	ReadTaskLog(ctx context.Context, id string) (string, error)
+	// CancelTask 取消一个运行中的任务（唯一允许加锁/刷新状态的路径）。
+	CancelTask(ctx context.Context, id string) error
+	// ListRuns 只读列出全部交付运行目录及其固定产物摘要。
+	ListRuns(ctx context.Context) ([]RunSummary, error)
+	// LoadRun 只读加载一次交付运行的详情与当前机器级交付状态。
+	LoadRun(ctx context.Context, name string) (RunDetail, error)
 }

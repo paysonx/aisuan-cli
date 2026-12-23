@@ -57,6 +57,42 @@ type fakeBackend struct {
 	loadArt       ReportArtifacts
 	loadArtExist  bool
 	loadArtErr    error
+
+	queryHWResult HardwareResult
+	queryHWErr    error
+	queryHWCalls  int
+	lastQuery     HardwareQuery
+
+	startToolID    string
+	startToolErr   error
+	startToolCalls int
+	lastToolReq    TestToolRequest
+
+	listTasks      []TaskSummary
+	listTasksErr   error
+	listTasksCalls int
+
+	loadTask      TaskSummary
+	loadTaskErr   error
+	loadTaskCalls int
+	loadTaskIDs   []string
+
+	taskLog      string
+	taskLogErr   error
+	readLogCalls int
+
+	cancelTaskCalls int
+	cancelTaskErr   error
+	cancelTaskIDs   []string
+
+	listRuns      []RunSummary
+	listRunsErr   error
+	listRunsCalls int
+
+	loadRun      RunDetail
+	loadRunErr   error
+	loadRunCalls int
+	loadRunNames []string
 }
 
 func (f *fakeBackend) Precheck(ctx context.Context) (string, string, error) {
@@ -199,6 +235,73 @@ func (f *fakeBackend) LoadReportResult(ctx context.Context) (ReportArtifacts, bo
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.loadArt, f.loadArtExist, f.loadArtErr
+}
+
+func (f *fakeBackend) QueryHardware(ctx context.Context, q HardwareQuery) (HardwareResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.queryHWCalls++
+	f.lastQuery = q
+	return f.queryHWResult, f.queryHWErr
+}
+
+func (f *fakeBackend) StartTestTool(ctx context.Context, req TestToolRequest) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.startToolCalls++
+	f.lastToolReq = req
+	if f.startToolErr != nil {
+		return "", f.startToolErr
+	}
+	if f.startToolID == "" {
+		return "task-00000000-0000-4000-8000-000000000001", nil
+	}
+	return f.startToolID, nil
+}
+
+func (f *fakeBackend) ListTasks(ctx context.Context) ([]TaskSummary, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.listTasksCalls++
+	return f.listTasks, f.listTasksErr
+}
+
+func (f *fakeBackend) LoadTask(ctx context.Context, id string) (TaskSummary, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.loadTaskCalls++
+	f.loadTaskIDs = append(f.loadTaskIDs, id)
+	return f.loadTask, f.loadTaskErr
+}
+
+func (f *fakeBackend) ReadTaskLog(ctx context.Context, id string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.readLogCalls++
+	return f.taskLog, f.taskLogErr
+}
+
+func (f *fakeBackend) CancelTask(ctx context.Context, id string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.cancelTaskCalls++
+	f.cancelTaskIDs = append(f.cancelTaskIDs, id)
+	return f.cancelTaskErr
+}
+
+func (f *fakeBackend) ListRuns(ctx context.Context) ([]RunSummary, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.listRunsCalls++
+	return f.listRuns, f.listRunsErr
+}
+
+func (f *fakeBackend) LoadRun(ctx context.Context, name string) (RunDetail, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.loadRunCalls++
+	f.loadRunNames = append(f.loadRunNames, name)
+	return f.loadRun, f.loadRunErr
 }
 
 var _ = time.Now

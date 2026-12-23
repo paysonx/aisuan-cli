@@ -115,23 +115,26 @@ type phaseCompleteMsg struct {
 
 // appModel 是 TUI 顶层模型。
 type appModel struct {
-	cfg         Config
-	state       *contract.DeliveryState
-	loadErr     string
-	cursor      int // 主菜单光标（五项）
-	flowMenu    *flowMenuModel
-	placeholder *placeholderScreen
-	page        page
-	systemMenu  *systemMenuModel
-	gpuMenu     *gpuMenuModel
-	hwPage      *hardwareResultPage
-	toolsMenu   *toolMenuModel
-	toolForm    *toolFormModel
-	taskLog     *taskLogPage
-	screen      screen
-	notice      string
-	width       int
-	height      int
+	cfg           Config
+	state         *contract.DeliveryState
+	loadErr       string
+	cursor        int // 主菜单光标（五项）
+	flowMenu      *flowMenuModel
+	historyMenu   *historyMenuModel
+	runsPage      *runsListPage
+	runDetailPage *runDetailPage
+	taskList      *taskListPage
+	page          page
+	systemMenu    *systemMenuModel
+	gpuMenu       *gpuMenuModel
+	hwPage        *hardwareResultPage
+	toolsMenu     *toolMenuModel
+	toolForm      *toolFormModel
+	taskLog       *taskLogPage
+	screen        screen
+	notice        string
+	width         int
+	height        int
 }
 
 // NewApp 构造五入口 TUI 顶层模型并加载共享状态文件。
@@ -171,6 +174,16 @@ func (m appModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.taskLog = p
 			return m, cmd
 		}
+		if m.screen == screenRuns && m.runsPage != nil {
+			p, cmd := m.runsPage.Update(msg)
+			m.runsPage = p
+			return m, cmd
+		}
+		if m.screen == screenRunDetail && m.runDetailPage != nil {
+			p, cmd := m.runDetailPage.Update(msg)
+			m.runDetailPage = p
+			return m, cmd
+		}
 		return m, nil
 	case hardwareQueryMsg:
 		if m.screen == screenHWResult && m.hwPage != nil && msg.page == m.hwPage {
@@ -197,6 +210,20 @@ func (m appModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.screen == screenTaskLog && m.taskLog != nil && msg.page == m.taskLog {
 			p, cmd := m.taskLog.Update(msg)
 			m.taskLog = p
+			return m, cmd
+		}
+		return m, nil
+	case runsListMsg:
+		if m.screen == screenRuns && m.runsPage != nil && msg.page == m.runsPage {
+			p, cmd := m.runsPage.Update(msg)
+			m.runsPage = p
+			return m, cmd
+		}
+		return m, nil
+	case runDetailMsg:
+		if m.screen == screenRunDetail && m.runDetailPage != nil && msg.page == m.runDetailPage {
+			p, cmd := m.runDetailPage.Update(msg)
+			m.runDetailPage = p
 			return m, cmd
 		}
 		return m, nil
@@ -239,8 +266,14 @@ func (m appModel) routeKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.updateToolForm(msg)
 	case screenTaskLog:
 		return m.updateTaskLog(msg)
-	case screenHistory, screenRuns, screenRunDetail, screenTasks:
-		return m.updatePlaceholder(msg)
+	case screenHistory:
+		return m.updateHistoryMenu(msg)
+	case screenRuns:
+		return m.updateRuns(msg)
+	case screenRunDetail:
+		return m.updateRunDetail(msg)
+	case screenTasks:
+		return m.updateTaskList(msg)
 	}
 	return m, nil
 }
@@ -273,7 +306,7 @@ func (m appModel) updateMainMenu(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.openSystemMenu()
 	case "l":
 		m.cursor = 3
-		return m.openPlaceholder(screenHistory, "历史日志")
+		return m.openHistoryMenu()
 	case "enter":
 		return m.openMainCurrent()
 	}
@@ -290,7 +323,7 @@ func (m appModel) openMainCurrent() (tea.Model, tea.Cmd) {
 	case 2:
 		return m.openSystemMenu()
 	case 3:
-		return m.openPlaceholder(screenHistory, "历史日志")
+		return m.openHistoryMenu()
 	case 4:
 		return m, tea.Quit
 	}
@@ -300,15 +333,52 @@ func (m appModel) openMainCurrent() (tea.Model, tea.Cmd) {
 func (m appModel) openFlow() (tea.Model, tea.Cmd) {
 	m.screen = screenFlow
 	m.flowMenu = newFlowMenuModel(m.state)
-	m.placeholder = nil
 	m.notice = ""
 	return m, nil
 }
 
-func (m appModel) openPlaceholder(s screen, title string) (tea.Model, tea.Cmd) {
-	m.screen = s
-	m.placeholder = &placeholderScreen{title: title}
+// openHistoryMenu 打开历史日志二级菜单。
+func (m appModel) openHistoryMenu() (tea.Model, tea.Cmd) {
+	m.screen = screenHistory
+	m.historyMenu = &historyMenuModel{}
+	m.runsPage = nil
+	m.runDetailPage = nil
+	m.taskList = nil
 	m.flowMenu = nil
+	m.notice = ""
+	return m, nil
+}
+
+// openRuns 进入历史运行列表并返回首次加载命令（保留 historyMenu 以便 Esc 返回）。
+func (m appModel) openRuns() (tea.Model, tea.Cmd) {
+	m.screen = screenRuns
+	p := newRunsListPage(m.cfg.Backend)
+	m.runsPage = p
+	m.notice = ""
+	return m, p.load()
+}
+
+// openRunDetail 进入历史运行详情并返回首次加载命令（保留 runsPage 以便 Esc 返回）。
+func (m appModel) openRunDetail() (tea.Model, tea.Cmd) {
+	if m.runsPage == nil {
+		return m, nil
+	}
+	name := m.runsPage.selectedRun()
+	if name == "" {
+		m.notice = "列表为空，无可查看的运行"
+		return m, nil
+	}
+	m.screen = screenRunDetail
+	p := newRunDetailPage(m.cfg.Backend, name)
+	m.runDetailPage = p
+	m.notice = ""
+	return m, p.load()
+}
+
+// openTaskList 进入压测任务列表占位页（保留 historyMenu 以便 Esc 返回）。
+func (m appModel) openTaskList() (tea.Model, tea.Cmd) {
+	m.screen = screenTasks
+	m.taskList = &taskListPage{}
 	m.notice = ""
 	return m, nil
 }
@@ -319,7 +389,6 @@ func (m appModel) openSystemMenu() (tea.Model, tea.Cmd) {
 	m.systemMenu = &systemMenuModel{}
 	m.gpuMenu = nil
 	m.hwPage = nil
-	m.placeholder = nil
 	m.flowMenu = nil
 	m.notice = ""
 	return m, nil
@@ -349,7 +418,6 @@ func (m appModel) openToolsMenu() (tea.Model, tea.Cmd) {
 	m.toolsMenu = &toolMenuModel{}
 	m.toolForm = nil
 	m.taskLog = nil
-	m.placeholder = nil
 	m.flowMenu = nil
 	m.notice = ""
 	return m, nil
@@ -441,10 +509,46 @@ func (m appModel) updatePage(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
-func (m appModel) updatePlaceholder(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+// updateRuns 处理历史运行列表按键：Esc 返回历史日志菜单，Enter 进入详情，其余交给列表页。
+func (m appModel) updateRuns(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if msg.Type == tea.KeyEsc {
-		m.screen = screenMain
-		m.placeholder = nil
+		m.screen = screenHistory
+		m.runsPage = nil
+		m.notice = ""
+		return m, nil
+	}
+	if msg.Type == tea.KeyEnter && m.runsPage != nil && !m.runsPage.loading && len(m.runsPage.runs) > 0 {
+		return m.openRunDetail()
+	}
+	if m.runsPage != nil {
+		p, cmd := m.runsPage.Update(msg)
+		m.runsPage = p
+		return m, cmd
+	}
+	return m, nil
+}
+
+// updateRunDetail 处理历史运行详情按键：Esc 返回历史运行列表，其余交给详情页。
+func (m appModel) updateRunDetail(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if msg.Type == tea.KeyEsc {
+		m.screen = screenRuns
+		m.runDetailPage = nil
+		m.notice = ""
+		return m, nil
+	}
+	if m.runDetailPage != nil {
+		p, cmd := m.runDetailPage.Update(msg)
+		m.runDetailPage = p
+		return m, cmd
+	}
+	return m, nil
+}
+
+// updateTaskList 处理压测任务占位页按键：Esc 返回历史日志菜单。
+func (m appModel) updateTaskList(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if msg.Type == tea.KeyEsc {
+		m.screen = screenHistory
+		m.taskList = nil
 		m.notice = ""
 		return m, nil
 	}
@@ -538,8 +642,8 @@ func (m appModel) updateTaskLog(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if origin == screenTools && m.toolsMenu == nil {
 			m.toolsMenu = &toolMenuModel{}
 		}
-		if origin == screenTasks && m.placeholder == nil {
-			m.placeholder = &placeholderScreen{title: "历史日志"}
+		if origin == screenTasks && m.taskList == nil {
+			m.taskList = &taskListPage{}
 		}
 		m.notice = ""
 		return m, nil
@@ -746,9 +850,33 @@ func (m appModel) View() string {
 			}
 			return renderTopBar(m.cfg, m.state) + "\n" + m.taskLog.View(m.width, h)
 		}
-	case screenHistory, screenRuns, screenRunDetail, screenTasks:
-		if m.placeholder != nil {
-			return renderTopBar(m.cfg, m.state) + "\n" + m.placeholder.View(m.width, m.height)
+	case screenHistory:
+		if m.historyMenu != nil {
+			return renderTopBar(m.cfg, m.state) + "\n" + renderHistoryMenuBody(m)
+		}
+	case screenRuns:
+		if m.runsPage != nil {
+			h := m.height - 5
+			if h < 5 {
+				h = 5
+			}
+			return renderTopBar(m.cfg, m.state) + "\n" + m.runsPage.View(m.width, h)
+		}
+	case screenRunDetail:
+		if m.runDetailPage != nil {
+			h := m.height - 5
+			if h < 5 {
+				h = 5
+			}
+			return renderTopBar(m.cfg, m.state) + "\n" + m.runDetailPage.View(m.width, h)
+		}
+	case screenTasks:
+		if m.taskList != nil {
+			h := m.height - 5
+			if h < 5 {
+				h = 5
+			}
+			return renderTopBar(m.cfg, m.state) + "\n" + m.taskList.View(m.width, h)
 		}
 	}
 	return renderMenuHeader(m) + "\n" + renderMainMenuBody(m)

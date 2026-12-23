@@ -31,6 +31,7 @@ type ReportInput struct {
 	Device         contract.DeviceInfo
 	ModuleStatuses map[string]contract.ModuleStatus
 	Sheet          *contract.ConfigSheet
+	Hardware       []HardwareSection
 	Anomalies      []contract.Anomaly
 	Unverified     []string
 
@@ -51,4 +52,25 @@ type ReportInput struct {
 
 	CompareRows []CompareRow
 	CompareNote string
+}
+
+// HardwareTable 是硬件清单章的一张展示表格：Headers 为表头，Rows 为数据行，
+// Footers 为“汇总项/汇总值”对（在表格下方以汇总行呈现），Raw 非空时按原始
+// 文本行展示（如 nvidia-smi topo/P2P 原始矩阵）。
+type HardwareTable struct {
+	Title   string
+	Headers []string
+	Rows    [][]string
+	Footers [][]string
+	Raw     string
+}
+
+// HardwareSection 是单个硬件模块在报告中的展示结构：模块名、状态、可选说明、
+// 若干表格与备注。
+type HardwareSection struct {
+	Module string
+	Status string
+	Intro  string
+	Note   string
+	Tables []HardwareTable
 }

@@ -3,9 +3,11 @@ package pdf
 import (
 	"bytes"
 	"fmt"
+	"math"
 	"os"
 	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/signintech/gopdf"
 
@@ -178,6 +180,8 @@ func (d *pageDoc) measureWidth(text string, size float64) float64 {
 }
 
 // wrapLines 按当前字号测量文本宽度并折行；保留原文换行。
+// 折行优先在空白与 CJK 字符处断开，拉丁/数字整词不拆（如 GeForce 不断成 GeFor/ce）；
+// 仅当单个词本身超过整行宽度时，才在点号/斜杠/连字符处断开，仍放不下再逐字切。
 func (d *pageDoc) wrapLines(text string, size, width float64) []string {
 	var out []string
 	paragraphs := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
@@ -186,24 +190,221 @@ func (d *pageDoc) wrapLines(text string, size, width float64) []string {
 			out = append(out, "")
 			continue
 		}
-		var cur []rune
-		for _, r := range para {
-			candidate := string(append(append([]rune(nil), cur...), r))
-			if d.measureWidth(candidate, size) > width && len(cur) > 0 {
-				out = append(out, string(cur))
-				cur = []rune{r}
+		line := ""
+		for _, tok := range wrapTokens(para) {
+			if strings.TrimSpace(tok) == "" {
+				if line != "" {
+					line += tok
+				}
 				continue
 			}
-			cur = append(cur, r)
+			if line != "" && d.measureWidth(line+tok, size) > width {
+				out = append(out, strings.TrimRight(line, " "))
+				line = ""
+			}
+			if line == "" && d.measureWidth(tok, size) > width {
+				for _, piece := range splitLongToken(tok) {
+					if line != "" && d.measureWidth(line+piece, size) > width {
+						out = append(out, line)
+						line = ""
+					}
+					if d.measureWidth(piece, size) <= width {
+						line += piece
+						continue
+					}
+					for _, r := range piece {
+						if line != "" && d.measureWidth(line+string(r), size) > width {
+							out = append(out, line)
+							line = ""
+						}
+						line += string(r)
+					}
+				}
+				continue
+			}
+			line += tok
 		}
-		if len(cur) > 0 {
-			out = append(out, string(cur))
+		if strings.TrimSpace(line) != "" {
+			out = append(out, strings.TrimRight(line, " "))
+		} else if len(out) == 0 {
+			out = append(out, "")
 		}
 	}
 	if len(out) == 0 {
 		out = append(out, "")
 	}
 	return out
+}
+
+// wrapLinesBalanced 在保持最少行数（与 wrapLines 贪心结果一致）的前提下，
+// 在行间均衡分配文本：优先让最长行尽量短、其次让各行宽度平方和尽量小，
+// 避免表头出现"核心总/数""不正/常关/机次/数"这类单字孤行。
+// 仅用于单段短文本（表头）；含换行或超宽不可分词时退回 wrapLines。
+func (d *pageDoc) wrapLinesBalanced(text string, size, width float64) []string {
+	if strings.ContainsAny(text, "\r\n") {
+		return d.wrapLines(text, size, width)
+	}
+	toks := wrapTokens(text)
+	var units []string
+	var unitW []float64
+	var gapS []string // gapS[t] 为 units[t] 之前（上一单元之后）的空白原文
+	var gapW []float64
+	var pendS strings.Builder
+	pendW := 0.0
+	for _, tok := range toks {
+		if strings.TrimSpace(tok) == "" {
+			if len(units) > 0 {
+				pendS.WriteString(tok)
+				pendW += d.measureWidth(tok, size)
+			}
+			continue
+		}
+		w := d.measureWidth(tok, size)
+		if w > width {
+			return d.wrapLines(text, size, width)
+		}
+		units = append(units, tok)
+		unitW = append(unitW, w)
+		gapS = append(gapS, pendS.String())
+		gapW = append(gapW, pendW)
+		pendS.Reset()
+		pendW = 0
+	}
+	m := len(units)
+	if m == 0 {
+		return []string{""}
+	}
+	lineW := func(i, j int) float64 {
+		w := unitW[i]
+		for t := i + 1; t <= j; t++ {
+			w += gapW[t] + unitW[t]
+		}
+		return w
+	}
+	// 贪心行数即最少行数。
+	k := 1
+	cur := unitW[0]
+	for i := 1; i < m; i++ {
+		if cur+gapW[i]+unitW[i] > width {
+			k++
+			cur = unitW[i]
+		} else {
+			cur += gapW[i] + unitW[i]
+		}
+	}
+	if k == 1 {
+		return []string{text}
+	}
+	const inf = math.MaxFloat64
+	dpMax := make([][]float64, k+1)
+	dpSq := make([][]float64, k+1)
+	prev := make([][]int, k+1)
+	for l := 0; l <= k; l++ {
+		dpMax[l] = make([]float64, m+1)
+		dpSq[l] = make([]float64, m+1)
+		prev[l] = make([]int, m+1)
+		for i := range dpMax[l] {
+			dpMax[l][i] = inf
+			dpSq[l][i] = inf
+			prev[l][i] = -1
+		}
+	}
+	dpMax[0][0] = 0
+	dpSq[0][0] = 0
+	for l := 1; l <= k; l++ {
+		for i := l; i <= m; i++ {
+			for q := l - 1; q < i; q++ {
+				if dpMax[l-1][q] == inf {
+					continue
+				}
+				lw := lineW(q, i-1)
+				if lw > width+1e-6 {
+					continue
+				}
+				nm := dpMax[l-1][q]
+				if lw > nm {
+					nm = lw
+				}
+				ns := dpSq[l-1][q] + lw*lw
+				better := nm < dpMax[l][i]-1e-9 ||
+					(math.Abs(nm-dpMax[l][i]) <= 1e-9 && ns < dpSq[l][i]-1e-9)
+				if better {
+					dpMax[l][i] = nm
+					dpSq[l][i] = ns
+					prev[l][i] = q
+				}
+			}
+		}
+	}
+	if dpMax[k][m] == inf {
+		return d.wrapLines(text, size, width)
+	}
+	lines := make([]string, k)
+	i := m
+	for l := k; l >= 1; l-- {
+		q := prev[l][i]
+		var b strings.Builder
+		b.WriteString(units[q])
+		for t := q + 1; t < i; t++ {
+			b.WriteString(gapS[t])
+			b.WriteString(units[t])
+		}
+		lines[l-1] = b.String()
+		i = q
+	}
+	return lines
+}
+
+// wrapTokens 把一段文本切成折行不可分的基本单元：CJK 字符逐字成词（任意两字间可折行），
+// 拉丁/数字串保持整词，空白作为独立间隔保留（折行时丢弃行尾空白）。
+func wrapTokens(text string) []string {
+	var tokens []string
+	var cur []rune
+	flush := func() {
+		if len(cur) > 0 {
+			tokens = append(tokens, string(cur))
+			cur = cur[:0]
+		}
+	}
+	for _, r := range text {
+		switch {
+		case unicode.IsSpace(r):
+			flush()
+			tokens = append(tokens, string(r))
+		case isCJKWordRune(r):
+			flush()
+			tokens = append(tokens, string(r))
+		default:
+			cur = append(cur, r)
+		}
+	}
+	flush()
+	return tokens
+}
+
+func isCJKWordRune(r rune) bool {
+	if unicode.Is(unicode.Han, r) {
+		return true
+	}
+	return (r >= 0x3000 && r <= 0x303F) || (r >= 0xFF00 && r <= 0xFFEF)
+}
+
+// splitLongToken 把超宽长词在点号/斜杠/连字符等可读位置切成多段。
+func splitLongToken(tok string) []string {
+	var pieces []string
+	var cur []rune
+	for _, r := range tok {
+		cur = append(cur, r)
+		switch r {
+		case '.', '/', '-', '_', ',', ';', ':', ')':
+			pieces = append(pieces, string(cur))
+			cur = cur[:0]
+		}
+	}
+	if len(cur) > 0 {
+		pieces = append(pieces, string(cur))
+	}
+	return pieces
 }
 
 func (d *pageDoc) writeAtX(x float64, text string, size float64, col rgb) {
@@ -257,8 +458,9 @@ func (d *pageDoc) rule() {
 }
 
 func (d *pageDoc) chapter(title string) {
-	d.ensure(48)
+	d.ensure(58)
 	d.gp.SetFillColor(255, 255, 255)
+	d.blank(10)
 	d.line(title, 18, colTitle)
 	d.rule()
 }
@@ -292,21 +494,31 @@ func (d *pageDoc) table(cols []string, widths []float64, rows [][]string, size f
 		x += colW[i]
 	}
 	lineH := size * 1.55
-	headerH := lineH + 10
+	// 表头同样按列宽折行，避免窄列表头文字横向压到相邻列。
+	headerCells := make([][]string, len(cols))
+	headerLines := 1
+	for i, c := range cols {
+		headerCells[i] = d.wrapLinesBalanced(c, size, colW[i]-6)
+		if len(headerCells[i]) > headerLines {
+			headerLines = len(headerCells[i])
+		}
+	}
+	headerH := float64(headerLines)*lineH + 10
 	drawHeader := func() {
 		d.lastHeaderY = d.y
 		d.gp.SetFillColor(238, 241, 246)
 		d.gp.RectFromUpperLeftWithStyle(d.margin, d.y, total, headerH, "F")
 		d.gp.SetFillColor(255, 255, 255)
-		baseline := d.y + 5 + size*0.35
-		for i, c := range cols {
-			d.y = baseline
-			d.writeAtX(xs[i]+4, c, size, colTitle)
-			if d.err != nil {
-				return
+		for i, lines := range headerCells {
+			for j, ln := range lines {
+				d.y = d.lastHeaderY + 5 + float64(j)*lineH + size*0.35
+				d.writeAtX(xs[i]+4, ln, size, colTitle)
+				if d.err != nil {
+					return
+				}
 			}
 		}
-		d.y = d.y + headerH - (5 + size*0.35)
+		d.y = d.lastHeaderY + headerH
 	}
 	// 表头与首行必须先检查剩余空间，避免表头孤悬页底空白区。
 	d.ensure(headerH + lineH + 10)
@@ -322,7 +534,7 @@ func (d *pageDoc) table(cols []string, widths []float64, rows [][]string, size f
 			if strings.TrimSpace(cell) == "" {
 				cell = "（无可信值）"
 			}
-			lines := d.wrapLines(cell, size, colW[i]-8)
+			lines := d.wrapLines(cell, size, colW[i]-6)
 			cells[i] = lines
 			if len(lines) > maxLines {
 				maxLines = len(lines)
@@ -397,7 +609,8 @@ func (d *pageDoc) renderCover(in ReportInput) {
 	d.line("mock 模式采集数据不得进入正式报告。未实机验证项见第六章附注。", 10.5, colMuted)
 }
 
-func (d *pageDoc) renderHardware(in ReportInput) {
+// renderHardwareSheet 是未提供结构化硬件表时的回退：按配置单字段平铺字段/值/状态。
+func (d *pageDoc) renderHardwareSheet(in ReportInput) {
 	d.chapter("第二章 硬件清单（九模块与数据来源）")
 	itemCount := 0
 	if in.Sheet != nil {

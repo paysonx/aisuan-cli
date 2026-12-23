@@ -177,6 +177,7 @@ func buildReportInput(rep *contract.Report, state *contract.DeliveryState, sheet
 		Device:           device,
 		ModuleStatuses:   reportModuleStatuses(rep),
 		Sheet:            sheet,
+		Hardware:         buildHardwareSections(rep),
 		Anomalies:        anomalies,
 		Unverified:       unverified,
 		Verdict:          verdict,

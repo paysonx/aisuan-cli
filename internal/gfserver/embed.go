@@ -9,7 +9,7 @@ import (
 	"github.com/gogf/gf/v2/net/ghttp"
 )
 
-//go:embed static
+//go:embed dist
 var embedded embed.FS
 
 type staticFile struct {
@@ -21,7 +21,7 @@ type staticFile struct {
 var staticFiles = map[string]staticFile{}
 
 func init() {
-	_ = fs.WalkDir(embedded, "static", func(p string, d fs.DirEntry, err error) error {
+	_ = fs.WalkDir(embedded, "dist", func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return nil
 		}
@@ -29,7 +29,7 @@ func init() {
 		if rerr != nil {
 			return nil
 		}
-		rel := p[len("static/"):]
+		rel := p[len("dist/"):]
 		staticFiles["/"+rel] = staticFile{
 			path:        "/" + rel,
 			data:        data,
@@ -55,6 +55,14 @@ func contentTypeFor(name string) string {
 		return "image/png"
 	case ".ico":
 		return "image/x-icon"
+	case ".woff2":
+		return "font/woff2"
+	case ".woff":
+		return "font/woff"
+	case ".map":
+		return "application/json"
+	case ".txt":
+		return "text/plain; charset=utf-8"
 	default:
 		return "application/octet-stream"
 	}

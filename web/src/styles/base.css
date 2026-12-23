@@ -424,6 +424,30 @@ a {
   opacity: 1;
 }
 
+/* ---- 仪表盘栅格 ---- */
+
+.dashboard-row {
+  margin-bottom: 16px;
+}
+
+.dashboard-row:last-child {
+  margin-bottom: 0;
+}
+
+.dashboard-row > .el-col {
+  margin-bottom: 16px;
+}
+
+.dashboard-row:last-child > .el-col {
+  margin-bottom: 0;
+}
+
+@media (min-width: 1200px) {
+  .dashboard-row > .el-col {
+    margin-bottom: 0;
+  }
+}
+
 /* ---- 页面标题 ---- */
 
 .page-header {

@@ -611,7 +611,7 @@ func (d *pageDoc) renderCover(in ReportInput) {
 
 // renderHardwareSheet 是未提供结构化硬件表时的回退：按配置单字段平铺字段/值/状态。
 func (d *pageDoc) renderHardwareSheet(in ReportInput) {
-	d.chapter("第二章 硬件清单（九模块与数据来源）")
+	d.chapter("第二章 硬件清单")
 	itemCount := 0
 	if in.Sheet != nil {
 		itemCount = len(in.Sheet.Items)
@@ -646,11 +646,7 @@ func (d *pageDoc) renderHardwareSheet(in ReportInput) {
 	order = append(order, extras...)
 
 	for _, module := range order {
-		statusText := "未采集"
-		if st, ok := in.ModuleStatuses[module]; ok {
-			statusText = fmt.Sprintf("%s（%s）", st.Label(), st)
-		}
-		d.subHeading(fmt.Sprintf("%s（%s）  状态：%s", report.ModuleLabel(module), module, statusText))
+		d.subHeading(fmt.Sprintf("%s（%s）", report.ModuleLabel(module), module))
 		items := byModule[module]
 		if len(items) == 0 {
 			d.line("（未提取到配置单字段）", 9.5, colMuted)

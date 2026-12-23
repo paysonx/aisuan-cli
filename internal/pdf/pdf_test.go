@@ -265,3 +265,98 @@ func TestTableHeaderNotOrphanedAtPageBottom(t *testing.T) {
 		t.Errorf("表头孤悬页底: lastHeaderY=%.1f", d.lastHeaderY)
 	}
 }
+
+// TestHardwarePartsSplitsWideTableAndRepeatsKey 验证纵向拆表：
+// 列多或最小列宽超版心时拆成多张子表，第一列主键在每张子表重复，
+// 其余列不重不漏，且每张子表不超过 8 列。
+func TestHardwarePartsSplitsWideTableAndRepeatsKey(t *testing.T) {
+	d, err := newPageDoc()
+	if err != nil {
+		t.Fatal(err)
+	}
+	headers := []string{
+		"GPU ID", "Bus ID", "型号", "架构", "序列号", "显存", "当前功耗",
+		"当前最大功耗", "温度 (°C)", "PCIe 最大", "PCIe 当前", "ECC", "VBIOS 版本", "镜像版本",
+	}
+	rows := [][]string{
+		{"0", "01:00.0", "NVIDIA GeForce RTX 5060 Ti", "Blackwell", "0", "16311 MiB", "18.50 W", "180.00 W", "29.10", "Gen 5 x8", "Gen 5 x8", "N/A", "98.06.4E.40.88", "G005.0000.98.01"},
+	}
+	parts := d.hardwareParts(headers, rows)
+	if len(parts) < 2 {
+		t.Fatalf("14 列表应拆分为多张子表，实际 %d 张: %v", len(parts), parts)
+	}
+	seen := map[int]bool{}
+	for pi, cols := range parts {
+		if len(cols) > hardwareTableMaxCols {
+			t.Errorf("子表 %d 列数 %d 超过上限 %d", pi, len(cols), hardwareTableMaxCols)
+		}
+		if len(cols) < 2 || cols[0] != 0 {
+			t.Errorf("子表 %d 未以主键列 0 开头: %v", pi, cols)
+		}
+		for _, c := range cols[1:] {
+			if c <= 0 || c >= len(headers) {
+				t.Errorf("子表 %d 列下标非法: %v", pi, cols)
+			}
+			if seen[c] {
+				t.Errorf("列 %d 重复出现在多张子表: %v", c, parts)
+			}
+			seen[c] = true
+		}
+	}
+	for c := 1; c < len(headers); c++ {
+		if !seen[c] {
+			t.Errorf("列 %d (%s) 未出现在任何子表", c, headers[c])
+		}
+	}
+	for pi, cols := range parts {
+		h := projectStrings(headers, cols)
+		rs := projectRows(rows, cols)
+		if len(h) != len(cols) || len(rs[0]) != len(cols) {
+			t.Errorf("子表 %d 投影列数不一致", pi)
+		}
+		if size := d.hardwarePartSize(h, rs); size < hardwareMinSize || size > hardwareTableBaseSize {
+			t.Errorf("子表 %d 字号 %.1f 超出范围", pi, size)
+		}
+	}
+}
+
+func TestHardwarePartsKeepsNarrowTableIntact(t *testing.T) {
+	d, err := newPageDoc()
+	if err != nil {
+		t.Fatal(err)
+	}
+	headers := []string{"槽位", "序列号", "类型", "容量", "当前频率"}
+	rows := [][]string{{"DIMMA2", "00000112", "DDR5", "48 GB", "5600 MT/s"}}
+	parts := d.hardwareParts(headers, rows)
+	if len(parts) != 1 || len(parts[0]) != len(headers) {
+		t.Fatalf("窄表不应拆分，实际 parts=%v", parts)
+	}
+}
+
+// TestHardwareTableSplitRenders 验证拆分后的表在整份 PDF 中可正常渲染。
+func TestHardwareTableSplitRenders(t *testing.T) {
+	gpu := "gpu"
+	in := fullInput()
+	in.Hardware = []HardwareSection{{
+		Module: gpu,
+		Status: string(contract.ModuleOK),
+		Tables: []HardwareTable{{
+			Title: "GPU 基本信息",
+			Headers: []string{
+				"GPU ID", "Bus ID", "型号", "架构", "序列号", "显存", "当前功耗",
+				"当前最大功耗", "温度 (°C)", "PCIe 最大", "PCIe 当前", "ECC", "VBIOS 版本", "镜像版本",
+			},
+			Rows: [][]string{{
+				"0", "01:00.0", "NVIDIA GeForce RTX 5060 Ti", "Blackwell", "0", "16311 MiB", "18.50 W",
+				"180.00 W", "29.10", "Gen 5 x8", "Gen 5 x8", "N/A", "98.06.4E.40.88", "G005.0000.98.01",
+			}},
+		}},
+	}}
+	path := filepath.Join(t.TempDir(), "split.pdf")
+	if err := Render(path, in); err != nil {
+		t.Fatalf("Render split hardware error = %v", err)
+	}
+	if info, err := os.Stat(path); err != nil || info.Size() < 5000 {
+		t.Fatalf("拆分表 PDF 输出异常: info=%v err=%v", info, err)
+	}
+}

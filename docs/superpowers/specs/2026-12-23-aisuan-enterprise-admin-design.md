@@ -1,8 +1,8 @@
 # AISUAN 交付管理 demo：Vue 3 企业级后台改造设计
 
-日期：2026-12-23（rev 2，按用户选择改为方案 B：Vue 3）
+日期：2026-12-23（rev 3：按 builder 评审修正主题为已认可浅色内容区 + 深色侧栏；按用户确认补充 SSH 凭据登记；在线判定窗口上限放宽到 7 天以支持演示）
 范围：`web/`（Vue 3 前端工程）+ `internal/gfserver`（GoFrame 演示服务端、内嵌构建产物）+ `internal/server/store.go` 增量方法
-状态：待批准（rev 1 为原生前端方案，用户于评审时改选 Vue 3 方案 B）
+状态：待批准（rev 1 为原生前端方案，用户于评审时改选 Vue 3 方案 B；rev 3 的两项范围确认见第 4 节）
 
 ## 1. 背景与意图
 
@@ -19,7 +19,7 @@
 2. **列表页完整交互**（服务器管理 / 任务管理 / 报告中心 / 采集日志）：搜索、状态筛选、排序、服务端分页、行级操作、批量删除、加载骨架、空态、错误重试。
 3. **页面框架**：可折叠侧栏、面包屑、多标签页、健康状态（轮询）、用户菜单、全局消息提示、确认弹窗、右侧详情抽屉。
 4. **详情与动作**：
-   - 服务器管理：节点详情抽屉（基础信息、SSH 凭据是否已登记、最近执行、最近报告）；删除节点（同时删 SSH 凭据，保留历史执行与报告）。
+   - 服务器管理：节点详情抽屉（基础信息、SSH 凭据是否已登记、最近执行、最近报告）；**登记/更新 SSH 凭据**（对齐生产 `POST /api/v1/nodes/:id/credentials`，凭据只写不读回）；删除节点（同时删 SSH 凭据，保留历史执行与报告）。
    - 任务管理：执行详情抽屉（完整命令、退出码、耗时、stdout/stderr）；删除；重跑（经真实 SSH，复用 `internal/server` 的 `RealDialer`/`Target`；未登记凭据时明确提示，不伪造结果）。
    - 报告中心：报告详情抽屉（元数据 + manifest 格式化 JSON 预览）、下载、删除、批量删除。
 5. **系统设置**：可编辑表单（在线判定窗口、执行超时），前端校验 + 后端校验，保存后即时生效并持久化；只读运行信息展示。
@@ -27,6 +27,7 @@
 ### 非目标
 - 不做登录/鉴权/RBAC（用户菜单仅静态展示，不伪造登出流程）。
 - 不做 WebSocket SSH 终端、SFTP 文件管理 UI、服务端推送/SSE（后续单独立项）。
+- 不做 SSH 凭据的删除/轮换审计与多凭据管理（只做单条登记/覆盖更新，对齐生产接口语义）。
 - 不改 `internal/server` 既有 HTTP 服务端行为（生产 `aisuan-server` 不动；只在其 `store.go` 增量加导出方法）。
 - 不做移动端原生 App；后台页面按桌面管理后台 + 基本窄屏可用（响应式收拢侧栏/表格横向滚动）。
 - 不引入后端渲染（SSR/Nuxt）。
@@ -43,7 +44,7 @@
 - **单二进制**：`go:embed` 内嵌前端构建产物；**构建产物提交入库**（`internal/gfserver/dist/`），保证 `go build ./cmd/aisuan-gf` 不依赖 Node/网络；重新生成需 `web/` 下 `npm run build`。
 - **主机环境**：当前主机**未安装 Node/npm**；网络可达 nodejs.org / npmmirror / registry.npmjs.org；实施时先安装 Node 22 LTS（放独立目录，如 `/opt/node-v22`，不覆盖系统包），再构建前端。已装有 Python Playwright 1.65.3 + Chromium（`~/.cache/ms-playwright/chromium-1255`），可做无头页面验证与截图。
 - **演示数据**仅 `--seed` 且库为空时写入，不覆盖真实数据。
-- **安全**：不在 API 暴露 SSH 凭据明细（只暴露 `has_credentials` 布尔）；`Report.StoredPath` 保持 `json:"-"`；删除报告时仅删除 `report.StoredPath` 指向的归档文件。
+- **安全**：不在 API 暴露 SSH 凭据明细（节点列表/详情只暴露 `has_credentials` 布尔；凭据登记接口的响应只回 `ok/machine_id/username/auth_type`，绝不回显 password/private_key）；`Report.StoredPath` 保持 `json:"-"`；删除报告时仅删除 `report.StoredPath` 指向的归档文件。
 - **API 兼容**：保留原有路径及核心数组键（`nodes`/`results`/`reports`/`logs`），在其上增加分页/筛选元数据与新端点。
 
 ## 4. 方案比较与决定
@@ -56,6 +57,7 @@
 - **方案 C（Go 模板 SSR + 少量 JS）**：交互仍要客户端实现，对抽屉/多标签/图表收益有限，且偏离后台工程化诉求。
 
 **决定**：用户 m00484 明确选择方案 B、采用 Vue 3。rev 1 的原生方案作废。
+rev 3 范围确认（用户已选）：① 补充 SSH 凭据登记（节点详情抽屉表单 + `POST /api/v1/nodes/:id/credentials`），使真实主机的重跑成功路径可演示；② 在线判定窗口上限放宽到 604800 秒（7 天），演示时可在系统设置调大窗口冻结种子在线状态；仍不加心跳模拟器。
 
 ## 5. 现状（改造起点）
 
@@ -90,7 +92,7 @@ Vue Router 4，`createWebHashHistory()`（无需服务端 history fallback，任
 
 ### 6.2 应用外壳（Shell）
 
-- **布局**：`el-container` 经典三段式——左侧深墨 `#0f1115` 侧栏（品牌 logo + 平台名"交付服务器验收管理平台" + 侧栏菜单 + 底部版本号 `v0.1.0 · Powered by Go`，沿用原 demo 的品牌区文案）；顶栏白色/深色与主区统一深色主题；主区为 TagsView 条 + `router-view`。
+- **布局**：`el-container` 经典三段式——左侧深墨 `#0f1115` 侧栏（品牌 logo + 平台名"交付服务器验收管理平台" + 侧栏菜单 + 底部版本号 `v0.1.0 · Powered by Go`，沿用原 demo 的品牌区文案）；顶栏白色，与浅色主区统一（下边线 `var(--border)`）；主区为 TagsView 条 + `router-view`。
 - **侧栏折叠**：顶栏左侧按钮切换折叠（64px 图标栏），折叠状态持久化 `localStorage`；窄屏（≤900px）自动折叠并把侧栏改为抽屉（builder 决定具体断点/实现）。
 - **顶栏右侧**：服务状态胶囊（`GET /api/v1/health` 轮询 15s，正常=绿色"服务运行正常"，失败=红色"服务不可用"）；用户菜单（静态 `admin` 头像 + 下拉：当前版本、`仅演示数据，无登录鉴权` 提示、`刷新数据`）；首页/页面标题。
 - **全局交互**：
@@ -102,10 +104,11 @@ Vue Router 4，`createWebHashHistory()`（无需服务端 history fallback，任
   - 表格：`el-table`（stripe、表头吸顶可用 `max-height`、`show-overflow-tooltip`、`empty-text`）；批量操作：`el-table` 选择列 + 顶部/底部操作条。
   - 分页：`el-pagination`（`layout="total, sizes, prev, pager, next"`，sizes `[10,20,50]`，日志默认 50）。
   - 筛选栏：`el-input`（clearable + 搜索图标，300ms 防抖）、`el-radio-group`/`el-segmented`（状态 chips）、`el-select`（排序/机器/来源）、重置按钮；筛选变更回第 1 页。
-- **主题**：Element Plus 暗色模式（`html.dark` + `element-plus/theme-chalk/dark/css-vars.css`），自定义 CSS 变量覆盖实现品牌色与深墨/深蓝底：
-  - `--el-color-primary: #76b900`；其余 `--el-color-primary-light-*`/`dark-2` 与 hover 色阶按品牌绿推导。
-  - 主背景/卡片/边框/文字按原 demo 深色层（深墨底 + 深蓝灰卡片 + 蓝紫高亮），保持与已认可配色一致。
-  - 字体：Google Fonts 的 `IBM Plex Sans`/`Inter`/`IBM Plex Mono` 仅渐进增强（离线回退 `PingFang SC`/`Microsoft YaHei`/system-ui）。
+- **主题**：Element Plus **浅色**主题（默认主题，不启用 `html.dark`），沿用已获用户认可的配色（原 `internal/gfserver/static/style.css` 的 tokens，浅色内容区 + 深色侧栏）：
+  - 品牌：`--brand:#76b900`、`--brand-dark:#5b9704`、`--brand-soft:rgba(118,185,0,0.12)`、点缀橙 `--accent:#ff6b2c`；覆写 `--el-color-primary: #76b900` 及 `light-*`/`dark-2` 色阶。
+  - 浅色主区：页面底 `#f8f9fb`、卡片 `#ffffff`、边框 `#e1e5df`、正文 `#1f2937`、次要文字 `#6b7280`、标题深墨 `#111b2e`；语义色 `--danger:#f56c6c`、`--warning:#ffb020`、`--ok:#67c23a`；圆角 `4px`；阴影沿用原 `--shadow` 双阴影。
+  - 深色侧栏：底 `#0f1115`、次级层 `#181c24`、菜单文字 `#aab2bd`，选中态用品牌绿；顶栏/主区不用深色。
+  - 字体：`IBM Plex Sans`/`Inter`/`IBM Plex Mono` 来自原配置，离线回退 `PingFang SC`/`Microsoft YaHei`/system-ui（Google Fonts 仅渐进增强）。
 
 ### 6.3 页面规格
 
@@ -122,7 +125,8 @@ Vue Router 4，`createWebHashHistory()`（无需服务端 history fallback，任
 #### 服务器管理 `/#/nodes`
 - 筛选栏：搜索（machine_id / 主机名 / IP / OS）、状态 chips（全部/在线/离线）、排序（最近心跳↓/↑、机器ID A→Z/ Z→A）。
 - 表格列：机器 ID（mono）、主机名、IP（多个 IP 显示首个 + 计数/换行）、操作系统、状态徽章（在线绿/离线灰）、最近心跳（相对/绝对时间）、操作（详情 / 删除）。
-- 详情抽屉：在线状态；基础信息定义列表（机器 ID、主机名、IP、操作系统、最近心跳、首次上报、SSH 凭据：`已登记/未登记`）；最近执行（最多 10 条，点击打开执行详情抽屉）；最近报告（最多 5 条，可下载）；删除（确认后删除并关闭抽屉、刷新列表）。
+- 详情抽屉：在线状态；基础信息定义列表（机器 ID、主机名、IP、操作系统、最近心跳、首次上报、SSH 凭据：`已登记/未登记`）；**SSH 凭据登记表单**（按钮"登记/更新 SSH 凭据"展开 `el-form`：用户名、认证方式 radio 密码认证/密钥认证、密码输入框 `type=password` 或私钥 textarea，保存 loading → `POST /api/v1/nodes/:id/credentials`，成功后重置表单并刷新 `has_credentials`；失败按 `error` 提示；不预填/不回显任何已存凭据）；最近执行（最多 10 条，点击打开执行详情抽屉）；最近报告（最多 5 条，可下载）；删除（确认后删除并关闭抽屉、刷新列表）。
+- 凭据提示文案：种子演示节点 IP 为占位（`10.10.0.x`），登记凭据后重跑仍会因 SSH 连接失败返回真实错误（502/504）；要演示重跑成功路径，需先用 `POST /api/v1/beacon` 上报一台真实可达的主机节点，再登记该主机 SSH 凭据。
 - 删除确认文案明确说明"将同时删除该节点的 SSH 凭据，历史执行记录与报告保留"。
 
 #### 任务管理 `/#/exec`
@@ -145,7 +149,7 @@ Vue Router 4，`createWebHashHistory()`（无需服务端 history fallback，任
 - 不提供清除/写日志操作。
 
 #### 系统设置 `/#/settings`
-- 表单卡（`el-form` + 校验规则）：在线判定窗口（秒）范围 10–3600；执行超时（秒）范围 5–3600；输入即时校验 + 提交校验，非法值内联错误、不提交；`保存`（loading）→ `PUT /api/v1/config` → 成功 toast 并刷新显示值；`重置` 回填当前配置。
+- 表单卡（`el-form` + 校验规则）：在线判定窗口（秒）范围 10–604800（最长 7 天；种子节点为启动时刻快照，演示时可调大窗口使其在演示期间保持在线，默认仍为 90 秒）；执行超时（秒）范围 5–3600；输入即时校验 + 提交校验，非法值内联错误、不提交；`保存`（loading）→ `PUT /api/v1/config` → 成功 toast 并刷新显示值；`重置` 回填当前配置。
 - 只读信息卡：监听地址、数据目录、服务版本、运行时长（服务端启动至今）、当前服务器时间。
 - 字段含义说明放 hint/extra 中。
 
@@ -187,9 +191,10 @@ Vue Router 4，`createWebHashHistory()`（无需服务端 history fallback，任
 - `DELETE /api/v1/nodes/:id` → 200 `{"ok":true}`；同时删除 `ssh_credentials` 中该 machine_id；`nodes` 不存在返回 404。历史 `exec_results` 与 `reports` 保留。
 - `GET /api/v1/exec/:id` → 单条 ExecResult；不存在 404。
 - `DELETE /api/v1/exec/:id` → 200 `{"ok":true}`；不存在 404。
+- `POST /api/v1/nodes/:id/credentials` → 登记/覆盖该节点 SSH 凭据（对齐生产 `handleSaveCredentials`）：请求体 `{"username":"root","auth_type":"password","password":"..."}` 或 `{"username":"root","auth_type":"key","private_key":"-----BEGIN ..."}`；校验：节点不存在 404 `节点不存在`；`username` 去空白后非空；`auth_type` 只允许 `password`/`key`，`password` 需 `password` 非空，`key` 需 `private_key` 非空（不 trim 私钥正文）；失败 400 中文 `error`；调既有 `store.SaveCredentials(Credentials{MachineID: id, ...})`；成功 200 `{"ok":true,"machine_id":id,"username":"...","auth_type":"..."}`，**响应不含密码/私钥**；请求体解析失败 400（与其他端点相同的 decodeJSON 语义）。
 - `POST /api/v1/exec/:id/retry` → 取原 ExecResult 的 `machine_id`、`cmd`；原记录不存在 404；查节点（不存在 404 `节点不存在`）与 `GetCredentials`（无凭据 400 `该节点尚未登记 SSH 凭据，无法重跑`）；用 `server.RealDialer{}`、`server.Target{MachineID,Host,Port:22,Username,Credentials}`（与生产 `targetFor` 相同的首个 IP / 主机名回退）执行，超时取当前 `exec_timeout_s`；**退出码非零视为正常执行结果**（与生产 `handleExec` 一致）→ `SaveExecResult` 落库并 200 返回新 ExecResult；仅 SSH 拨号/传输通道失败 502、执行通道返回错误 502、超时（`ErrExecTimeout`/`context.DeadlineExceeded`）504。**不修改原记录**。
 - `DELETE /api/v1/reports/:id` → 200 `{"ok":true}`；先 `GetReport` 取 `StoredPath`，删 DB 行；`StoredPath` 非空则 `os.Remove`（忽略不存在）；不存在 404。
-- `PUT /api/v1/config` → 请求体 `{"online_window_s":90,"exec_timeout_s":60}`（指针字段区分缺省：缺失保留当前值；显式 `0`/负数视为越界）；校验 `online_window_s ∈ [10,3600]`、`exec_timeout_s ∈ [5,3600]`，失败 400 中文错误（如 `在线判定窗口必须在 10–3600 秒之间`）；持久化到 `settings` 表；返回与 `GET /api/v1/config` 同结构。保存后在线判定与重跑超时即时生效（`sync.RWMutex` 保护配置读写）。
+- `PUT /api/v1/config` → 请求体 `{"online_window_s":90,"exec_timeout_s":60}`（指针字段区分缺省：缺失保留当前值；显式 `0`/负数视为越界）；校验 `online_window_s ∈ [10,604800]`、`exec_timeout_s ∈ [5,3600]`，失败 400 中文错误（如 `在线判定窗口必须在 10–604800 秒之间`）；持久化到 `settings` 表；返回与 `GET /api/v1/config` 同结构。保存后在线判定与重跑超时即时生效（`sync.RWMutex` 保护配置读写）。
 
 ### 6.5 Store 增量（`internal/server/store.go`）
 
@@ -220,7 +225,8 @@ CREATE TABLE IF NOT EXISTS settings (
 ### 6.6 种子数据（`internal/gfserver/seed.go`，仅空库 + `--seed`）
 
 全部为演示数据，真实环境不用 `--seed`：
-- 节点 7 台：Ubuntu 22.04.3 LTS ×2、Ubuntu 24.04 LTS ×1、Rocky Linux 9.2 ×2、Debian 12 ×1、openEuler 22.03 LTS ×1；6 台在线（`last_seen` 5–30 秒前），1 台离线（`last_seen` 8 分钟前，`UpsertNodeAt`）。
+- 节点 7 台：Ubuntu 22.04.3 LTS ×2、Ubuntu 24.04 LTS ×1、Rocky Linux 9.2 ×2、Debian 12 ×1、openEuler 22.03 LTS ×1；6 台在线（`last_seen` 5–30 秒前），1 台离线（`last_seen` 回填 30 天前，`UpsertNodeAt`；在允许的最大窗口 604800 秒下仍保持离线）。
+- 种子是启动时刻的真实快照，**不内置心跳模拟器**（不伪造数据）：默认 90 秒窗口下在线节点会按真实规则转离线；演示时可在系统设置调大在线判定窗口（上限 604800 秒 = 7 天）冻结在线状态，或重跑 `--seed` 到新数据目录。
 - 执行记录 ~20 条，分布在近 7 天（今天 2–4 条/天），约 85–90% 成功、少量失败（非 0 退出码），命令/耗时覆盖 `nvidia-smi`、`df -h`、`nvbandwidth`、`dmesg`、`ipmitool` 等；用 `SaveExecResultAt` 回填时间。
 - 报告 5–6 份，近 7 天，manifest 含 `device` 与 `modules`（gpu/memory/disk/cpu，status ok/部分缺省）；用 `SaveReportAt` 回填时间，并写入占位归档文件到 `ReportsDir()`。
 - 保留现有行为：非空库跳过；不覆盖真实数据。
@@ -281,9 +287,10 @@ web/
   - 既有端点 200；`GET /api/v1/dashboard` 字段完整、`trend` 7 项、`os_distribution` 聚合正确。
   - 列表筛选/排序/分页：`/api/v1/nodes?q=gpu&status=online&page=1&page_size=2`、`/api/v1/exec?status=failed`、`/api/v1/reports?q=...`、`/api/v1/logs?level=info`。
   - `PUT /api/v1/config` 合法保存（再 GET 验证）与非法 400；重启后配置仍在。
-  - `POST /api/v1/exec/:id/retry` 无凭据节点返回 400 明确错误；`DELETE` 节点/执行/报告生效、重复删除 404；报告删除同时移除归档文件。
+  - `POST /api/v1/exec/:id/retry` 无凭据节点返回 400 明确错误；`POST /api/v1/nodes/:id/credentials` 合法保存（分 password / key 两种）200、缺字段或非法 auth_type 400、节点不存在 404，响应不含 password/private_key；登记后 `has_credentials=true`；对占位 IP 种子节点重跑不再报"未登记凭据"而如实返回 SSH 连接失败（502/504）；`DELETE` 节点/执行/报告生效、重复删除 404，删除节点后 `has_credentials` 随节点消失；报告删除同时移除归档文件。
   - 静态资源：`/` 返回 `dist/index.html`，`/assets/*` 200 且 Content-Type 正确（js/css/字体/svg）。
-- 页面验证（Python Playwright + Chromium，已就绪）：无头打开 `http://127.0.0.1:18083/`，检查 6 个路由均渲染出主要内容（无空白、无未捕获错误）、仪表盘图表容器有 canvas、表格数据非空、筛选/分页/抽屉/删除确认/设置保存等关键交互可操作；可留存 1–2 张截图自检（不提交临时截图）。
+- 页面验证（Python Playwright + Chromium，已就绪）：无头打开 `http://127.0.0.1:18083/`，检查 6 个路由均渲染出主要内容（无空白、无未捕获错误）、仪表盘图表容器有 canvas、表格数据非空、筛选/分页/抽屉/删除确认/设置保存/凭据登记等关键交互可操作；可留存 1–2 张截图自检（不提交临时截图）。
+- 补充：验证凭据登记表单在节点详情抽屉中可提交并刷新"已登记"状态；若主机提供可连 SSH（可选，非阻塞），可端到端验证一次真实重跑成功路径；至少验证登记后重跑返回真实连接失败而非"未登记凭据"。
 
 ## 8. 留给 builder 的决定
 
@@ -294,3 +301,4 @@ web/
 - 组件拆分粒度（在 6.7 目录边界内）；是否对 Element Plus 做全量引入或按需引入（全量简单可靠，优先）。
 - 任务管理"机器筛选"数据来源、日志"来源"汇总方式、首页动态点击后的落点（抽屉或跳转任务管理）。
 - Node 的安装位置与 npm 镜像选择（构建机环境）；Makefile/文档更新范围。
+- 凭据登记表单的字段排布/展开交互（内联折叠或小弹窗）；凭据不预填、不回显。

@@ -15,12 +15,13 @@ type StressMetric struct {
 	Value string
 }
 
-// StressToolReport 是第三章中单个工具的固定模板数据：基本信息、实测结果、
-// 温度/功耗采样、NVRM Xid 与原始日志。所有工具按同一结构渲染。
+// StressToolReport 是第三章中单个工具的统一模板数据：工具名称、原始命令、
+// 原始压测日志贴图。其余字段保留供结果采集与后续补充展示使用，不参与本章当前模板。
 type StressToolReport struct {
 	Index       int
 	Total       int
 	Name        string
+	Command     string
 	DurationSec int
 	Params      string
 	Status      string

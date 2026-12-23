@@ -38,12 +38,14 @@ func TestReportBuildStressToolReportsPerTool(t *testing.T) {
 		ID:      id1,
 		Type:    "gpuburn",
 		Status:  contract.TaskCompleted,
+		Command: []string{"/opt/aisuan/tools/gpu-burn/gpu_burn", "1800"},
 		Summary: map[string]any{"ok_gpus": 8.0, "faulty_gpus": 0.0},
 	})
 	seedStoredTask(t, rt.Store, task.Task{
 		ID:      id2,
 		Type:    "dcgm",
 		Status:  contract.TaskCompleted,
+		Command: []string{"/usr/bin/dcgmi", "diag", "-r", "4"},
 		Summary: map[string]any{"result": "pass"},
 	})
 	reportStressTestLog(t, rt.Store, id1, "gpuburn start\ngpuburn done\n")
@@ -97,6 +99,9 @@ func TestReportBuildStressToolReportsPerTool(t *testing.T) {
 	a, b := got[0], got[1]
 	if a.Name != "gpuburn" || a.Index != 1 || a.Total != 2 || a.DurationSec != 1800 || a.Params != "参数 -i 0" {
 		t.Errorf("工具1基本信息不符: %+v", a)
+	}
+	if a.Command != "/opt/aisuan/tools/gpu-burn/gpu_burn 1800" || b.Command != "/usr/bin/dcgmi diag -r 4" {
+		t.Errorf("工具原始命令不符: a=%q b=%q", a.Command, b.Command)
 	}
 	if !strings.Contains(a.Status, "完成") {
 		t.Errorf("工具1状态 = %q，期望包含“完成”", a.Status)

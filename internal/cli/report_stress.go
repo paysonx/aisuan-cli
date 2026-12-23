@@ -16,8 +16,8 @@ import (
 	"aisuan/internal/task"
 )
 
-// reportBuildStressToolReports 按压测计划顺序，为每个工具构造同一模板的数据：
-// 基本信息 + 实测摘要 + 该工具温度/功耗采样 + 该工具 Xid + 该工具完整原始日志（并复制进证据包）。
+// reportBuildStressToolReports 按压测计划顺序，为每个工具构造统一模板数据：
+// 工具名称、原始命令、该工具原始压测日志（并复制进证据包）；其余采集字段仅供内部汇总。
 func reportBuildStressToolReports(runDir string, plan *delivery.StressPlan, state *contract.DeliveryState, store *task.Store, legacyTaskID string, threshold float64) ([]pdf.StressToolReport, error) {
 	if plan == nil || len(plan.Profile.Tools) == 0 {
 		return nil, nil
@@ -78,6 +78,7 @@ func reportBuildStressToolReports(runDir string, plan *delivery.StressPlan, stat
 			}
 		}
 		if tk != nil {
+			tr.Command = strings.Join(tk.Command, " ")
 			tr.Status = fmt.Sprintf("%s（%s）", tk.Status.Label(), tk.Status)
 			tr.Metrics = reportStressMetrics(tk.Type, tk.Summary)
 			switch {
@@ -200,7 +201,7 @@ func reportLoadToolRawLog(runDir, stressDir, taskID string, index int, toolName 
 	if err := reportWriteRawLog(filepath.Join(stressDir, rawName), data); err != nil {
 		return nil, "", "", fmt.Errorf("归档工具 %s 的原始日志失败: %w", toolName, err)
 	}
-	note := fmt.Sprintf("完整原始日志已归档于证据包（stress/%s）；贴图按固定版式展示开头与结尾节选。", rawName)
+	note := fmt.Sprintf("完整原始日志已归档于证据包（stress/%s）。", rawName)
 	if len(lines) == 0 {
 		note = fmt.Sprintf("原始日志仅包含任务头，无工具输出（完整 run.log 已归档于证据包 stress/%s）。", rawName)
 	}

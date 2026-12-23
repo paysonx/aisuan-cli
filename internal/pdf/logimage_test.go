@@ -104,22 +104,22 @@ func TestRenderPDFStressToolReportsTemplate(t *testing.T) {
 	in := fullInput()
 	in.StressToolReports = []StressToolReport{
 		{
-			Index: 1, Total: 2, Name: "gpuburn", DurationSec: 1800, Params: "参数 -i 0", Status: "完成（completed）",
+			Index: 1, Total: 2, Name: "gpuburn", Command: "/opt/aisuan/tools/gpu-burn/gpu_burn 1800", DurationSec: 1800, Params: "参数 -i 0", Status: "完成（completed）",
 			Metrics:       []StressMetric{{Label: "正常 GPU 数（ok_gpus）", Value: "8"}, {Label: "异常 GPU 数（faulty_gpus）", Value: "0"}},
 			TempSamples:   []TempSample{{Timestamp: "t1", GPU: 0, TempC: 60, HasTemp: true}, {Timestamp: "t2", GPU: 0, TempC: 70, HasTemp: true}},
 			TempThreshold: 85, XidSummary: "未发现 NVRM Xid 记录。",
 			XidLines:   []string{"NVRM: Xid (PCI:0000:01:00): 13"},
 			LogLines:   []string{"gpuburn start", "gpuburn done"},
 			LogFileTag: "raw-01-gpuburn.log",
-			LogNote:    "完整原始日志已归档于证据包（stress/raw-01-gpuburn.log）；贴图按固定版式展示开头与结尾节选。",
+			LogNote:    "完整原始日志已归档于证据包（stress/raw-01-gpuburn.log）。",
 		},
 		{
-			Index: 2, Total: 2, Name: "dcgm", DurationSec: 300, Params: "默认参数", Status: "完成（completed）",
+			Index: 2, Total: 2, Name: "dcgm", Command: "/usr/bin/dcgmi diag -r 4", DurationSec: 300, Params: "默认参数", Status: "完成（completed）",
 			Metrics:    []StressMetric{{Label: "诊断结果（result）", Value: "pass"}},
 			XidSummary: "未找到该工具对应的 NVRM Xid 记录文件（可能尚未采集）。",
 			LogLines:   []string{"dcgm start", "dcgm pass"},
 			LogFileTag: "raw-02-dcgm.log",
-			LogNote:    "完整原始日志已归档于证据包（stress/raw-02-dcgm.log）；贴图按固定版式展示开头与结尾节选。",
+			LogNote:    "完整原始日志已归档于证据包（stress/raw-02-dcgm.log）。",
 		},
 	}
 	path := filepath.Join(t.TempDir(), "report.pdf")

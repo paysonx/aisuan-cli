@@ -227,6 +227,10 @@ func runGPUStressPlan(cmd *cobra.Command, out io.Writer, opts *rootOpts, rt *run
 	m := rt.manager()
 	total := len(plan.Profile.Tools)
 	done := make([]string, 0, total)
+	taskMap := delivery.StressTaskMap{SchemaVersion: "1.0", Tasks: []delivery.StressTaskRef{}}
+	if err := delivery.WriteStressTaskMap(runDir, taskMap); err != nil {
+		return taskCommandError(fmt.Errorf("初始化压测任务映射失败: %w", err))
+	}
 
 	for i := range plan.Profile.Tools {
 		tool := plan.Profile.Tools[i]
@@ -273,6 +277,10 @@ func runGPUStressPlan(cmd *cobra.Command, out io.Writer, opts *rootOpts, rt *run
 		}
 		if rt != nil && rt.OnStressTask != nil {
 			rt.OnStressTask(i, total, name, t.ID)
+		}
+		taskMap.Tasks = append(taskMap.Tasks, delivery.StressTaskRef{Index: i + 1, Tool: name, TaskID: t.ID})
+		if err := delivery.WriteStressTaskMap(runDir, taskMap); err != nil {
+			return taskCommandError(fmt.Errorf("记录压测任务映射失败: %w", err))
 		}
 		fmt.Fprintf(out, "计划工具 %d/%d: %s\n", i+1, total, name)
 		writeStressTaskStarted(out, t)

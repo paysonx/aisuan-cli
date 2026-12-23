@@ -310,6 +310,15 @@ func TestStressPlanRunSequentialWithMonitor(t *testing.T) {
 			t.Errorf("输出缺少 %q:\n%s", want, res.out)
 		}
 	}
+	taskMap, err := delivery.ReadStressTaskMap(run)
+	if err != nil {
+		t.Fatalf("读取 stress-tasks.json 失败: %v", err)
+	}
+	if len(taskMap.Tasks) != 2 ||
+		taskMap.Tasks[0].Index != 1 || taskMap.Tasks[0].Tool != "gpuburn" || taskMap.Tasks[0].TaskID != first.ID ||
+		taskMap.Tasks[1].Index != 2 || taskMap.Tasks[1].Tool != "nvbandwidth" || taskMap.Tasks[1].TaskID != second.ID {
+		t.Errorf("stress-tasks.json 映射 = %+v, want 按计划顺序绑定两次任务", taskMap.Tasks)
+	}
 
 	tasks := listStressTasks(t, rt)
 	if len(tasks) != 2 {

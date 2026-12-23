@@ -19,6 +19,7 @@ import (
 	"aisuan/internal/flow"
 	"aisuan/internal/pdf"
 	"aisuan/internal/report"
+	"aisuan/internal/task"
 )
 
 // newReportCmd 构建 `aisuan report` 子命令：Z6 生成实测配置单、六章 PDF、证据包清单并打包。
@@ -50,6 +51,7 @@ type reportStressArtifacts struct {
 	XidLines     []string
 	XidSummary   string
 	LogSummaries []string
+	ToolReports  []pdf.StressToolReport
 }
 
 func runReport(out io.Writer, opts *rootOpts, rt *runtime) error {
@@ -116,7 +118,7 @@ func runReport(out io.Writer, opts *rootOpts, rt *runtime) error {
 		plan = &p
 	}
 
-	stress, err := reportLoadStress(runDir, state, plan)
+	stress, err := reportLoadStressWithStore(runDir, state, plan, rt.Store)
 	if err != nil {
 		return &exitError{code: contract.ExitError, msg: err.Error()}
 	}
@@ -181,27 +183,28 @@ func buildReportInput(rep *contract.Report, state *contract.DeliveryState, sheet
 		reviewedAt = report.FormatTimeCN(state.Review.ReviewedAt)
 	}
 	return pdf.ReportInput{
-		Device:           device,
-		ModuleStatuses:   reportModuleStatuses(rep),
-		Sheet:            sheet,
-		Hardware:         buildHardwareSections(rep),
-		Anomalies:        anomalies,
-		Unverified:       unverified,
-		Verdict:          verdict,
-		Reviewer:         "交付实施部",
-		ReviewReason:     reason,
-		ReviewedAt:       reviewedAt,
-		GeneratedAt:      report.FormatTimeCN(now.Format(time.RFC3339)),
-		StressTools:      stress.Tools,
-		StressTaskID:     stress.TaskID,
-		StressTaskDetail: stress.TaskDetail,
-		TempSamples:      stress.Samples,
-		TempThreshold:    stress.Threshold,
-		XidLines:         stress.XidLines,
-		XidSummary:       stress.XidSummary,
-		LogSummaries:     stress.LogSummaries,
-		CompareRows:      compareRows,
-		CompareNote:      compareNote,
+		Device:            device,
+		ModuleStatuses:    reportModuleStatuses(rep),
+		Sheet:             sheet,
+		Hardware:          buildHardwareSections(rep),
+		Anomalies:         anomalies,
+		Unverified:        unverified,
+		Verdict:           verdict,
+		Reviewer:          "交付实施部",
+		ReviewReason:      reason,
+		ReviewedAt:        reviewedAt,
+		GeneratedAt:       report.FormatTimeCN(now.Format(time.RFC3339)),
+		StressTools:       stress.Tools,
+		StressToolReports: stress.ToolReports,
+		StressTaskID:      stress.TaskID,
+		StressTaskDetail:  stress.TaskDetail,
+		TempSamples:       stress.Samples,
+		TempThreshold:     stress.Threshold,
+		XidLines:          stress.XidLines,
+		XidSummary:        stress.XidSummary,
+		LogSummaries:      stress.LogSummaries,
+		CompareRows:       compareRows,
+		CompareNote:       compareNote,
 	}
 }
 
@@ -221,7 +224,15 @@ func reportModuleStatuses(rep *contract.Report) map[string]contract.ModuleStatus
 }
 
 // reportLoadStress 汇总 stress-plan.json、温度采样 CSV 与 Xid 文件，构建压测章节输入。
+// 兼容旧调用方：任务日志/摘要使用默认任务存储读取；正式流程使用 reportLoadStressWithStore(rt.Store)。
 func reportLoadStress(runDir string, state *contract.DeliveryState, plan *delivery.StressPlan) (reportStressArtifacts, error) {
+	return reportLoadStressWithStore(runDir, state, plan, task.DefaultStore())
+}
+
+func reportLoadStressWithStore(runDir string, state *contract.DeliveryState, plan *delivery.StressPlan, store *task.Store) (reportStressArtifacts, error) {
+	if store == nil {
+		store = task.DefaultStore()
+	}
 	var art reportStressArtifacts
 	art.Threshold = 85
 	art.TaskDetail = "尚未执行压测任务"
@@ -327,6 +338,13 @@ func reportLoadStress(runDir string, state *contract.DeliveryState, plan *delive
 	} else {
 		art.XidSummary = "未找到 Xid 记录文件（压测可能尚未执行）。"
 		art.LogSummaries = append(art.LogSummaries, "未找到 Xid 记录文件")
+	}
+	if plan != nil && len(plan.Profile.Tools) > 0 {
+		reports, err := reportBuildStressToolReports(runDir, plan, state, store, art.TaskID, art.Threshold)
+		if err != nil {
+			return art, err
+		}
+		art.ToolReports = reports
 	}
 	return art, nil
 }

@@ -682,6 +682,10 @@ func (d *pageDoc) renderHardwareSheet(in ReportInput) {
 
 func (d *pageDoc) renderStress(in ReportInput) {
 	d.chapter("第三章 压测结果")
+	if len(in.StressToolReports) > 0 {
+		d.renderStressToolReports(in)
+		return
+	}
 
 	d.subHeading("工具、参数与时长")
 	if len(in.StressTools) == 0 {

@@ -227,6 +227,13 @@ func (m appModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, cmd
 		}
 		return m, nil
+	case taskListMsg:
+		if m.screen == screenTasks && m.taskList != nil && msg.page == m.taskList {
+			p, cmd := m.taskList.Update(msg)
+			m.taskList = p
+			return m, cmd
+		}
+		return m, nil
 	case toolStartMsg:
 		return m.handleToolStart(msg)
 	case phaseCompleteMsg:
@@ -375,12 +382,13 @@ func (m appModel) openRunDetail() (tea.Model, tea.Cmd) {
 	return m, p.load()
 }
 
-// openTaskList 进入压测任务列表占位页（保留 historyMenu 以便 Esc 返回）。
+// openTaskList 进入压测任务列表并返回首次加载命令（保留 historyMenu 以便 Esc 返回）。
 func (m appModel) openTaskList() (tea.Model, tea.Cmd) {
 	m.screen = screenTasks
-	m.taskList = &taskListPage{}
+	p := newTaskListPage(m.cfg.Backend)
+	m.taskList = p
 	m.notice = ""
-	return m, nil
+	return m, p.load()
 }
 
 // openSystemMenu 打开系统信息二级菜单。
@@ -544,13 +552,25 @@ func (m appModel) updateRunDetail(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// updateTaskList 处理压测任务占位页按键：Esc 返回历史日志菜单。
+// updateTaskList 处理压测任务列表按键：Esc 返回历史日志菜单，Enter 进入任务日志页，其余交给列表页。
 func (m appModel) updateTaskList(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if msg.Type == tea.KeyEsc {
 		m.screen = screenHistory
 		m.taskList = nil
 		m.notice = ""
 		return m, nil
+	}
+	if msg.Type == tea.KeyEnter && m.taskList != nil && !m.taskList.loading && len(m.taskList.tasks) > 0 {
+		t, ok := m.taskList.selectedTask()
+		if !ok {
+			return m, nil
+		}
+		return m.openTaskLog(t.Type, taskTypeDisplayName(t.Type), t.ID, screenTasks, "")
+	}
+	if m.taskList != nil {
+		p, cmd := m.taskList.Update(msg)
+		m.taskList = p
+		return m, cmd
 	}
 	return m, nil
 }
@@ -643,7 +663,7 @@ func (m appModel) updateTaskLog(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.toolsMenu = &toolMenuModel{}
 		}
 		if origin == screenTasks && m.taskList == nil {
-			m.taskList = &taskListPage{}
+			m.taskList = newTaskListPage(m.cfg.Backend)
 		}
 		m.notice = ""
 		return m, nil

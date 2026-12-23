@@ -403,14 +403,3 @@ func formatRunModTime(mt *time.Time) string {
 	}
 	return mt.Format("2006-01-02 15:04")
 }
-
-// taskListPage 是压测任务列表占位页（Task 11 补齐枚举），仅提供标题与返回路由。
-type taskListPage struct{}
-
-func (p *taskListPage) View(width, height int) string {
-	var b strings.Builder
-	b.WriteString(sectionStyle.Render("历史日志 › 压测任务") + "\n\n")
-	b.WriteString(dimStyle.Render("状态: 加载中…") + "\n\n")
-	b.WriteString(footerStyle.Render("Esc 返回"))
-	return b.String()
-}

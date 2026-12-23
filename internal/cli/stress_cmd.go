@@ -202,6 +202,59 @@ func parseDCGMLevel(s string) (int, error) {
 	return n, nil
 }
 
+// startStressTask 是 CLI 与后端/TUI 共用的压测启动路径：查找适配器、校验参数、加载配置、
+// 解析工具、执行预检并启动任务。仅启动并返回任务与工具映射，不等待、不监控、不写交付状态。
+func startStressTask(ctx context.Context, rt *runtime, typ string, params task.Params, ids []int, timeoutMin int, configPath string, explicitConfig bool) (task.Task, map[string]string, error) {
+	adapter, ok := rt.adapters()[typ]
+	if !ok || adapter == nil {
+		adapter, ok = stress.ByName(typ)
+	}
+	if !ok || adapter == nil {
+		return task.Task{}, nil, fmt.Errorf("没有类型为 %q 的压测适配器", typ)
+	}
+	if ids == nil {
+		ids = []int{}
+	}
+	if params == nil {
+		params = task.Params{}
+	}
+	params["gpu_ids"] = ids
+	params["timeout_min"] = timeoutMin
+	if err := adapter.Validate(params); err != nil {
+		return task.Task{}, nil, err
+	}
+
+	cfg, err := stress.LoadConfig(configPath, explicitConfig)
+	if err != nil {
+		return task.Task{}, nil, err
+	}
+	tools, err := stress.NewToolResolver(cfg).Resolve(adapter.RequiredTools())
+	if err != nil {
+		return task.Task{}, nil, err
+	}
+	build, err := adapter.Build(ctx, task.BuildInput{
+		Tools:    tools,
+		Params:   params,
+		GPUIds:   ids,
+		Executor: rt.Exec,
+	})
+	if err != nil {
+		return task.Task{}, nil, err
+	}
+
+	t, err := rt.manager().Start(ctx, task.StartSpec{
+		Type:        typ,
+		Params:      params,
+		Command:     build.Command,
+		Tool:        build.Tool,
+		ToolVersion: build.ToolVersion,
+	})
+	if err != nil {
+		return task.Task{}, nil, err
+	}
+	return *t, tools, nil
+}
+
 // runGPUStress 校验参数、解析工具、执行预检并启动任务，随后按 --json/--detach 处理输出与跟随。
 func runGPUStress(cmd *cobra.Command, out io.Writer, opts *rootOpts, rt *runtime, so *stressOpts, req stress.StartRequest) error {
 	ctx := cmd.Context()
@@ -232,17 +285,6 @@ func runGPUStress(cmd *cobra.Command, out io.Writer, opts *rootOpts, rt *runtime
 	}
 
 	typ := req.Tool
-	adapter, ok := rt.adapters()[typ]
-	if !ok || adapter == nil {
-		adapter, ok = stress.ByName(typ)
-	}
-	if !ok || adapter == nil {
-		return &exitError{code: contract.ExitError, msg: fmt.Sprintf("没有类型为 %q 的压测适配器", typ)}
-	}
-	if err := adapter.Validate(params); err != nil {
-		return taskCommandError(err)
-	}
-
 	configPath := stress.DefaultConfigPath
 	explicit := false
 	asJSON := false
@@ -253,41 +295,16 @@ func runGPUStress(cmd *cobra.Command, out io.Writer, opts *rootOpts, rt *runtime
 		}
 		asJSON = opts.json
 	}
-	cfg, err := stress.LoadConfig(configPath, explicit)
+	t, tools, err := startStressTask(ctx, rt, typ, params, ids, so.timeout, configPath, explicit)
 	if err != nil {
 		return taskCommandError(err)
 	}
-
-	tools, err := stress.NewToolResolver(cfg).Resolve(adapter.RequiredTools())
-	if err != nil {
-		return taskCommandError(err)
-	}
-	build, err := adapter.Build(ctx, task.BuildInput{
-		Tools:    tools,
-		Params:   params,
-		GPUIds:   ids,
-		Executor: rt.Exec,
-	})
-	if err != nil {
-		return taskCommandError(err)
-	}
-
 	m := rt.manager()
-	t, err := m.Start(ctx, task.StartSpec{
-		Type:        typ,
-		Params:      params,
-		Command:     build.Command,
-		Tool:        build.Tool,
-		ToolVersion: build.ToolVersion,
-	})
-	if err != nil {
-		return taskCommandError(err)
-	}
 
 	if asJSON {
-		return writeTaskJSON(out, t)
+		return writeTaskJSON(out, &t)
 	}
-	writeStressTaskStarted(out, t)
+	writeStressTaskStarted(out, &t)
 	if so.detach {
 		return nil
 	}
@@ -296,7 +313,7 @@ func runGPUStress(cmd *cobra.Command, out io.Writer, opts *rootOpts, rt *runtime
 	if err != nil {
 		return taskCommandError(err)
 	}
-	final, interrupted, err := finishStressTask(ctx, out, rt, m, t, runDir, contract.DefaultTempGuard(), tools["nvidia-smi"])
+	final, interrupted, err := finishStressTask(ctx, out, rt, m, &t, runDir, contract.DefaultTempGuard(), tools["nvidia-smi"])
 	if err != nil {
 		return taskCommandError(err)
 	}

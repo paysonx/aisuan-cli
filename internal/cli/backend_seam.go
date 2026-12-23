@@ -7,6 +7,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"path/filepath"
@@ -19,6 +20,7 @@ import (
 	"aisuan/internal/contract"
 	"aisuan/internal/delivery"
 	"aisuan/internal/flow"
+	"aisuan/internal/stress"
 	"aisuan/internal/task"
 )
 
@@ -43,6 +45,9 @@ func seamRuntime(cfg SeamConfig) *runtime {
 	}
 	return rt
 }
+
+// seamStressRuntime 是 BackendStartStressTool 构造运行时的注入点（生产恒为 seamRuntime，测试替换注入假依赖）。
+var seamStressRuntime = seamRuntime
 
 // seamOpts 按 SeamConfig 构建根命令选项。
 func seamOpts(cfg SeamConfig) *rootOpts {
@@ -230,6 +235,34 @@ func BackendStartStressPlan(ctx context.Context, out io.Writer, cfg SeamConfig, 
 	opts := seamOpts(cfg)
 	so := &stressOpts{plan: planPath}
 	return runGPUStressPlan(seamCmd(ctx), out, opts, rt, so)
+}
+
+// BackendStartStressTool 启动单个压测工具任务（与 `gpu stress <tool>` 的启动阶段共用同一路径）。
+// 仅启动并返回任务 ID，不等待、不监控、不写交付状态（Z4 仍由压测计划管线更新）。
+// cfg.Mock 时直接拒绝；参数非法、未知工具、fieldiag 非空 GPU 等错误原样返回。
+func BackendStartStressTool(ctx context.Context, cfg SeamConfig, req stress.StartRequest) (taskID string, err error) {
+	if cfg.Mock {
+		return "", errors.New(stressMockMessage)
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	params, err := req.Params()
+	if err != nil {
+		return "", err
+	}
+	rt := seamStressRuntime(cfg)
+	configPath := stress.DefaultConfigPath
+	explicit := false
+	if cfg.Config != "" {
+		configPath = cfg.Config
+		explicit = true
+	}
+	t, _, err := startStressTask(ctx, rt, req.Tool, params, req.GPUIds, req.TimeoutMin, configPath, explicit)
+	if err != nil {
+		return "", err
+	}
+	return t.ID, nil
 }
 
 // BackendSecondCollect 执行 GPU 二次采集与对比（与 `aisuan second-collect` 同管线）。

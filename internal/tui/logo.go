@@ -7,25 +7,26 @@ import (
 )
 
 // 像素字标：沿用原图的方块字 + 右下硬投影风格，用半格字符（▀ / ▄ / █）
-// 在每个终端单元内编码上下两个方形像素，并用 256 色灰阶还原原图色板
-// （字面 #CCCCCC→252、浅影 #969696→246、暗影 #4A4A4A→239、暗缝 #1E1E1E→235）。
+// 在每个终端单元内编码上下两个方形像素，并用 256 色终端色号呈现
+// “绿色为主、暖卡其辅助”的基调：字面浅绿 #87D787→114、暗缝深绿 #005F00→22、
+// 中间投影暖卡其 #D7AF87→180、最外投影深卡其 #AF875F→137。
 
 // 像素色阶索引；0 表示透明（露出终端背景）。
 const (
 	logoPxNone  uint8 = iota
-	logoPxEdge        // #1E1E1E，紧贴字面的暗缝
-	logoPxOuter       // #4A4A4A，最外层暗影
-	logoPxMid         // #969696，中间浅影
-	logoPxFace        // #CCCCCC，字面
+	logoPxEdge        // #005F00，紧贴字面的暗缝
+	logoPxOuter       // #AF875F，最外层暗影
+	logoPxMid         // #D7AF87，中间浅影
+	logoPxFace        // #87D787，字面
 )
 
 // logoColors 把像素色阶映射到 256 色终端色号。
 var logoColors = [...]string{
 	logoPxNone:  "",
-	logoPxEdge:  "235",
-	logoPxOuter: "239",
-	logoPxMid:   "246",
-	logoPxFace:  "252",
+	logoPxEdge:  "22",
+	logoPxOuter: "137",
+	logoPxMid:   "180",
+	logoPxFace:  "114",
 }
 
 // logoGlyphs 是 AISUAN 的像素字形：10 像素高、2 像素笔画、1 像素阶梯切角，

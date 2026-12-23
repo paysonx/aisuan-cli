@@ -1,0 +1,40 @@
+[1m[38;5;35mAISUAN 交付工具链 · TUI 六分区[0m
+[38;5;252m机器: m1 · 当前运行: run-1 · 已完成 0/6[39m
+[38;5;241m状态文件: /tmp/aisuan-logo-accept/root/state/delivery-m1.json · 运行目录: /tmp/aisuan-logo-accept/root/delivery/m1/（未[39m
+[1m[38;5;114mZ1 环境预检[0m
+[38;5;241m按 Enter 触发环境预检（与 aisuan check-tools 相同的底层工具链检测）[39m
+
+[38;5;241m尚未执行。按 Enter 开始环境预检；Esc 返回主菜单。[39m
+
+[38;5;241mEnter 执行/重新预检 · ↑/↓ 或 PgUp/PgDn 滚动 · Esc 返回主菜单[39m
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

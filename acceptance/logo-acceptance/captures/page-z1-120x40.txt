@@ -1,0 +1,40 @@
+AISUAN 交付工具链 · TUI 六分区
+机器: m1 · 当前运行: run-1 · 已完成 0/6
+状态文件: /tmp/aisuan-logo-accept/root/state/delivery-m1.json · 运行目录: /tmp/aisuan-logo-accept/root/delivery/m1/（未
+Z1 环境预检
+按 Enter 触发环境预检（与 aisuan check-tools 相同的底层工具链检测）
+
+尚未执行。按 Enter 开始环境预检；Esc 返回主菜单。
+
+Enter 执行/重新预检 · ↑/↓ 或 PgUp/PgDn 滚动 · Esc 返回主菜单
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

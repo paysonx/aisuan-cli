@@ -6,22 +6,27 @@ import (
 	"aisuan/internal/contract"
 )
 
+// 底色基调：绿色为主、暖卡其辅助（全部为 256 色终端色号）。
+//
+//	主绿 35 #00AF5F（标题/选中）、浅绿 114 #87D787（分区标题、logo 字面）
+//	暖卡其 180 #D7AF87（提示/警告/已跳过/进行中/差异标记）
+//	成功绿 42、错误红 196 保留；正文灰阶 252/244/241 不变。
 var (
-	titleStyle      = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("205"))
+	titleStyle      = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("35"))
 	topBarStyle     = lipgloss.NewStyle().Foreground(lipgloss.Color("252"))
 	pathStyle       = lipgloss.NewStyle().Foreground(lipgloss.Color("241"))
-	sectionStyle    = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("81"))
+	sectionStyle    = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("114"))
 	errorStyle      = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("196"))
-	noticeStyle     = lipgloss.NewStyle().Foreground(lipgloss.Color("214"))
+	noticeStyle     = lipgloss.NewStyle().Foreground(lipgloss.Color("180"))
 	okStyle         = lipgloss.NewStyle().Foreground(lipgloss.Color("42"))
-	warnStyle       = lipgloss.NewStyle().Foreground(lipgloss.Color("214"))
+	warnStyle       = lipgloss.NewStyle().Foreground(lipgloss.Color("180"))
 	dimStyle        = lipgloss.NewStyle().Foreground(lipgloss.Color("241"))
-	selectedStyle   = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("205"))
+	selectedStyle   = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("35"))
 	badgePending    = lipgloss.NewStyle().Foreground(lipgloss.Color("244"))
-	badgeInProgress = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("39"))
+	badgeInProgress = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("180"))
 	badgeDone       = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("42"))
-	badgeSkipped    = lipgloss.NewStyle().Foreground(lipgloss.Color("214"))
-	diffMarkStyle   = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("214"))
+	badgeSkipped    = lipgloss.NewStyle().Foreground(lipgloss.Color("180"))
+	diffMarkStyle   = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("180"))
 	footerStyle     = lipgloss.NewStyle().Foreground(lipgloss.Color("241"))
 )
 

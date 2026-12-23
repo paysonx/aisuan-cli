@@ -13,6 +13,7 @@ import (
 	"io"
 	"log"
 	"net"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -25,8 +26,17 @@ import (
 )
 
 const (
-	onlineWindow = 90 * time.Second // 与 internal/server 的心跳在线判定保持一致
-	version      = "demo-gf-0.1.0"
+	defaultOnlineWindowS = 90
+	minOnlineWindowS     = 10
+	maxOnlineWindowS     = 604800
+	defaultExecTimeoutS  = 60
+	minExecTimeoutS      = 5
+	maxExecTimeoutS      = 3600
+
+	settingOnlineWindowS = "online_window_s"
+	settingExecTimeoutS  = "exec_timeout_s"
+
+	version       = "demo-gf-0.1.0"
 	maxLogEntries = 500
 )
 
@@ -51,6 +61,11 @@ type LogEntry struct {
 type Server struct {
 	store *server.Store
 	cfg   Config
+	cfgMu sync.RWMutex
+
+	dialer    server.Dialer
+	now       func() time.Time
+	startedAt time.Time
 
 	mu   sync.Mutex
 	logs []LogEntry
@@ -58,22 +73,60 @@ type Server struct {
 
 // New 创建演示服务端实例；seed 为 true 且库为空时写入演示种子数据。
 func New(store *server.Store, cfg Config, seed bool) *Server {
+	if cfg.DataDir == "" {
+		cfg.DataDir = store.DataDir()
+	}
 	if cfg.Listen == "" {
 		cfg.Listen = ":8080"
 	}
 	if cfg.OnlineWindowS <= 0 {
-		cfg.OnlineWindowS = int(onlineWindow / time.Second)
+		cfg.OnlineWindowS = defaultOnlineWindowS
 	}
 	if cfg.ExecTimeoutS <= 0 {
-		cfg.ExecTimeoutS = 60
+		cfg.ExecTimeoutS = defaultExecTimeoutS
 	}
 	cfg.Version = version
-	s := &Server{store: store, cfg: cfg}
+	s := &Server{
+		store:  store,
+		cfg:    cfg,
+		dialer: server.RealDialer{},
+		now:    time.Now,
+	}
+	s.loadSettings()
+	s.startedAt = s.now().UTC()
 	s.logf("info", "server", "AISUAN 交付服务端（GoFrame 演示）启动，监听 %s", cfg.Listen)
 	if seed {
 		s.seed()
 	}
 	return s
+}
+
+// loadSettings 从 Store 读取持久化配置；无法解析或越界的值忽略并沿用当前值。
+func (s *Server) loadSettings() {
+	if v, err := s.store.GetSetting(settingOnlineWindowS); err == nil {
+		if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil &&
+			n >= minOnlineWindowS && n <= maxOnlineWindowS {
+			s.cfg.OnlineWindowS = n
+		}
+	}
+	if v, err := s.store.GetSetting(settingExecTimeoutS); err == nil {
+		if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil &&
+			n >= minExecTimeoutS && n <= maxExecTimeoutS {
+			s.cfg.ExecTimeoutS = n
+		}
+	}
+}
+
+func (s *Server) onlineWindow() time.Duration {
+	s.cfgMu.RLock()
+	defer s.cfgMu.RUnlock()
+	return time.Duration(s.cfg.OnlineWindowS) * time.Second
+}
+
+func (s *Server) execTimeout() time.Duration {
+	s.cfgMu.RLock()
+	defer s.cfgMu.RUnlock()
+	return time.Duration(s.cfg.ExecTimeoutS) * time.Second
 }
 
 // Run 配置并启动 GoFrame HTTP 服务器，阻塞直到收到退出信号并完成优雅关闭。
@@ -100,6 +153,7 @@ func (s *Server) routes(srv *ghttp.Server) {
 	srv.BindHandler("GET:/api/v1/reports/:id/download", s.handleDownloadReport)
 	srv.BindHandler("GET:/api/v1/logs", s.handleLogs)
 	srv.BindHandler("GET:/api/v1/config", s.handleConfig)
+	srv.BindHandler("PUT:/api/v1/config", s.handleUpdateConfig)
 	srv.BindHandler("GET:/api/v1/health", s.handleHealth)
 	registerStatic(srv)
 }
@@ -131,7 +185,7 @@ func decodeJSON(r *ghttp.Request, dst any) error {
 var errEmptyBody = errors.New("请求体不能为空")
 
 func (s *Server) online(lastSeen time.Time) bool {
-	return time.Since(lastSeen) <= onlineWindow
+	return s.now().Sub(lastSeen) <= s.onlineWindow()
 }
 
 // ---- 节点视图 ----
@@ -285,12 +339,84 @@ func (s *Server) handleLogs(r *ghttp.Request) {
 	writeJSON(r, 200, map[string]any{"logs": out})
 }
 
+type configView struct {
+	Config
+	UptimeS    int64     `json:"uptime_s"`
+	ServerTime time.Time `json:"server_time"`
+}
+
+func (s *Server) snapshotConfig() configView {
+	s.cfgMu.RLock()
+	cfg := s.cfg
+	s.cfgMu.RUnlock()
+	now := s.now().UTC()
+	uptime := now.Sub(s.startedAt)
+	if uptime < 0 {
+		uptime = 0
+	}
+	return configView{
+		Config:     cfg,
+		UptimeS:    int64(uptime.Seconds()),
+		ServerTime: now,
+	}
+}
+
 func (s *Server) handleConfig(r *ghttp.Request) {
-	writeJSON(r, 200, s.cfg)
+	writeJSON(r, 200, s.snapshotConfig())
+}
+
+func (s *Server) handleUpdateConfig(r *ghttp.Request) {
+	var req struct {
+		OnlineWindowS *int `json:"online_window_s"`
+		ExecTimeoutS  *int `json:"exec_timeout_s"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeErr(r, 400, "JSON 解析失败："+err.Error())
+		return
+	}
+
+	s.cfgMu.RLock()
+	online := s.cfg.OnlineWindowS
+	timeout := s.cfg.ExecTimeoutS
+	s.cfgMu.RUnlock()
+
+	if req.OnlineWindowS != nil {
+		if *req.OnlineWindowS < minOnlineWindowS || *req.OnlineWindowS > maxOnlineWindowS {
+			writeErr(r, 400, "在线判定窗口必须在 10–604800 秒之间")
+			return
+		}
+		online = *req.OnlineWindowS
+	}
+	if req.ExecTimeoutS != nil {
+		if *req.ExecTimeoutS < minExecTimeoutS || *req.ExecTimeoutS > maxExecTimeoutS {
+			writeErr(r, 400, "执行超时必须在 5–3600 秒之间")
+			return
+		}
+		timeout = *req.ExecTimeoutS
+	}
+
+	if req.OnlineWindowS != nil {
+		if err := s.store.SetSetting(settingOnlineWindowS, strconv.Itoa(online)); err != nil {
+			writeErr(r, 500, "保存配置失败："+err.Error())
+			return
+		}
+	}
+	if req.ExecTimeoutS != nil {
+		if err := s.store.SetSetting(settingExecTimeoutS, strconv.Itoa(timeout)); err != nil {
+			writeErr(r, 500, "保存配置失败："+err.Error())
+			return
+		}
+	}
+
+	s.cfgMu.Lock()
+	s.cfg.OnlineWindowS = online
+	s.cfg.ExecTimeoutS = timeout
+	s.cfgMu.Unlock()
+	writeJSON(r, 200, s.snapshotConfig())
 }
 
 func (s *Server) handleHealth(r *ghttp.Request) {
-	writeJSON(r, 200, map[string]any{"ok": true, "server_time": time.Now().UTC()})
+	writeJSON(r, 200, map[string]any{"ok": true, "server_time": s.now().UTC()})
 }
 
 // ---- 内存事件日志 ----
@@ -302,7 +428,7 @@ func (s *Server) logf(level, source, format string, args ...any) {
 	}
 	s.mu.Lock()
 	s.logs = append(s.logs, LogEntry{
-		Time:    time.Now().UTC().Format(time.RFC3339),
+		Time:    s.now().UTC().Format(time.RFC3339),
 		Level:   level,
 		Source:  source,
 		Message: msg,

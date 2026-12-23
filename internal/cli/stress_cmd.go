@@ -92,15 +92,15 @@ func newStressGPUBurnCmd(out io.Writer, opts *rootOpts, rt *runtime, so *stressO
 			return nil
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
-			params := task.Params{"doubles": doubles, "tensor_cores": tensorCores}
+			req := stress.StartRequest{Tool: "gpuburn", Doubles: doubles, TensorCores: tensorCores}
 			if len(args) == 1 {
 				seconds, err := parsePositiveSeconds(args[0])
 				if err != nil {
 					return taskCommandError(err)
 				}
-				params["duration_sec"] = seconds
+				req.DurationSec = &seconds
 			}
-			return runGPUStress(cmd, out, opts, rt, so, "gpuburn", params)
+			return runGPUStress(cmd, out, opts, rt, so, req)
 		},
 	}
 	cmd.Flags().BoolVar(&doubles, "d", false, "启用双精度浮点测试（gpu_burn -d）")
@@ -115,7 +115,7 @@ func newStressNVBandwidthCmd(out io.Writer, opts *rootOpts, rt *runtime, so *str
 		Long:  "运行 nvbandwidth 测试 GPU 带宽：H2D/D2H/D2D 三个方向的 memcpy 与 bidirectional_memcpy 用例。",
 		Args:  stressNoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runGPUStress(cmd, out, opts, rt, so, "nvbandwidth", task.Params{})
+			return runGPUStress(cmd, out, opts, rt, so, stress.NewStartRequest("nvbandwidth"))
 		},
 	}
 }
@@ -132,15 +132,15 @@ func newStressDCGMCmd(out io.Writer, opts *rootOpts, rt *runtime, so *stressOpts
 			return nil
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
-			level := 4
+			req := stress.NewStartRequest("dcgm")
 			if len(args) == 1 {
 				parsed, err := parseDCGMLevel(args[0])
 				if err != nil {
 					return taskCommandError(err)
 				}
-				level = parsed
+				req.DCGMLevel = parsed
 			}
-			return runGPUStress(cmd, out, opts, rt, so, "dcgm", task.Params{"level": level})
+			return runGPUStress(cmd, out, opts, rt, so, req)
 		},
 	}
 }
@@ -153,7 +153,7 @@ func newStressNCCLCmd(out io.Writer, opts *rootOpts, rt *runtime, so *stressOpts
 			"固定参数 -b 256 -e 20G -f 2；GPU 数优先取 --gpu-ids 个数，否则通过 nvidia-smi 探测。",
 		Args: stressNoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runGPUStress(cmd, out, opts, rt, so, "nccl-test", task.Params{})
+			return runGPUStress(cmd, out, opts, rt, so, stress.NewStartRequest("nccl-test"))
 		},
 	}
 }
@@ -166,7 +166,7 @@ func newStressFieldDiagCmd(out io.Writer, opts *rootOpts, rt *runtime, so *stres
 			"仅支持 sm_90×8 平台，作用于整机全部 GPU，不接受 --gpu-ids。",
 		Args: stressNoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runGPUStress(cmd, out, opts, rt, so, "fieldiag", task.Params{})
+			return runGPUStress(cmd, out, opts, rt, so, stress.NewStartRequest("fieldiag"))
 		},
 	}
 }
@@ -203,7 +203,7 @@ func parseDCGMLevel(s string) (int, error) {
 }
 
 // runGPUStress 校验参数、解析工具、执行预检并启动任务，随后按 --json/--detach 处理输出与跟随。
-func runGPUStress(cmd *cobra.Command, out io.Writer, opts *rootOpts, rt *runtime, so *stressOpts, typ string, params task.Params) error {
+func runGPUStress(cmd *cobra.Command, out io.Writer, opts *rootOpts, rt *runtime, so *stressOpts, req stress.StartRequest) error {
 	ctx := cmd.Context()
 	if ctx == nil {
 		ctx = context.Background()
@@ -224,10 +224,14 @@ func runGPUStress(cmd *cobra.Command, out io.Writer, opts *rootOpts, rt *runtime
 	if ids == nil {
 		ids = []int{}
 	}
-	if so.timeout < 0 {
-		return &exitError{code: contract.ExitError, msg: "超时时间不能为负数"}
+	req.GPUIds = ids
+	req.TimeoutMin = so.timeout
+	params, err := req.Params()
+	if err != nil {
+		return taskCommandError(err)
 	}
 
+	typ := req.Tool
 	adapter, ok := rt.adapters()[typ]
 	if !ok || adapter == nil {
 		adapter, ok = stress.ByName(typ)
@@ -235,11 +239,6 @@ func runGPUStress(cmd *cobra.Command, out io.Writer, opts *rootOpts, rt *runtime
 	if !ok || adapter == nil {
 		return &exitError{code: contract.ExitError, msg: fmt.Sprintf("没有类型为 %q 的压测适配器", typ)}
 	}
-	if params == nil {
-		params = task.Params{}
-	}
-	params["gpu_ids"] = ids
-	params["timeout_min"] = so.timeout
 	if err := adapter.Validate(params); err != nil {
 		return taskCommandError(err)
 	}

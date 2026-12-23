@@ -801,3 +801,81 @@ func TestGPUStressFollowFailed(t *testing.T) {
 		t.Errorf("跟随输出缺少日志内容:\n%s", res.out)
 	}
 }
+
+// assertStressParamKeys 断言任务参数恰好包含给定键集合（无多余键）。
+func assertStressParamKeys(t *testing.T, params task.Params, want ...string) {
+	t.Helper()
+	if len(params) != len(want) {
+		t.Errorf("params 键数量 = %d, want %d: %v", len(params), len(want), params)
+	}
+	for _, k := range want {
+		if _, ok := params[k]; !ok {
+			t.Errorf("params 缺少键 %q: %v", k, params)
+		}
+	}
+}
+
+// TestGPUStressParamsKeys 断言各工具经共享 StartRequest 构造的任务参数键集合与空 gpu_ids 序列化。
+func TestGPUStressParamsKeys(t *testing.T) {
+	cases := []struct {
+		name     string
+		args     []string
+		runFn    func(context.Context, []string) (string, int, error)
+		tools    []string
+		wantKeys []string
+	}{
+		{
+			name:     "gpuburn",
+			args:     []string{"gpuburn", "60", "--detach"},
+			runFn:    fakeNvidiaSmi([]string{"9.0"}, nil),
+			tools:    []string{"nvidia-smi", "gpu_burn"},
+			wantKeys: []string{"gpu_ids", "timeout_min", "doubles", "tensor_cores", "duration_sec"},
+		},
+		{
+			name:     "nvbandwidth",
+			args:     []string{"nvbandwidth", "--detach"},
+			runFn:    fakeNvidiaSmi([]string{"9.0"}, nil),
+			tools:    []string{"nvidia-smi", "nvbandwidth"},
+			wantKeys: []string{"gpu_ids", "timeout_min"},
+		},
+		{
+			name:     "dcgm",
+			args:     []string{"dcgm", "3", "--detach"},
+			runFn:    fakeNvidiaSmi([]string{"9.0"}, nil),
+			tools:    []string{"nvidia-smi", "dcgmi"},
+			wantKeys: []string{"gpu_ids", "timeout_min", "level"},
+		},
+		{
+			name:     "nccl_test",
+			args:     []string{"nccl-test", "--detach"},
+			runFn:    fakeNvidiaSmi(nil, []string{"0", "1", "2"}),
+			tools:    []string{"nvidia-smi", "all_reduce_perf"},
+			wantKeys: []string{"gpu_ids", "timeout_min"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rt, cfg, _ := newStressRuntime(t, tc.runFn, tc.tools...)
+			args := append([]string{"--config", cfg, "gpu", "stress"}, tc.args...)
+			code, out := runWithRuntime(rt, args...)
+			if code != contract.ExitOK {
+				t.Fatalf("exit = %d, want 0; output=%s", code, out)
+			}
+			tsk := onlyStressTask(t, rt)
+			assertStressParamKeys(t, tsk.Params, tc.wantKeys...)
+			assertStressParam(t, tsk.Params, "gpu_ids", "[]")
+		})
+	}
+
+	t.Run("fieldiag", func(t *testing.T) {
+		caps := []string{"9.0", "9.0", "9.0", "9.0", "9.0", "9.0", "9.0", "9.0"}
+		rt, cfg, _ := fieldDiagRuntime(t, caps)
+		code, out := runWithRuntime(rt, "--config", cfg, "gpu", "stress", "fieldiag", "--detach")
+		if code != contract.ExitOK {
+			t.Fatalf("exit = %d, want 0; output=%s", code, out)
+		}
+		tsk := onlyStressTask(t, rt)
+		assertStressParamKeys(t, tsk.Params, "gpu_ids", "timeout_min")
+		assertStressParam(t, tsk.Params, "gpu_ids", "[]")
+	})
+}

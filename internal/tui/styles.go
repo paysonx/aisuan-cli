@@ -28,6 +28,7 @@ var (
 	badgeSkipped    = lipgloss.NewStyle().Foreground(lipgloss.Color("180"))
 	diffMarkStyle   = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("180"))
 	footerStyle     = lipgloss.NewStyle().Foreground(lipgloss.Color("241"))
+	promptStyle     = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("180"))
 )
 
 // phaseCode 返回分区编号 Z1–Z6。

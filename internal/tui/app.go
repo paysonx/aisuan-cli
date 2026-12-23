@@ -1,7 +1,10 @@
-// Package tui 提供 aisuan 的交付流程交互式终端界面（Bubble Tea，六分区）。
+// Package tui 提供 aisuan 的交付工具链交互式终端界面（Bubble Tea）。
 //
-// 主菜单列出六个交付分区与状态徽标，选中进入对应分区页；每页操作完成后
+// 主菜单为五入口：交付流程 / 测试工具 / 系统信息 / 历史日志 / 退出。
+// 交付流程二级菜单列出六个分区与状态徽标，选中进入对应分区页；每页操作完成后
 // 通过 flow.MarkPhase 落盘共用状态文件，CLI 与 TUI 因此可互相恢复进度。
+// 系统信息、测试工具与历史日志二级页在本任务仅提供标题与返回/退出路由，业务
+// 内容由后续任务填充。
 package tui
 
 import (
@@ -81,9 +84,25 @@ func statePathFor(c Config) string { return c.statePath() }
 type screen int
 
 const (
-	screenMenu screen = iota
-	screenPage
+	screenMain screen = iota
+	screenFlow
+	screenSystem
+	screenGPU
+	screenTools
+	screenToolForm
+	screenTaskLog
+	screenHistory
+	screenRuns
+	screenRunDetail
+	screenTasks
+	screenPage // 六个现有交付分区页面
 )
+
+// escHandler 是可选的输入态 Esc 取消接口：页面实现后，输入编辑态第一次 Esc
+// 仅取消当前编辑（consumed=true），第二次 Esc 才返回父级。
+type escHandler interface {
+	HandleEsc() (consumed bool, cmd tea.Cmd)
+}
 
 // phaseCompleteMsg 由分区页在动作成功后发出，由 app 统一落盘状态。
 type phaseCompleteMsg struct {
@@ -95,30 +114,25 @@ type phaseCompleteMsg struct {
 
 // appModel 是 TUI 顶层模型。
 type appModel struct {
-	cfg     Config
-	state   *contract.DeliveryState
-	loadErr string
-	cursor  int
-	page    page
-	screen  screen
-	notice  string
-	width   int
-	height  int
+	cfg         Config
+	state       *contract.DeliveryState
+	loadErr     string
+	cursor      int // 主菜单光标（五项）
+	flowMenu    *flowMenuModel
+	placeholder *placeholderScreen
+	page        page
+	screen      screen
+	notice      string
+	width       int
+	height      int
 }
 
-// NewApp 构造六分区 TUI 顶层模型并加载共享状态文件。
+// NewApp 构造五入口 TUI 顶层模型并加载共享状态文件。
 func NewApp(cfg Config) appModel {
 	cfg = cfg.normalized()
 	m := appModel{cfg: cfg, width: 100, height: 30}
 	m.reloadState()
 	m.cursor = 0
-	if next, ok := flow.NextPhase(m.state); ok {
-		for i, p := range contract.Phases() {
-			if p == next {
-				m.cursor = i
-			}
-		}
-	}
 	return m
 }
 
@@ -147,18 +161,7 @@ func (m appModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.Type == tea.KeyCtrlC {
 			return m, tea.Quit
 		}
-		if m.screen == screenPage {
-			if msg.Type == tea.KeyEsc {
-				m.screen = screenMenu
-				m.page = nil
-				m.reloadState()
-				return m, nil
-			}
-			p, cmd := m.page.Update(msg)
-			m.page = p
-			return m, cmd
-		}
-		return m.updateMenuKey(msg)
+		return m.routeKey(msg)
 	}
 	if m.screen == screenPage && m.page != nil {
 		p, cmd := m.page.Update(msg)
@@ -168,7 +171,23 @@ func (m appModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m appModel) updateMenuKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+// routeKey 按当前 screen 把按键路由到对应界面。
+func (m appModel) routeKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch m.screen {
+	case screenMain:
+		return m.updateMainMenu(msg)
+	case screenFlow:
+		return m.updateFlowMenu(msg)
+	case screenPage:
+		return m.updatePage(msg)
+	case screenSystem, screenGPU, screenTools, screenToolForm, screenTaskLog,
+		screenHistory, screenRuns, screenRunDetail, screenTasks:
+		return m.updatePlaceholder(msg)
+	}
+	return m, nil
+}
+
+func (m appModel) updateMainMenu(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "q":
 		return m, tea.Quit
@@ -181,24 +200,132 @@ func (m appModel) updateMenuKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case "down", "j":
-		if m.cursor < len(contract.Phases())-1 {
+		if m.cursor < len(mainMenuItems)-1 {
 			m.cursor++
 		}
 		return m, nil
+	case "d":
+		m.cursor = 0
+		return m.openFlow()
+	case "t":
+		m.cursor = 1
+		return m.openPlaceholder(screenTools, "测试工具")
+	case "s":
+		m.cursor = 2
+		return m.openPlaceholder(screenSystem, "系统信息")
+	case "l":
+		m.cursor = 3
+		return m.openPlaceholder(screenHistory, "历史日志")
 	case "enter":
-		return m.openCurrent()
+		return m.openMainCurrent()
 	}
 	return m, nil
 }
 
-func (m appModel) openCurrent() (tea.Model, tea.Cmd) {
+// openMainCurrent 按主菜单光标打开对应入口。
+func (m appModel) openMainCurrent() (tea.Model, tea.Cmd) {
+	switch m.cursor {
+	case 0:
+		return m.openFlow()
+	case 1:
+		return m.openPlaceholder(screenTools, "测试工具")
+	case 2:
+		return m.openPlaceholder(screenSystem, "系统信息")
+	case 3:
+		return m.openPlaceholder(screenHistory, "历史日志")
+	case 4:
+		return m, tea.Quit
+	}
+	return m, nil
+}
+
+func (m appModel) openFlow() (tea.Model, tea.Cmd) {
+	m.screen = screenFlow
+	m.flowMenu = newFlowMenuModel(m.state)
+	m.placeholder = nil
+	m.notice = ""
+	return m, nil
+}
+
+func (m appModel) openPlaceholder(s screen, title string) (tea.Model, tea.Cmd) {
+	m.screen = s
+	m.placeholder = &placeholderScreen{title: title}
+	m.flowMenu = nil
+	m.notice = ""
+	return m, nil
+}
+
+func (m appModel) updateFlowMenu(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if m.flowMenu == nil {
+		m.flowMenu = newFlowMenuModel(m.state)
+	}
+	switch msg.String() {
+	case "esc":
+		m.screen = screenMain
+		m.flowMenu = nil
+		m.notice = ""
+		return m, nil
+	case "r":
+		m.reloadState()
+		return m, nil
+	case "up", "k":
+		if m.flowMenu.cursor > 0 {
+			m.flowMenu.cursor--
+		}
+		return m, nil
+	case "down", "j":
+		if m.flowMenu.cursor < len(contract.Phases())-1 {
+			m.flowMenu.cursor++
+		}
+		return m, nil
+	case "enter":
+		return m.openFlowPhase()
+	}
+	return m, nil
+}
+
+func (m appModel) openFlowPhase() (tea.Model, tea.Cmd) {
+	if m.flowMenu == nil {
+		return m, nil
+	}
 	phases := contract.Phases()
-	if m.cursor < 0 || m.cursor >= len(phases) {
+	c := m.flowMenu.cursor
+	if c < 0 || c >= len(phases) {
 		return m, nil
 	}
 	m.screen = screenPage
-	m.page = newPageFor(phases[m.cursor], m.cfg)
+	m.page = newPageFor(phases[c], m.cfg)
 	m.notice = ""
+	return m, nil
+}
+
+// updatePage 处理分区页按键：Esc 先交给页面可选的 escHandler（输入态取消编辑），
+// 未消费时返回交付流程页并重读状态；其余按键交给分区页。
+func (m appModel) updatePage(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if msg.Type == tea.KeyEsc {
+		if eh, ok := m.page.(escHandler); ok {
+			if consumed, cmd := eh.HandleEsc(); consumed {
+				return m, cmd
+			}
+		}
+		m.screen = screenFlow
+		m.page = nil
+		m.reloadState()
+		m.notice = ""
+		return m, nil
+	}
+	p, cmd := m.page.Update(msg)
+	m.page = p
+	return m, cmd
+}
+
+func (m appModel) updatePlaceholder(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if msg.Type == tea.KeyEsc {
+		m.screen = screenMain
+		m.placeholder = nil
+		m.notice = ""
+		return m, nil
+	}
 	return m, nil
 }
 
@@ -252,19 +379,31 @@ func (m appModel) completePhase(msg phaseCompleteMsg) (tea.Model, tea.Cmd) {
 // View 渲染当前界面：所有界面顶部都显示机器标识与当前 run；
 // 主菜单在空间足够时额外展示 AISUAN 块字字标。
 func (m appModel) View() string {
-	if m.screen == screenPage && m.page != nil {
-		top := renderTopBar(m.cfg, m.state)
-		h := m.height - 5
-		if h < 5 {
-			h = 5
+	switch m.screen {
+	case screenPage:
+		if m.page != nil {
+			top := renderTopBar(m.cfg, m.state)
+			h := m.height - 5
+			if h < 5 {
+				h = 5
+			}
+			view := top + "\n" + m.page.View(m.width, h)
+			if m.notice != "" {
+				view += "\n" + warnStyle.Render(m.notice)
+			}
+			return view
 		}
-		view := top + "\n" + m.page.View(m.width, h)
-		if m.notice != "" {
-			view += "\n" + warnStyle.Render(m.notice)
+	case screenFlow:
+		if m.flowMenu != nil {
+			return renderTopBar(m.cfg, m.state) + "\n" + renderFlowMenuBody(m)
 		}
-		return view
+	case screenSystem, screenGPU, screenTools, screenToolForm, screenTaskLog,
+		screenHistory, screenRuns, screenRunDetail, screenTasks:
+		if m.placeholder != nil {
+			return renderTopBar(m.cfg, m.state) + "\n" + m.placeholder.View(m.width, m.height)
+		}
 	}
-	return renderMenuHeader(m) + "\n" + renderMenuBody(m)
+	return renderMenuHeader(m) + "\n" + renderMainMenuBody(m)
 }
 
 // ---- 入口与命令 ----
@@ -306,11 +445,12 @@ func Command() *cobra.Command {
 	var machine, runID, root string
 	cmd := &cobra.Command{
 		Use:   "tui",
-		Short: "进入交互式交付流程界面（六分区）",
-		Long: "进入交互式交付流程界面（Bubble Tea）。主菜单列出六个交付分区与状态徽标，\n" +
+		Short: "进入交互式交付工具链界面（五入口）",
+		Long: "进入交互式交付工具链界面（Bubble Tea）。主菜单含五个入口：交付流程 / 测试工具 /\n" +
+			"系统信息 / 历史日志 / 退出；交付流程二级菜单列出六个分区与状态徽标，\n" +
 			"顶部显示机器标识与当前运行；选中分区进入对应页面执行操作并落盘共享状态。\n" +
 			"状态文件为 <root>/state/delivery-<machine>.json，与 CLI 共用。\n\n" +
-			"按键：↑/↓ 或 j/k 选择，Enter 进入分区，Esc 返回主菜单，q 退出。",
+			"按键：主菜单 d/t/s/l/q 直达，↑/↓ 或 j/k 选择，Enter 进入，Esc 返回上级，q 退出。",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg := Config{Root: root, MachineID: machine, RunID: runID}
@@ -326,7 +466,7 @@ func Command() *cobra.Command {
 	return cmd
 }
 
-// flowNextPhase 是菜单渲染对 flow.NextPhase 的薄封装（保持 menu.go 依赖精简）。
+// flowNextPhase 是菜单渲染对 flow.NextPhase 的薄封装（保持 flow_menu.go 依赖精简）。
 func flowNextPhase(st *contract.DeliveryState) (contract.Phase, bool) {
 	return flow.NextPhase(st)
 }

@@ -150,8 +150,15 @@ func TestAppSixPhaseFlowPersistsAndRestores(t *testing.T) {
 	menu := d.m.View()
 	mustContain(t, menu, "机器: m1")
 	mustContain(t, menu, "当前运行: run-1")
+	for _, e := range []string{"交付流程", "测试工具", "系统信息", "历史日志", "退出"} {
+		mustContain(t, menu, e)
+	}
+
+	// 进入交付流程二级菜单，确认六分区齐全。
+	d.key("d")
+	flowView := d.m.View()
 	for _, p := range contract.Phases() {
-		mustContain(t, menu, p.Label())
+		mustContain(t, flowView, p.Label())
 	}
 
 	// ---- Z1 环境预检 ----
@@ -280,12 +287,13 @@ func TestAppSixPhaseFlowPersistsAndRestores(t *testing.T) {
 	mustContain(t, z6View, fb.artifacts.EvidencePackage)
 	d.key("esc")
 
-	// 主菜单与重新进入 TUI 都应看到六区全部完成。
+	// 交付流程菜单与重新进入 TUI 都应看到六区全部完成。
 	mustContain(t, d.m.View(), "全部分区已完成")
 	fresh := NewApp(cfg)
 	freshView := fresh.View()
-	mustContain(t, freshView, "全部分区已完成")
 	mustContain(t, freshView, "已完成 6/6")
+	fresh = appRune(t, fresh, "d")
+	mustContain(t, fresh.View(), "全部分区已完成")
 	if _, err := flow.LoadState(cfg.Root, cfg.MachineID); err != nil {
 		t.Fatalf("重进后读取状态失败: %v", err)
 	}
@@ -314,15 +322,19 @@ func TestAppLoadsCLIWrittenState(t *testing.T) {
 	cfg.Root = root
 	cfg.MachineID = "m-cli"
 	m := NewApp(cfg)
-	if m.cursor != 2 {
-		t.Fatalf("TUI 应定位到下一分区 Z3（索引 2），实际 %d", m.cursor)
+	if m.cursor != 0 {
+		t.Fatalf("主菜单光标应在第 0 项（交付流程），实际 %d", m.cursor)
 	}
 	view := m.View()
-	mustContain(t, view, "下一分区: Z3 压测准备")
 	mustContain(t, view, "已完成 2/6")
 
 	d := &appDriver{t: t, m: m}
 	d.step(tea.WindowSizeMsg{Width: 120, Height: 40})
+	d.key("d")
+	mustContain(t, d.m.View(), "下一分区: Z3 压测准备")
+	if d.m.flowMenu.cursor != 2 {
+		t.Fatalf("交付流程光标应定位到下一分区 Z3（索引 2），实际 %d", d.m.flowMenu.cursor)
+	}
 	d.key("enter")
 	if _, ok := d.m.page.(*stressPrepPage); !ok {
 		t.Fatalf("Enter 应打开 Z3，实际 %T", d.m.page)

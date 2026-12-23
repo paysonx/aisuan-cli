@@ -35,87 +35,142 @@ func testConfig(t *testing.T) Config {
 	return Config{Root: t.TempDir(), MachineID: "m1", RunID: "run-7", Backend: &fakeBackend{}}
 }
 
-func TestMenuShowsSixPhasesAndTopBar(t *testing.T) {
+func TestMainMenuShowsFiveEntriesAndPrompt(t *testing.T) {
 	m := appResize(t, NewApp(testConfig(t)), 120, 40)
 	view := m.View()
-	for _, want := range []string{"Z1", "环境预检", "Z2", "硬件采集", "Z3", "压测准备", "Z4", "压测执行", "Z5", "复核确认", "Z6", "生成报告", "待开始", "机器: m1", "当前运行: run-7", "delivery-m1.json"} {
+	for _, want := range []string{
+		"交付流程", "测试工具", "系统信息", "历史日志", "退出",
+		"[?] 请选择:", "[d]", "[t]", "[s]", "[l]", "[q]",
+		"机器: m1", "当前运行: run-7", "delivery-m1.json", "已完成 0/6",
+	} {
 		if !strings.Contains(view, want) {
 			t.Fatalf("主菜单缺少 %q:\n%s", want, view)
 		}
 	}
-}
-
-func TestMenuReflectsPersistedState(t *testing.T) {
-	cfg := testConfig(t)
-	st, err := flow.LoadState(cfg.Root, cfg.MachineID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	flow.MarkPhase(st, contract.PhasePrecheck, contract.PhaseDone, "工具齐全")
-	flow.MarkPhase(st, contract.PhaseCollect, contract.PhaseInProgress, "采集中")
-	if err := flow.SaveState(cfg.Root, st); err != nil {
-		t.Fatal(err)
-	}
-	m := appResize(t, NewApp(cfg), 120, 40)
-	view := m.View()
-	if !strings.Contains(view, "已完成 1/6") {
-		t.Fatalf("应显示已完成 1/6:\n%s", view)
-	}
-	if !strings.Contains(view, "进行中") {
-		t.Fatalf("应显示进行中徽标:\n%s", view)
-	}
-	// 自动定位到下一未完成分区（Z2）。
-	if m.cursor != 1 {
-		t.Fatalf("cursor 应定位到下一未完成分区 Z2，got %d", m.cursor)
-	}
-	if !strings.Contains(view, "下一分区: Z2 硬件采集") {
-		t.Fatalf("应提示下一分区 Z2:\n%s", view)
+	// 主菜单不再直接列出六分区。
+	for _, zone := range []string{"环境预检", "硬件采集", "压测准备", "压测执行", "复核确认", "生成报告"} {
+		if strings.Contains(view, zone) {
+			t.Fatalf("主菜单不应直接列出分区 %q:\n%s", zone, view)
+		}
 	}
 }
 
-func TestMenuNavigateAndOpenPhase(t *testing.T) {
-	m := appResize(t, NewApp(testConfig(t)), 120, 40)
-	m = appKey(t, m, tea.KeyDown)
-	if m.cursor != 1 {
-		t.Fatalf("下移后 cursor=1，got %d", m.cursor)
-	}
-	m = appRune(t, m, "k")
+func TestMainMenuInitialCursor(t *testing.T) {
+	m := NewApp(testConfig(t))
 	if m.cursor != 0 {
-		t.Fatalf("k 上移后 cursor=0，got %d", m.cursor)
-	}
-	m = appRune(t, m, "j")
-	out, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
-	m = out.(appModel)
-	if m.screen != screenPage || m.page == nil {
-		t.Fatalf("Enter 后应进入分区页: screen=%v page=%v", m.screen, m.page)
-	}
-	if !strings.Contains(m.page.Title(), "Z2") || !strings.Contains(m.page.Title(), "硬件采集") {
-		t.Fatalf("打开 Z2 页面标题错误: %q", m.page.Title())
-	}
-	view := m.View()
-	if !strings.Contains(view, "机器: m1") || !strings.Contains(view, "当前运行: run-7") {
-		t.Fatalf("分区页顶部仍应显示机器标识与当前 run:\n%s", view)
-	}
-	// Esc 返回主菜单。
-	out, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
-	m = out.(appModel)
-	if m.screen != screenMenu || m.page != nil {
-		t.Fatalf("Esc 后应返回主菜单: screen=%v", m.screen)
+		t.Fatalf("初始光标应在第 0 项交付流程，got %d", m.cursor)
 	}
 }
 
-func TestMenuQuitKey(t *testing.T) {
+func TestMainMenuLetterKeysRoute(t *testing.T) {
 	m := appResize(t, NewApp(testConfig(t)), 120, 40)
+	m = appRune(t, m, "d")
+	if m.screen != screenFlow || m.flowMenu == nil {
+		t.Fatalf("d 应进入交付流程菜单: screen=%v", m.screen)
+	}
+
+	m = appResize(t, NewApp(testConfig(t)), 120, 40)
+	m = appRune(t, m, "t")
+	if m.screen != screenTools || m.placeholder == nil {
+		t.Fatalf("t 应进入测试工具: screen=%v", m.screen)
+	}
+
+	m = appResize(t, NewApp(testConfig(t)), 120, 40)
+	m = appRune(t, m, "s")
+	if m.screen != screenSystem {
+		t.Fatalf("s 应进入系统信息: screen=%v", m.screen)
+	}
+
+	m = appResize(t, NewApp(testConfig(t)), 120, 40)
+	m = appRune(t, m, "l")
+	if m.screen != screenHistory {
+		t.Fatalf("l 应进入历史日志: screen=%v", m.screen)
+	}
+
+	m = appResize(t, NewApp(testConfig(t)), 120, 40)
 	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("q")})
 	if cmd == nil {
-		t.Fatal("q 应返回退出命令")
+		t.Fatal("q 应退出")
 	}
 	if msg := cmd(); msg != tea.Quit() {
 		t.Fatalf("q 命令应产生 QuitMsg，got %T", msg)
 	}
 }
 
-func TestMenuReloadPicksUpExternalWrite(t *testing.T) {
+func TestMainMenuEnterRoutesByCursor(t *testing.T) {
+	m := appResize(t, NewApp(testConfig(t)), 120, 40)
+	out, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = out.(appModel)
+	if m.screen != screenFlow {
+		t.Fatalf("Enter 第 0 项应进入交付流程: screen=%v", m.screen)
+	}
+
+	m = appResize(t, NewApp(testConfig(t)), 120, 40)
+	for i := 0; i < 4; i++ {
+		m = appKey(t, m, tea.KeyDown)
+	}
+	if m.cursor != 4 {
+		t.Fatalf("光标应在退出项，got %d", m.cursor)
+	}
+	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if cmd == nil || cmd() != tea.Quit() {
+		t.Fatal("Enter 退出项应退出")
+	}
+}
+
+func TestMainMenuNavigateClamp(t *testing.T) {
+	m := appResize(t, NewApp(testConfig(t)), 120, 40)
+	for i := 0; i < 20; i++ {
+		m = appKey(t, m, tea.KeyDown)
+	}
+	if m.cursor != len(mainMenuItems)-1 {
+		t.Fatalf("cursor 应夹在最后一项，got %d", m.cursor)
+	}
+	m = appRune(t, m, "k")
+	if m.cursor != len(mainMenuItems)-2 {
+		t.Fatalf("k 上移后 cursor=%d", m.cursor)
+	}
+}
+
+func TestMainMenuEscNoAction(t *testing.T) {
+	m := appResize(t, NewApp(testConfig(t)), 120, 40)
+	out, _ := m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	m = out.(appModel)
+	if m.screen != screenMain {
+		t.Fatalf("主菜单 Esc 不应改变界面: screen=%v", m.screen)
+	}
+}
+
+func TestQuitKeyOnlyOnMainMenu(t *testing.T) {
+	// 交付流程菜单中 q 不退出。
+	m := appResize(t, NewApp(testConfig(t)), 120, 40)
+	m = appRune(t, m, "d")
+	out, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("q")})
+	m = out.(appModel)
+	if cmd != nil {
+		t.Fatal("交付流程菜单中 q 不应退出")
+	}
+	if m.screen != screenFlow {
+		t.Fatalf("交付流程菜单中 q 不应改变界面: screen=%v", m.screen)
+	}
+
+	// 占位页中 q 不退出。
+	m = appResize(t, NewApp(testConfig(t)), 120, 40)
+	m = appRune(t, m, "s")
+	_, cmd = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("q")})
+	if cmd != nil {
+		t.Fatal("系统信息页中 q 不应退出")
+	}
+
+	// Ctrl+C 在次级页退出。
+	out, cmd = m.Update(tea.KeyMsg{Type: tea.KeyCtrlC})
+	if cmd == nil || cmd() != tea.Quit() {
+		t.Fatal("Ctrl+C 应在任意界面退出")
+	}
+	_ = out
+}
+
+func TestMainMenuReloadPicksUpExternalWrite(t *testing.T) {
 	cfg := testConfig(t)
 	m := appResize(t, NewApp(cfg), 120, 40)
 	st, err := flow.LoadState(cfg.Root, cfg.MachineID)
@@ -129,16 +184,6 @@ func TestMenuReloadPicksUpExternalWrite(t *testing.T) {
 	m = appRune(t, m, "r")
 	if !strings.Contains(m.View(), "已完成 1/6") {
 		t.Fatalf("r 重新加载后应看到 CLI 写入的状态:\n%s", m.View())
-	}
-}
-
-func TestMenuIncompleteStateCursorClamp(t *testing.T) {
-	m := appResize(t, NewApp(testConfig(t)), 120, 40)
-	for i := 0; i < 20; i++ {
-		m = appKey(t, m, tea.KeyDown)
-	}
-	if m.cursor != len(contract.Phases())-1 {
-		t.Fatalf("cursor 应夹在最后一项，got %d", m.cursor)
 	}
 }
 

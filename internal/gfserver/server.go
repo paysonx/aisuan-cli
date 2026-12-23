@@ -770,12 +770,49 @@ func (s *Server) handleDownloadReport(r *ghttp.Request) {
 
 // ---- 采集日志 / 配置 / 健康 ----
 
+// handleLogs 返回采集日志的筛选分页结果。s.logs 按追加顺序保存（最旧→最新），
+// 这里在锁内逆序拷贝后再于锁外过滤与分页，保证输出按最新在前且不持有锁做字符串处理。
 func (s *Server) handleLogs(r *ghttp.Request) {
 	s.mu.Lock()
-	out := make([]LogEntry, len(s.logs))
-	copy(out, s.logs)
+	n := len(s.logs)
+	all := make([]LogEntry, n)
+	for i := 0; i < n; i++ {
+		all[n-1-i] = s.logs[i]
+	}
 	s.mu.Unlock()
-	writeJSON(r, 200, map[string]any{"logs": out})
+
+	q := strings.ToLower(strings.TrimSpace(r.Get("q").String()))
+	level := r.Get("level").String()
+	switch level {
+	case "info", "success", "warning", "error":
+	default: // 未知 level 回退为不过滤
+		level = ""
+	}
+	source := r.Get("source").String()
+
+	filtered := make([]LogEntry, 0, len(all))
+	for _, entry := range all {
+		if level != "" && entry.Level != level {
+			continue
+		}
+		if source != "" && entry.Source != source {
+			continue
+		}
+		if q != "" &&
+			!strings.Contains(strings.ToLower(entry.Message), q) &&
+			!strings.Contains(strings.ToLower(entry.Source), q) {
+			continue
+		}
+		filtered = append(filtered, entry)
+	}
+
+	page, size := parsePage(r, 50)
+	writeJSON(r, 200, map[string]any{
+		"logs":      pageSlice(filtered, page, size),
+		"total":     len(filtered),
+		"page":      page,
+		"page_size": size,
+	})
 }
 
 type configView struct {

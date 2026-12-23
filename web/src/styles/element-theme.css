@@ -1,0 +1,23 @@
+:root {
+  --el-color-primary: var(--brand);
+  --el-color-primary-light-3: #91c733;
+  --el-color-primary-light-5: #aad45c;
+  --el-color-primary-light-7: #c3e185;
+  --el-color-primary-light-8: #d0e79c;
+  --el-color-primary-light-9: #e4f1c9;
+  --el-color-primary-dark-2: #5b9704;
+
+  --el-color-success: var(--ok);
+  --el-color-warning: var(--warning);
+  --el-color-danger: var(--danger);
+  --el-color-error: var(--danger);
+
+  --el-text-color-primary: var(--text);
+  --el-text-color-regular: var(--text);
+  --el-text-color-secondary: var(--muted);
+  --el-border-color: var(--border);
+  --el-border-color-light: var(--border);
+  --el-border-radius-base: var(--radius);
+  --el-bg-color-page: var(--bg);
+  --el-font-family: var(--font-sans);
+}

@@ -64,3 +64,411 @@ a {
   border-color: var(--border);
   border-radius: var(--radius);
 }
+
+/* ---- 应用外壳 ---- */
+
+.app-shell {
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg);
+}
+
+.app-aside {
+  flex-shrink: 0;
+  overflow: hidden;
+  background: var(--sidebar);
+  transition: width 0.2s ease;
+}
+
+.app-body {
+  min-width: 0;
+  height: 100%;
+  overflow: hidden;
+}
+
+.app-main {
+  flex: 1;
+  min-height: 0;
+  padding: 16px;
+  overflow: auto;
+  background: var(--bg);
+}
+
+/* ---- 侧栏 ---- */
+
+.app-sidebar {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--sidebar);
+  color: #cbd5e1;
+}
+
+.sidebar-brand {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 10px;
+  height: 56px;
+  padding: 0 16px;
+  overflow: hidden;
+  color: #fff;
+  text-decoration: none;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.app-sidebar.is-collapsed .sidebar-brand {
+  justify-content: center;
+  padding: 0;
+}
+
+.brand-logo {
+  display: block;
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+}
+
+.brand-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.brand-name {
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #fff;
+}
+
+.brand-sub {
+  margin-top: 3px;
+  font-size: 11px;
+  letter-spacing: 0.02em;
+  color: #8b95a5;
+}
+
+.sidebar-menu {
+  flex: 1;
+  min-height: 0;
+  padding: 8px 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  border-right: none !important;
+}
+
+.sidebar-menu .el-menu-item {
+  height: 44px;
+  margin: 2px 8px;
+  line-height: 44px;
+  border-radius: var(--radius);
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.sidebar-menu .el-menu-item:hover {
+  color: #fff !important;
+  background-color: var(--sidebar-2) !important;
+}
+
+.sidebar-menu .el-menu-item.is-active {
+  color: var(--brand) !important;
+  background-color: var(--brand-soft) !important;
+  box-shadow: inset 3px 0 0 var(--brand);
+}
+
+.sidebar-menu .el-menu-item.is-active:hover {
+  color: var(--brand) !important;
+  background-color: var(--brand-soft) !important;
+}
+
+.app-sidebar.is-collapsed .sidebar-menu .el-menu-item {
+  height: 48px;
+  margin: 2px 0;
+  line-height: 48px;
+  border-radius: 0;
+}
+
+.sidebar-footer {
+  flex-shrink: 0;
+  padding: 12px 16px;
+  overflow: hidden;
+  font-size: 11px;
+  color: #6b7280;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.sidebar-drawer-body {
+  padding: 0 !important;
+  overflow: hidden;
+}
+
+/* ---- 顶栏 ---- */
+
+.app-header {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  height: 56px;
+  padding: 0 16px;
+  background: var(--card);
+  border-bottom: 1px solid var(--border);
+}
+
+.header-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.header-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  color: var(--text);
+  cursor: pointer;
+  background: transparent;
+  border: none;
+  border-radius: var(--radius);
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.header-icon-btn:hover {
+  color: var(--ink);
+  background: var(--bg);
+}
+
+.header-breadcrumb {
+  white-space: nowrap;
+}
+
+.header-breadcrumb .el-breadcrumb__inner {
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.header-breadcrumb .el-breadcrumb__item:last-child .el-breadcrumb__inner {
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.header-right {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.health-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  font-size: 12px;
+  white-space: nowrap;
+  border-radius: 999px;
+}
+
+.health-pill.is-ok {
+  color: var(--brand-dark);
+  background: var(--brand-soft);
+}
+
+.health-pill.is-down {
+  color: var(--danger);
+  background: rgba(245, 108, 108, 0.1);
+}
+
+.health-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.health-pill.is-ok .health-dot {
+  background: var(--brand);
+  box-shadow: 0 0 0 3px rgba(118, 185, 0, 0.18);
+}
+
+.health-pill.is-down .health-dot {
+  background: var(--danger);
+  box-shadow: 0 0 0 3px rgba(245, 108, 108, 0.18);
+}
+
+.user-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 4px 0 2px;
+  font-size: 13px;
+  color: var(--text);
+  cursor: pointer;
+  background: transparent;
+  border: none;
+  border-radius: var(--radius);
+}
+
+.user-trigger:hover {
+  background: var(--bg);
+}
+
+.user-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  color: #fff;
+  background: var(--ink);
+  border-radius: 50%;
+}
+
+.user-caret {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* ---- 多标签栏 ---- */
+
+.tags-view {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  height: 40px;
+  padding: 0 12px;
+  overflow: hidden;
+  background: var(--card);
+  border-bottom: 1px solid var(--border);
+}
+
+.tags-scroll {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  height: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.tags-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.tag-chip {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 2px;
+  height: 26px;
+  padding: 0 10px;
+  font-size: 12px;
+  color: var(--muted);
+  cursor: pointer;
+  user-select: none;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  transition: color 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.tag-chip:hover {
+  color: var(--brand-dark);
+  border-color: var(--brand);
+}
+
+.tag-chip.is-active {
+  font-weight: 500;
+  color: var(--brand-dark);
+  background: var(--brand-soft);
+  border-color: var(--brand);
+}
+
+.tag-chip:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 1px;
+}
+
+.tag-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  margin-left: 2px;
+  margin-right: -4px;
+  color: inherit;
+  cursor: pointer;
+  background: transparent;
+  border: none;
+  border-radius: 50%;
+  opacity: 0.65;
+}
+
+.tag-close:hover {
+  background: rgba(0, 0, 0, 0.08);
+  opacity: 1;
+}
+
+/* ---- 页面标题 ---- */
+
+.page-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+.page-header-main {
+  min-width: 0;
+}
+
+.page-title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--ink);
+}
+
+.page-subtitle {
+  margin-top: 4px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.page-header-extra {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 8px;
+}
+
+@media (max-width: 640px) {
+  .header-breadcrumb {
+    display: none;
+  }
+
+  .health-pill {
+    padding: 0 8px;
+  }
+
+  .user-name {
+    display: none;
+  }
+}

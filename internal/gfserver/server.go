@@ -14,6 +14,7 @@ import (
 	"io"
 	"log"
 	"net"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -157,6 +158,7 @@ func (s *Server) routes(srv *ghttp.Server) {
 	srv.BindHandler("POST:/api/v1/exec/:id/retry", s.handleRetryExec)
 	srv.BindHandler("GET:/api/v1/reports", s.handleListReports)
 	srv.BindHandler("GET:/api/v1/reports/:id", s.handleGetReport)
+	srv.BindHandler("DELETE:/api/v1/reports/:id", s.handleDeleteReport)
 	srv.BindHandler("GET:/api/v1/reports/:id/download", s.handleDownloadReport)
 	srv.BindHandler("GET:/api/v1/logs", s.handleLogs)
 	srv.BindHandler("GET:/api/v1/config", s.handleConfig)
@@ -662,16 +664,76 @@ func (s *Server) handleRetryExec(r *ghttp.Request) {
 
 // ---- 报告 ----
 
+// reportMatchesQuery 判断报告是否命中 q（小写子串匹配 filename / machine_id）。
+func reportMatchesQuery(rep server.Report, q string) bool {
+	if q == "" {
+		return true
+	}
+	return strings.Contains(strings.ToLower(rep.Filename), q) ||
+		strings.Contains(strings.ToLower(rep.MachineID), q)
+}
+
 func (s *Server) handleListReports(r *ghttp.Request) {
 	reports, err := s.store.ListReports()
 	if err != nil {
 		writeErr(r, 500, "查询报告失败："+err.Error())
 		return
 	}
-	for i := range reports {
-		reports[i].StoredPath = ""
+	q := strings.ToLower(strings.TrimSpace(r.Get("q").String()))
+	machineID := r.Get("machine_id").String()
+
+	filtered := make([]server.Report, 0, len(reports))
+	for _, rep := range reports {
+		if machineID != "" && rep.MachineID != machineID {
+			continue
+		}
+		if !reportMatchesQuery(rep, q) {
+			continue
+		}
+		// 列表项不返回 manifest 与归档路径；Manifest 为 nil 时由 omitempty 抑制。
+		rep.Manifest = nil
+		rep.StoredPath = ""
+		filtered = append(filtered, rep)
 	}
-	writeJSON(r, 200, map[string]any{"reports": reports})
+
+	page, size := parsePage(r, 10)
+	writeJSON(r, 200, map[string]any{
+		"reports":   pageSlice(filtered, page, size),
+		"total":     len(filtered),
+		"page":      page,
+		"page_size": size,
+	})
+}
+
+// handleDeleteReport 删除报告元数据并清理对应归档文件；DB 删除是权威结果，
+// 归档文件缺失忽略，其他删除错误仅记录 warning 日志不影响成功响应。
+func (s *Server) handleDeleteReport(r *ghttp.Request) {
+	id := r.Get("id").Int64()
+	report, err := s.store.GetReport(id)
+	if errors.Is(err, server.ErrNotFound) {
+		writeErr(r, 404, "报告不存在")
+		return
+	}
+	if err != nil {
+		writeErr(r, 500, "查询报告失败："+err.Error())
+		return
+	}
+	if err := s.store.DeleteReport(id); err != nil {
+		if errors.Is(err, server.ErrNotFound) {
+			writeErr(r, 404, "报告不存在")
+			return
+		}
+		writeErr(r, 500, "删除报告失败："+err.Error())
+		return
+	}
+	if report.StoredPath != "" {
+		if err := os.Remove(report.StoredPath); err != nil && !os.IsNotExist(err) {
+			// 不记录归档路径与底层错误文本，避免经 /api/v1/logs 泄漏内部路径。
+			s.logf("warning", "reports", "删除报告归档文件失败 #%d（%s）", id, report.Filename)
+		}
+	}
+	s.logf("success", "reports", "删除报告 #%d（%s）", id, report.Filename)
+	writeJSON(r, 200, map[string]any{"ok": true})
 }
 
 func (s *Server) handleGetReport(r *ghttp.Request) {

@@ -641,8 +641,8 @@ func (m appModel) handleToolStart(msg toolStartMsg) (tea.Model, tea.Cmd) {
 	return m.openTaskLog(f.tool, f.label, msg.taskID, screenTools, notice)
 }
 
-// updateTaskLog 处理任务日志页按键：Esc 先关闭确认（或禁止取消请求进行中离开），
-// 否则返回来源页面；其余按键交给任务日志页。
+// updateTaskLog 处理任务日志页按键：Esc 先关闭确认，否则返回来源页面；
+// 取消请求进行中（cancelBusy）也允许离开，迟到结果由 token 守卫丢弃；其余按键交给任务日志页。
 func (m appModel) updateTaskLog(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	p := m.taskLog
 	if p == nil {

@@ -201,3 +201,32 @@ func TestStressPrepSaveFailureAndExistingPlan(t *testing.T) {
 		t.Fatalf("已有计划视图不完整:\n%s", view)
 	}
 }
+
+func TestStressPrepHandleEscOnlyInInputMode(t *testing.T) {
+	p := newStressPrepPage(newTestConfig(t, &fakeBackend{})).(*stressPrepPage)
+
+	// 非输入态：不消费，交由上层返回交付流程。
+	if consumed, cmd := p.HandleEsc(); consumed || cmd != nil {
+		t.Fatalf("非输入态 Esc 不应消费, consumed=%v cmd=%v", consumed, cmd)
+	}
+
+	// 输入态：消费并清空输入/失焦/清错误，保留已编辑计划。
+	p, _ = prepRune(t, p, "l") // +60s: 1800 -> 1860
+	p, _ = prepRune(t, p, "e")
+	p.input.SetValue("abc")
+	p, _ = prepKey(t, p, tea.KeyMsg{Type: tea.KeyEnter}) // 非法输入产生 errMsg
+	if p.inputMode != "duration" || p.errMsg == "" {
+		t.Fatalf("非法输入应保持输入态并提示, mode=%q err=%q", p.inputMode, p.errMsg)
+	}
+
+	consumed, cmd := p.HandleEsc()
+	if !consumed || cmd != nil {
+		t.Fatalf("输入态 Esc 应消费且无命令, consumed=%v cmd=%v", consumed, cmd)
+	}
+	if p.inputMode != "" || p.input.Focused() || p.errMsg != "" {
+		t.Fatalf("Esc 应清空输入态/失焦/清错误: mode=%q focused=%v err=%q", p.inputMode, p.input.Focused(), p.errMsg)
+	}
+	if p.plan.Profile.Tools[0].Duration != 1860 {
+		t.Fatalf("取消输入后已编辑时长应保留为 1860，got %d", p.plan.Profile.Tools[0].Duration)
+	}
+}

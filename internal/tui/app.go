@@ -249,10 +249,11 @@ func (m appModel) completePhase(msg phaseCompleteMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// View 渲染当前界面：所有界面顶部都显示机器标识与当前 run。
+// View 渲染当前界面：所有界面顶部都显示机器标识与当前 run；
+// 主菜单在空间足够时额外展示 AISUAN 块字字标。
 func (m appModel) View() string {
-	top := renderTopBar(m.cfg, m.state)
 	if m.screen == screenPage && m.page != nil {
+		top := renderTopBar(m.cfg, m.state)
 		h := m.height - 5
 		if h < 5 {
 			h = 5
@@ -263,7 +264,7 @@ func (m appModel) View() string {
 		}
 		return view
 	}
-	return top + "\n" + renderMenuBody(m)
+	return renderMenuHeader(m) + "\n" + renderMenuBody(m)
 }
 
 // ---- 入口与命令 ----

@@ -1,0 +1,644 @@
+{
+  "schema_version": "1.0",
+  "device": {
+    "identity": "aisuan 9d259af7-e00e-d318-a73a-345a606f1530",
+    "hostname": "aisuan",
+    "os": "Ubuntu 24.04.5 LTS",
+    "collected_at": "2026-12-22T18:36:49+08:00"
+  },
+  "generated_at": "2026-12-23T11:01:53+08:00",
+  "items": [
+    {
+      "module": "cpu",
+      "field": "CPU 型号",
+      "value": "AMD Ryzen 9 9950X3D 16-Core Processor",
+      "unit": "",
+      "source": "real",
+      "status": "ok"
+    },
+    {
+      "module": "cpu",
+      "field": "CPU 插槽数",
+      "value": "1",
+      "unit": "",
+      "source": "real",
+      "status": "ok"
+    },
+    {
+      "module": "cpu",
+      "field": "CPU 总核心数",
+      "value": "16",
+      "unit": "",
+      "source": "real",
+      "status": "ok"
+    },
+    {
+      "module": "cpu",
+      "field": "CPU 总线程数",
+      "value": "32",
+      "unit": "",
+      "source": "real",
+      "status": "ok"
+    },
+    {
+      "module": "cpu",
+      "field": "CPU 最大频率(MHz)",
+      "value": "5752",
+      "unit": "",
+      "source": "real",
+      "status": "ok"
+    },
+    {
+      "module": "cpu",
+      "field": "CPU 厂商[0]",
+      "value": "Advanced Micro Devices, Inc.",
+      "unit": "",
+      "source": "real",
+      "status": "ok"
+    },
+    {
+      "module": "cpu",
+      "field": "CPU 单颗型号[0]",
+      "value": "AMD Ryzen 9 9950X3D 16-Core Processor",
+      "unit": "",
+      "source": "real",
+      "status": "ok"
+    },
+    {
+      "module": "memory",
+      "field": "内存总容量",
+      "value": "96 GB",
+      "unit": "GB",
+      "source": "real",
+      "status": "ok"
+    },
+    {
+      "module": "memory",
+      "field": "内存条数",
+      "value": "2",
+      "unit": "",
+      "source": "real",
+      "status": "ok"
+    },
+    {
+      "module": "memory",
+      "field": "内存厂商[0]",
+      "value": "",
+      "unit": "",
+      "source": "real",
+      "status": "unknown"
+    },
+    {
+      "module": "memory",
+      "field": "内存厂商[1]",
+      "value": "Unknown",
+      "unit": "",
+      "source": "real",
+      "status": "ok"
+    },
+    {
+      "module": "memory",
+      "field": "内存厂商[2]",
+      "value": "",
+      "unit": "",
+      "source": "real",
+      "status": "unknown"
+    },
+    {
+      "module": "memory",
+      "field": "内存厂商[3]",
+      "value": "Unknown",
+      "unit": "",
+      "source": "real",
+      "status": "ok"
+    },
+    {
+      "module": "memory",
+      "field": "内存料号[0]",
+      "value": "",
+      "unit": "",
+      "source": "real",
+      "status": "unknown"
+    },
+    {
+      "module": "memory",
+      "field": "内存料号[1]",
+      "value": "VAM5UH64C32DG-CVARWM",
+      "unit": "",
+      "source": "real",
+      "status": "ok"
+    },
+    {
+      "module": "memory",
+      "field": "内存料号[2]",
+      "value": "",
+      "unit": "",
+      "source": "real",
+      "status": "unknown"
+    },
+    {
+      "module": "memory",
+      "field": "内存料号[3]",
+      "value": "VAM5UH64C32DG-CVARWM",
+      "unit": "",
+      "source": "real",
+      "status": "ok"
+    },
+    {
+      "module": "memory",
+      "field": "内存容量[0]",
+      "value": "",
+      "unit": "",
+      "source": "real",
+      "status": "unknown"
+    },
+    {
+      "module": "memory",
+      "field": "内存容量[1]",
+      "value": "48 GB",
+      "unit": "GB",
+      "source": "real",
+      "status": "ok"
+    },
+    {
+      "module": "memory",
+      "field": "内存容量[2]",
+      "value": "",
+      "unit": "",
+      "source": "real",
+      "status": "unknown"
+    },
+    {
+      "module": "memory",
+      "field": "内存容量[3]",
+      "value": "48 GB",
+      "unit": "GB",
+      "source": "real",
+      "status": "ok"
+    },
+    {
+      "module": "memory",
+      "field": "内存类型[0]",
+      "value": "",
+      "unit": "",
+      "source": "real",
+      "status": "unknown"
+    },
+    {
+      "module": "memory",
+      "field": "内存类型[1]",
+      "value": "DDR5",
+      "unit": "",
+      "source": "real",
+      "status": "ok"
+    },
+    {
+      "module": "memory",
+      "field": "内存类型[2]",
+      "value": "",
+      "unit": "",
+      "source": "real",
+      "status": "unknown"
+    },
+    {
+      "module": "memory",
+      "field": "内存类型[3]",
+      "value": "DDR5",
+      "unit": "",
+      "source": "real",
+      "status": "ok"
+    },
+    {
+      "module": "memory",
+      "field": "内存速率[0]",
+      "value": "",
+      "unit": "",
+      "source": "real",
+      "status": "unknown"
+    },
+    {
+      "module": "memory",
+      "field": "内存速率[1]",
+      "value": "5600 MT/s",
+      "unit": "",
+      "source": "real",
+      "status": "ok"
+    },
+    {
+      "module": "memory",
+      "field": "内存速率[2]",
+      "value": "",
+      "unit": "",
+      "source": "real",
+      "status": "unknown"
+    },
+    {
+      "module": "memory",
+      "field": "内存速率[3]",
+      "value": "5600 MT/s",
+      "unit": "",
+      "source": "real",
+      "status": "ok"
+    },
+    {
+      "module": "memory",
+      "field": "内存序列号[0]",
+      "value": "",
+      "unit": "",
+      "source": "real",
+      "status": "unknown"
+    },
+    {
+      "module": "memory",
+      "field": "内存序列号[1]",
+      "value": "00000112",
+      "unit": "",
+      "source": "real",
+      "status": "ok"
+    },
+    {
+      "module": "memory",
+      "field": "内存序列号[2]",
+      "value": "",
+      "unit": "",
+      "source": "real",
+      "status": "unknown"
+    },
+    {
+      "module": "memory",
+      "field": "内存序列号[3]",
+      "value": "00000111",
+      "unit": "",
+      "source": "real",
+      "status": "ok"
+    },
+    {
+      "module": "disk",
+      "field": "硬盘名称[0]",
+      "value": "sda",
+      "unit": "",
+      "source": "real",
+      "status": "ok"
+    },
+    {
+      "module": "disk",
+      "field": "硬盘名称[1]",
+      "value": "sdb",
+      "unit": "",
+      "source": "real",
+      "status": "ok"
+    },
+    {
+      "module": "disk",
+      "field": "硬盘名称[2]",
+      "value": "nvme0n1",
+      "unit": "",
+      "source": "real",
+      "status": "ok"
+    },
+    {
+      "module": "disk",
+      "field": "硬盘名称[3]",
+      "value": "nvme1n1",
+      "unit": "",
+      "source": "real",
+      "status": "ok"
+    },
+    {
+      "module": "disk",
+      "field": "硬盘型号[0]",
+      "value": "SSD",
+      "unit": "",
+      "source": "real",
+      "status": "ok"
+    },
+    {
+      "module": "disk",
+      "field": "硬盘型号[1]",
+      "value": "SSD",
+      "unit": "",
+      "source": "real",
+      "status": "ok"
+    },
+    {
+      "module": "disk",
+      "field": "硬盘型号[2]",
+      "value": "ZHITAI TiPro9000 4TB",
+      "unit": "",
+      "source": "real",
+      "status": "ok"
+    },
+    {
+      "module": "disk",
+      "field": "硬盘型号[3]",
+      "value": "Lexar SSD NQ790 1TB",
+      "unit": "",
+      "source": "real",
+      "status": "ok"
+    },
+    {
+      "module": "disk",
+      "field": "硬盘序列号[0]",
+      "value": "S7HUNJOX10201103737#",
+      "unit": "",
+      "source": "real",
+      "status": "ok"
+    },
+    {
+      "module": "disk",
+      "field": "硬盘序列号[1]",
+      "value": "S7HUNJOX10205140733#",
+      "unit": "",
+      "source": "real",
+      "status": "ok"
+    },
+    {
+      "module": "disk",
+      "field": "硬盘序列号[2]",
+      "value": "ZTC84T0AB2551200FP",
+      "unit": "",
+      "source": "real",
+      "status": "ok"
+    },
+    {
+      "module": "disk",
+      "field": "硬盘序列号[3]",
+      "value": "QHJ282R013253P220Q",
+      "unit": "",
+      "source": "real",
+      "status": "ok"
+    },
+    {
+      "module": "disk",
+      "field": "硬盘容量[0]",
+      "value": "256.06 GB",
+      "unit": "B",
+      "source": "real",
+      "status": "ok"
+    },
+    {
+      "module": "disk",
+      "field": "硬盘容量[1]",
+      "value": "256.06 GB",
+      "unit": "B",
+      "source": "real",
+      "status": "ok"
+    },
+    {
+      "module": "disk",
+      "field": "硬盘容量[2]",
+      "value": "4.1 TB",
+      "unit": "B",
+      "source": "real",
+      "status": "ok"
+    },
+    {
+      "module": "disk",
+      "field": "硬盘容量[3]",
+      "value": "1 TB",
+      "unit": "B",
+      "source": "real",
+      "status": "ok"
+    },
+    {
+      "module": "disk",
+      "field": "硬盘接口[0]",
+      "value": "sata",
+      "unit": "",
+      "source": "real",
+      "status": "ok"
+    },
+    {
+      "module": "disk",
+      "field": "硬盘接口[1]",
+      "value": "sata",
+      "unit": "",
+      "source": "real",
+      "status": "ok"
+    },
+    {
+      "module": "disk",
+      "field": "硬盘接口[2]",
+      "value": "nvme",
+      "unit": "",
+      "source": "real",
+      "status": "ok"
+    },
+    {
+      "module": "disk",
+      "field": "硬盘接口[3]",
+      "value": "nvme",
+      "unit": "",
+      "source": "real",
+      "status": "ok"
+    },
+    {
+      "module": "disk",
+      "field": "硬盘固件[0]",
+      "value": "01A2",
+      "unit": "",
+      "source": "real",
+      "status": "ok"
+    },
+    {
+      "module": "disk",
+      "field": "硬盘固件[1]",
+      "value": "01A2",
+      "unit": "",
+      "source": "real",
+      "status": "ok"
+    },
+    {
+      "module": "disk",
+      "field": "硬盘固件[2]",
+      "value": "ZTA31002",
+      "unit": "",
+      "source": "real",
+      "status": "ok"
+    },
+    {
+      "module": "disk",
+      "field": "硬盘固件[3]",
+      "value": "22788",
+      "unit": "",
+      "source": "real",
+      "status": "ok"
+    },
+    {
+      "module": "gpu",
+      "field": "GPU 序号[0]",
+      "value": "0",
+      "unit": "",
+      "source": "real",
+      "status": "ok"
+    },
+    {
+      "module": "gpu",
+      "field": "GPU 型号[0]",
+      "value": "NVIDIA GeForce RTX 5060 Ti",
+      "unit": "",
+      "source": "real",
+      "status": "ok"
+    },
+    {
+      "module": "gpu",
+      "field": "GPU 序列号[0]",
+      "value": "0",
+      "unit": "",
+      "source": "real",
+      "status": "ok"
+    },
+    {
+      "module": "gpu",
+      "field": "GPU 总线地址[0]",
+      "value": "00000000:01:00.0",
+      "unit": "",
+      "source": "real",
+      "status": "ok"
+    },
+    {
+      "module": "gpu",
+      "field": "GPU 显存[0]",
+      "value": "16311 MiB",
+      "unit": "",
+      "source": "real",
+      "status": "ok"
+    },
+    {
+      "module": "gpu",
+      "field": "GPU 架构[0]",
+      "value": "Blackwell",
+      "unit": "",
+      "source": "real",
+      "status": "ok"
+    },
+    {
+      "module": "gpu",
+      "field": "GPU VBIOS[0]",
+      "value": "98.06.4E.40.88",
+      "unit": "",
+      "source": "real",
+      "status": "ok"
+    },
+    {
+      "module": "gpu",
+      "field": "GPU ECC 状态[0]",
+      "value": "N/A",
+      "unit": "",
+      "source": "real",
+      "status": "ok"
+    },
+    {
+      "module": "network",
+      "field": "智能网卡数量",
+      "value": "0",
+      "unit": "",
+      "source": "real",
+      "status": "ok"
+    },
+    {
+      "module": "network",
+      "field": "PCI 网卡型号[0]",
+      "value": "AQtion AQC107 NBase-T/IEEE 802.3an Ethernet Controller [Atlantic 10G]",
+      "unit": "",
+      "source": "real",
+      "status": "ok"
+    },
+    {
+      "module": "network",
+      "field": "PCI 网卡型号[1]",
+      "value": "Device",
+      "unit": "",
+      "source": "real",
+      "status": "ok"
+    },
+    {
+      "module": "network",
+      "field": "PCI 网卡永久 MAC[0]",
+      "value": "48:5f:08:4d:1f:0d",
+      "unit": "",
+      "source": "real",
+      "status": "ok"
+    },
+    {
+      "module": "network",
+      "field": "PCI 网卡永久 MAC[1]",
+      "value": "",
+      "unit": "",
+      "source": "real",
+      "status": "unknown"
+    },
+    {
+      "module": "oem",
+      "field": "服务器厂商",
+      "value": "Micro-Star International Co., Ltd.",
+      "unit": "",
+      "source": "real",
+      "status": "ok"
+    },
+    {
+      "module": "oem",
+      "field": "服务器型号",
+      "value": "MS-7E59",
+      "unit": "",
+      "source": "real",
+      "status": "ok"
+    },
+    {
+      "module": "oem",
+      "field": "服务器版本",
+      "value": "1.0",
+      "unit": "",
+      "source": "real",
+      "status": "ok"
+    },
+    {
+      "module": "oem",
+      "field": "整机序列号",
+      "value": "To be filled by O.E.M.",
+      "unit": "",
+      "source": "real",
+      "status": "ok"
+    },
+    {
+      "module": "oem",
+      "field": "主板型号",
+      "value": "MPG X870E EDGE TI WIFI (MS-7E59)",
+      "unit": "",
+      "source": "real",
+      "status": "ok"
+    },
+    {
+      "module": "oem",
+      "field": "主板序列号",
+      "value": "07E5910_P11B057522",
+      "unit": "",
+      "source": "real",
+      "status": "ok"
+    },
+    {
+      "module": "oem",
+      "field": "BIOS 厂商",
+      "value": "American Megatrends International, LLC.",
+      "unit": "",
+      "source": "real",
+      "status": "ok"
+    },
+    {
+      "module": "oem",
+      "field": "BIOS 版本",
+      "value": "1.A92",
+      "unit": "",
+      "source": "real",
+      "status": "ok"
+    },
+    {
+      "module": "oem",
+      "field": "BIOS 发布日期",
+      "value": "06/25/2026",
+      "unit": "",
+      "source": "real",
+      "status": "ok"
+    }
+  ]
+}

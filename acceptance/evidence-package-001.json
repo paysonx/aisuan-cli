@@ -1,0 +1,36 @@
+{
+  "dir": "/var/lib/aisuan/delivery/aisuan/001",
+  "pdf": "report.pdf",
+  "raw_logs": "raw",
+  "config_sheet": "config-sheet.json",
+  "anomalies": [
+    {
+      "module": "bmc",
+      "level": "error",
+      "message": "模块状态：失败（error）"
+    },
+    {
+      "module": "bmc",
+      "level": "warning",
+      "message": "ipmitool: Could not open device at /dev/ipmi0 or /dev/ipmi/0 or /dev/ipmidev/0: No such file or directory"
+    },
+    {
+      "module": "psu",
+      "level": "error",
+      "message": "模块状态：缺失（missing）"
+    },
+    {
+      "module": "raid",
+      "level": "error",
+      "message": "模块状态：缺失（missing）"
+    }
+  ],
+  "unverified": [
+    "温度保护触发后的实机停止闭环：温度/功耗采样与超温取消压测任务仅通过注入式测试验证，尚未在全部目标 GPU 机型上实机验证。",
+    "长时间压测稳定性：gpu-burn 等工具的 30 分钟/长时压测仅验证了命令编排与日志跟随，未完成全部机型的长时间真机验证。",
+    "NVRM Xid 捕获依赖内核 dmesg 权限与驱动日志格式，未在所有内核/驱动版本上实机验证。",
+    "BMC、RAID、电源（PSU）与智能网卡的部分带外/固件类字段依赖厂商工具输出格式，未在全部型号上实机枚举验证。",
+    "节点心跳上报（aisuan agent）与 Web 服务端真实网络链路未在目标生产内网环境验证。",
+    "mock 模式采集数据仅用于流程演练，未纳入本正式报告；所有配置单条目均来自 real 模式采集。"
+  ]
+}

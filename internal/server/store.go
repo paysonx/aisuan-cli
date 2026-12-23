@@ -338,6 +338,30 @@ func (s *Store) ListExecResults(machineID string, limit int) ([]ExecResult, erro
 	return out, rows.Err()
 }
 
+// ListAllExecResults 返回全局最近 limit 条执行历史（跨节点，最新在前），供演示版任务管理视图使用。
+func (s *Store) ListAllExecResults(limit int) ([]ExecResult, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	rows, err := s.db.Query(`SELECT id, machine_id, cmd, exit_code, stdout, stderr, duration_ms, created_at
+		FROM exec_results ORDER BY created_at DESC, id DESC LIMIT ?`, limit)
+	if err != nil {
+		return nil, fmt.Errorf("查询执行历史失败: %w", err)
+	}
+	defer rows.Close()
+	out := make([]ExecResult, 0)
+	for rows.Next() {
+		var r ExecResult
+		var created int64
+		if err := rows.Scan(&r.ID, &r.MachineID, &r.Cmd, &r.ExitCode, &r.Stdout, &r.Stderr, &r.DurationMs, &created); err != nil {
+			return nil, fmt.Errorf("扫描执行历史失败: %w", err)
+		}
+		r.CreatedAt = fromUnixNano(created)
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
 // SaveReport 写入报告归档元数据。
 func (s *Store) SaveReport(machineID, filename string, size int64, manifest []byte, storedPath string) (Report, error) {
 	if strings.TrimSpace(machineID) == "" {

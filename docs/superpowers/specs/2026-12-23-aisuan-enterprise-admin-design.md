@@ -60,7 +60,7 @@
 
 ## 5. 现状（改造起点）
 
-- `internal/gfserver/server.go`：常量 `onlineWindow=90s`、`version="demo-gf-0.1.0"`、`maxLogEntries=500`；`Server{store, cfg, mu, logs}`；路由：`POST /api/v1/beacon`、`GET /api/v1/{nodes,nodes/:id,exec,reports,reports/:id,reports/:id/download,logs,config,health}`；`writeJSON` 已用 `WriteHeader`；`nodeView` 含 `online`、`has_credentials` 等字段。
+- `internal/gfserver/server.go`：常量 `onlineWindow=90s`、`version="demo-gf-0.1.0"`、`maxLogEntries=500`；`Server{store, cfg, mu, logs}`；路由：`POST /api/v1/beacon`、`GET /api/v1/{nodes,nodes/:id,exec,reports,reports/:id,reports/:id/download,logs,config,health}`；`writeJSON` 已用 `WriteHeader`；`nodeView` 仅 `{server.Node, online}`（**没有** `has_credentials`，本轮新增）；`Server.cfg` 为普通 struct、读取无锁（本轮改为受锁保护的可变配置）。
 - `internal/gfserver/embed.go`：`//go:embed static`，遍历注册每个文件及 `/` → `index.html`；`contentTypeFor` 支持 `.html/.css/.js/.svg/.json/.png/.ico`。
 - `internal/gfserver/seed.go`：节点表为空时写 5 节点 + 4 执行 + 3 报告（全部时间戳为当前时间）。
 - `internal/server/store.go` 现有导出方法：`OpenStore`、`ListNodes`、`GetNode`、`UpsertNode`、`SaveCredentials/GetCredentials`、`SaveExecResult`、`ListExecResults`、`ListAllExecResults`、`SaveReport`、`ListReports`、`RecentReports`、`GetReport`、`DataDir/ReportsDir/Close`；表：`nodes`、`reports`、`ssh_credentials`、`exec_results`。
@@ -146,14 +146,15 @@ Hash 路由（`#/dashboard`、`#/nodes`、`#/exec`、`#/reports`、`#/logs`、`#
 
 ### 6.4 后端 API 契约
 
-统一：JSON 响应；错误 `{"error":"..."}` 与合适状态码（400/404/409/500/502/504）。所有列表端点校验 `page>=1`、`page_size∈[1,100]`（越界自动收敛或 400，统一取默认 10/日志 50）。
+统一：JSON 响应；错误 `{"error":"..."}` 与合适状态码（400/404/409/500/502/504）。所有列表端点：`page<1`/非数字 → 1；`page_size` 缺省 10（日志 50），`<1` → 默认，`>100` → 100；未知 `sort`/`status`/`level` 等枚举值回退默认；列表查询参数不返回 400。列表响应保留既有数组键并新增 `total`、`page`、`page_size`。行为变化：`GET /api/v1/reports` 列表项不再携带 `manifest`（详情端点仍携带）；`GET /api/v1/logs` 改为最新在前（仅本 demo 前端消费）。
 
 #### 既有端点（兼容扩展）
 - `POST /api/v1/beacon` — 不变。
 - `GET /api/v1/health` — 不变：`{"ok":true,"server_time":...}`。
 - `GET /api/v1/config` — 返回当前配置：`{listen, data_dir, online_window_s, exec_timeout_s, version, uptime_s, server_time}`（新增 `uptime_s`、`server_time`；`online_window_s`/`exec_timeout_s` 为动态当前值）。
+- `nodeView` 定义为 `server.Node` + `online` + `has_credentials`；`has_credentials` 仅表示 `store.GetCredentials(machine_id)` 是否存在，**不暴露**凭据用户名/认证方式/时间等明细（最小安全面）。
 - `GET /api/v1/nodes` — 新增查询参数 `q`、`status=all|online|offline`、`sort=last_seen_desc|last_seen_asc|machine_id_asc|machine_id_desc`、`page`、`page_size`；响应：`{"nodes":[nodeView...],"total":过滤后总数,"page":1,"page_size":10}`。过滤在 GoFrame 侧基于 `store.ListNodes()` 完成（demo 规模）。
-- `GET /api/v1/nodes/:id` — 保持 `nodeView + recent_reports(5, 不含 manifest) + recent_execs(10)`；新增 `report_count`、`exec_count`。
+- `GET /api/v1/nodes/:id` — `nodeView` + `recent_reports`（最多 5 条，不含 manifest、不需下载路径）+ `recent_execs`（最多 10 条）；字段名不变。`has_credentials` 用于详情抽屉"SSH 凭据：已登记/未登记"。
 - `GET /api/v1/exec` — 新增 `q`（命令/机器）、`status=all|success|failed`、`machine_id`、`sort=created_desc|created_asc|duration_desc|duration_asc`、`page`、`page_size`；响应：`{"results":[...],"total":N,"page":1,"page_size":10}`。数据取 `store.ListAllExecResults(1000)` 后在 GoFrame 侧过滤/排序/分页。
 - `GET /api/v1/reports` — 新增 `q`（文件名/机器）、`machine_id`、`page`、`page_size`；响应：`{"reports":[...不含 manifest...],"total":N,"page":1,"page_size":10}`；列表项不含 manifest（详情另取）。
 - `GET /api/v1/reports/:id` — 返回完整报告（含 manifest），404 语义不变。
@@ -172,8 +173,7 @@ Hash 路由（`#/dashboard`、`#/nodes`、`#/exec`、`#/reports`、`#/logs`、`#
     "os_distribution": [{"name": "Ubuntu 22.04.3 LTS", "count": 3}],
     "recent_execs": [ /* 最近 5 条 ExecResult */ ],
     "recent_reports": [ /* 最近 5 条 Report（不含 manifest） */ ],
-    "recent_logs": [ /* 最近 5 条 LogEntry */ ],
-    "recent_reports": [ ... ]
+    "recent_logs": [ /* 最近 5 条 LogEntry */ ]
   }
   ```
   - 趋势按**服务器本地时区日期**分桶，7 条（含今天；无数据日期补 0）；`success_rate` 保留一位小数，0 执行时为 0。
@@ -182,9 +182,9 @@ Hash 路由（`#/dashboard`、`#/nodes`、`#/exec`、`#/reports`、`#/logs`、`#
 - `DELETE /api/v1/nodes/:id` → 200 `{"ok":true}`；同时删除 `ssh_credentials` 中该 machine_id；`nodes` 不存在返回 404。历史 `exec_results` 与 `reports` 保留。
 - `GET /api/v1/exec/:id` → 单条 ExecResult；404。
 - `DELETE /api/v1/exec/:id` → 200 `{"ok":true}`；404。
-- `POST /api/v1/exec/:id/retry` → 取原 ExecResult 的 `machine_id`、`cmd`；查节点与 `GetCredentials`；无凭据 400 `该节点尚未登记 SSH 凭据，无法重跑`；无节点 404/400；用 `server.RealDialer{}`、`server.Target{MachineID,Host,Port:22,Username,Credentials}` 执行，超时取当前 `exec_timeout_s`；成功后 `SaveExecResult` 落库并返回新 ExecResult（200）；SSH 连接失败 502、命令执行失败 502、超时 504。**不修改原记录**。
+- `POST /api/v1/exec/:id/retry` → 取原 ExecResult 的 `machine_id`、`cmd`；查节点与 `GetCredentials`；无凭据 400 `该节点尚未登记 SSH 凭据，无法重跑`；原执行记录不存在 404；机器节点不存在 404 `节点不存在`；用 `server.RealDialer{}`、`server.Target{MachineID,Host,Port:22,Username,Credentials}`（与生产 `targetFor` 相同的首个 IP / 主机名回退）执行，超时取当前 `exec_timeout_s`；**退出码非零视为正常执行结果**（与 `internal/server/http.go` 的 `handleExec` 一致：`SSHConn.Exec` 对非零退出返回结果而非错误）→ `SaveExecResult` 落库并 200 返回新 ExecResult；仅 SSH 拨号/传输通道失败 502、执行通道返回错误 502、超时（`ErrExecTimeout`/`context.DeadlineExceeded`）504。**不修改原记录**，新记录成为列表中一条普通结果（含失败结果）。
 - `DELETE /api/v1/reports/:id` → 200 `{"ok":true}`；先 `GetReport` 取 `StoredPath`，删 DB 行；`StoredPath` 非空则 `os.Remove`（忽略不存在）；404 语义同上。
-- `PUT /api/v1/config` → 请求体 `{"online_window_s":90,"exec_timeout_s":60}`（两字段均可选，缺省保留当前值）；校验 `online_window_s ∈ [10,3600]`、`exec_timeout_s ∈ [5,3600]`，失败 400 中文错误（如 `在线判定窗口必须在 10–3600 秒之间`）；持久化到 `settings` 表；返回与 `GET /api/v1/config` 相同结构。保存后在线判定与重跑超时即时生效（需线程安全读取，如 `sync.RWMutex` 或原子变量）。
+- `PUT /api/v1/config` → 请求体 `{"online_window_s":90,"exec_timeout_s":60}`（用指针字段区分缺省：缺失字段保留当前值；显式 `0`/负数视为越界）；校验 `online_window_s ∈ [10,3600]`、`exec_timeout_s ∈ [5,3600]`，失败 400 中文错误（如 `在线判定窗口必须在 10–3600 秒之间`）；持久化到 `settings` 表；返回与 `GET /api/v1/config` 相同结构。保存后在线判定与重跑超时即时生效（`sync.RWMutex` 保护配置读写）。
 
 ### 6.5 Store 增量（`internal/server/store.go`）
 

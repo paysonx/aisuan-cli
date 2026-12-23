@@ -27,6 +27,9 @@ const (
 // ErrNoRun 表示该机器尚不存在任何交付运行目录。
 var ErrNoRun = errors.New("该机器尚未创建交付运行目录")
 
+// ErrRunNotFound 表示 --run 指定的运行目录不存在。
+var ErrRunNotFound = errors.New("指定的运行目录不存在")
+
 // sanitizeID 清洗用于路径的标识：只保留字母、数字、点、下划线与连字符。
 func sanitizeID(id string) string {
 	id = strings.TrimSpace(id)
@@ -145,6 +148,45 @@ func LatestRun(root, machineID string) (string, error) {
 		}
 	}
 	return filepath.Join(base, fmt.Sprintf("%03d", max)), nil
+}
+
+// ResolveRun 解析用户指定的运行目录：
+//   - 空串：返回最近一次运行目录（见 LatestRun）；
+//   - 纯数字（如 "2"、"002"）：返回该机器下对应编号的运行目录；
+//   - 已存在的目录路径：直接使用；
+//   - 相对名称（如 "002" 已由数字分支覆盖，其他名称按 base/<name> 查找）。
+//
+// 均要求目标目录真实存在，否则返回包装 ErrRunNotFound 的错误。
+func ResolveRun(root, machineID, spec string) (string, error) {
+	spec = strings.TrimSpace(spec)
+	if spec == "" {
+		return LatestRun(root, machineID)
+	}
+	if filepath.IsAbs(spec) {
+		info, err := os.Stat(spec)
+		if err != nil || !info.IsDir() {
+			return "", fmt.Errorf("运行目录 %q 不存在或不是目录: %w", spec, ErrRunNotFound)
+		}
+		return filepath.Clean(spec), nil
+	}
+	base := DeliveryBase(root, machineID)
+	if n, err := strconv.Atoi(spec); err == nil {
+		if n <= 0 {
+			return "", fmt.Errorf("运行编号 %q 无效（必须为正整数）: %w", spec, ErrRunNotFound)
+		}
+		dir := filepath.Join(base, fmt.Sprintf("%03d", n))
+		if info, serr := os.Stat(dir); serr == nil && info.IsDir() {
+			return dir, nil
+		}
+		return "", fmt.Errorf("运行编号 %q 不存在: %w", spec, ErrRunNotFound)
+	}
+	if name := sanitizeID(spec); name == spec {
+		dir := filepath.Join(base, name)
+		if info, serr := os.Stat(dir); serr == nil && info.IsDir() {
+			return dir, nil
+		}
+	}
+	return "", fmt.Errorf("无法定位运行目录 %q: %w", spec, ErrRunNotFound)
 }
 
 // CollectDir 返回 run 目录下指定采集阶段的路径；stage 只允许 collect-1/collect-2。

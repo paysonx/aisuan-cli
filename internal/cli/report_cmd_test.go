@@ -579,3 +579,54 @@ func TestStressProgressDetail(t *testing.T) {
 		t.Errorf("空进度 = %q, want %q", got, "计划 P")
 	}
 }
+
+func TestReportRunFlagSelectsHistoricalRun(t *testing.T) {
+	rt := testRuntime(t)
+	const machine = "node-report-runflag"
+	r1, err := delivery.NewRunDir(rt.Store.Root(), machine)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r2, err := delivery.NewRunDir(rt.Store.Root(), machine)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rep := reportSampleReport()
+	reportWriteCollect1(t, r1, rep)
+	reportWriteCollect1(t, r2, rep)
+
+	// 指定历史 run 001：输出必须落在 001，002 不得生成报告。
+	code, out := runWithRuntime(rt, "--machine-id", machine, "report", "--run", "1")
+	if code != 0 {
+		t.Fatalf("report --run 1 失败（code=%d）:\n%s", code, out)
+	}
+	if _, err := os.Stat(filepath.Join(r1, "report.pdf")); err != nil {
+		t.Errorf("--run 1 应在 001 生成 report.pdf: %v", err)
+	}
+	for _, name := range []string{"report.pdf", "config-sheet.json", "evidence-package.json"} {
+		if _, err := os.Stat(filepath.Join(r2, name)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("--run 1 不应在最新 run 002 生成 %s", name)
+		}
+	}
+	if !strings.Contains(out, r1) {
+		t.Errorf("输出应说明使用了运行目录 %s:\n%s", r1, out)
+	}
+
+	// 默认（无 --run）仍取最近一次 run 002。
+	code, out = runWithRuntime(rt, "--machine-id", machine, "report")
+	if code != 0 {
+		t.Fatalf("report 默认失败（code=%d）:\n%s", code, out)
+	}
+	if _, err := os.Stat(filepath.Join(r2, "report.pdf")); err != nil {
+		t.Errorf("默认应在 002 生成 report.pdf: %v", err)
+	}
+
+	// 不存在的 run 编号应明确报错。
+	code, out = runWithRuntime(rt, "--machine-id", machine, "report", "--run", "999")
+	if code == 0 {
+		t.Fatalf("--run 999 应失败:\n%s", out)
+	}
+	if !strings.Contains(out, "定位指定运行目录失败") || !strings.Contains(out, "999") {
+		t.Errorf("错误信息应包含定位失败与编号:\n%s", out)
+	}
+}

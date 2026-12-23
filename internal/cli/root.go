@@ -34,6 +34,7 @@ type rootOpts struct {
 	mock, json, verbose, noPager bool
 	output, config               string
 	machineID                    string
+	run                          string
 
 	cpu, memory, disk, network, gpu, bmc, raid, oem, psu, all bool
 }

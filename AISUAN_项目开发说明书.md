@@ -406,7 +406,8 @@ aisuan stress-prep                       # Z3 选择压测预设与温度保护
 aisuan gpu stress --plan                 # Z4 按压测计划执行（温度监控+超温停测+Xid）
 aisuan second-collect                    # Z5 GPU 二次采集并与首次对比
 aisuan review                            # Z5 录入人工结论（通过/不通过/暂缓）
-aisuan report                            # Z6 六章 PDF + 证据包
+aisuan report                            # Z6 六章 PDF + 证据包（默认最近一次运行）
+aisuan report --run 2                    # 指定历史运行编号 001/002/... 或运行目录绝对路径重新生成报告
 aisuan agent --server http://10.0.0.1:8080   # 节点心跳上报
 aisuan tui                               # 交互式六分区界面
 ```

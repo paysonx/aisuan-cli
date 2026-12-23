@@ -23,17 +23,21 @@ import (
 
 // newReportCmd 构建 `aisuan report` 子命令：Z6 生成实测配置单、六章 PDF、证据包清单并打包。
 func newReportCmd(out io.Writer, opts *rootOpts, rt *runtime) *cobra.Command {
-	return &cobra.Command{
+	var runSpec string
+	cmd := &cobra.Command{
 		Use:   "report",
 		Short: "生成正式交付报告：配置单、六章 PDF 与证据包",
-		Long: "读取最近一次运行目录的 collect-1/report.json（仅接受 real 模式采集报告，拒绝 mock），\n" +
+		Long: "读取指定运行目录（--run，默认最近一次运行）的 collect-1/report.json（仅接受 real 模式采集报告，拒绝 mock），\n" +
 			"按规则表提取实测配置单 config-sheet.json，归集异常与未实机验证声明，渲染六章中文 PDF（report.pdf），\n" +
 			"写出 evidence-package.json 并打包 evidence-package.tar.gz，最后把 Z6 生成报告分区标记为已完成。",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			opts.run = runSpec
 			return runReport(out, opts, rt)
 		},
 	}
+	cmd.Flags().StringVar(&runSpec, "run", "", "指定运行编号或运行目录绝对路径（如 2、002 或 /路径/002；默认最近一次运行）")
+	return cmd
 }
 
 // reportStressArtifacts 汇总压测计划与压测产物（plan、温度 CSV、Xid、日志摘要）。
@@ -57,10 +61,13 @@ func runReport(out io.Writer, opts *rootOpts, rt *runtime) error {
 	}
 	root := rt.Store.Root()
 	id := machineID(opts)
-	runDir, err := delivery.LatestRun(root, id)
+	runDir, err := delivery.ResolveRun(root, id, opts.run)
 	if err != nil {
 		if errors.Is(err, delivery.ErrNoRun) {
 			return &exitError{code: contract.ExitError, msg: "未找到交付运行目录，请先运行 `aisuan collect` 或 `aisuan precheck`"}
+		}
+		if errors.Is(err, delivery.ErrRunNotFound) {
+			return &exitError{code: contract.ExitError, msg: fmt.Sprintf("定位指定运行目录失败: %v", err)}
 		}
 		return &exitError{code: contract.ExitError, msg: fmt.Sprintf("定位最近运行目录失败: %v", err)}
 	}

@@ -214,3 +214,64 @@ func TestPackageEvidenceRejectsIncompleteDir(t *testing.T) {
 		t.Error("缺少报告文件时 PackageEvidence 应报错")
 	}
 }
+
+func TestResolveRunEmptyFallsBackToLatest(t *testing.T) {
+	root := t.TempDir()
+	if _, err := ResolveRun(root, "node-01", ""); !errors.Is(err, ErrNoRun) {
+		t.Fatalf("空 spec 且无 run 应返回 ErrNoRun，got %v", err)
+	}
+	if _, err := NewRunDir(root, "node-01"); err != nil {
+		t.Fatal(err)
+	}
+	r2, err := NewRunDir(root, "node-01")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := ResolveRun(root, "node-01", "")
+	if err != nil || got != r2 {
+		t.Fatalf("ResolveRun(空) = %q, %v; want latest %q", got, err, r2)
+	}
+}
+
+func TestResolveRunByNumberNameAndPath(t *testing.T) {
+	root := t.TempDir()
+	r1, err := NewRunDir(root, "node-01")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r2, err := NewRunDir(root, "node-01")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, spec := range []string{"1", "001", "01", r1} {
+		got, err := ResolveRun(root, "node-01", spec)
+		if err != nil || got != r1 {
+			t.Errorf("ResolveRun(%q) = %q, %v; want %q", spec, got, err, r1)
+		}
+	}
+	if got, err := ResolveRun(root, "node-01", "2"); err != nil || got != r2 {
+		t.Errorf("ResolveRun(2) = %q, %v; want %q", got, err, r2)
+	}
+}
+
+func TestResolveRunRejectsMissingOrInvalid(t *testing.T) {
+	root := t.TempDir()
+	r1, err := NewRunDir(root, "node-01")
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(root, "not-a-dir")
+	if err := os.WriteFile(file, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cases := []string{"999", "0", "-1", "abc", file, filepath.Join(root, "missing-run"), "../node-01"}
+	for _, spec := range cases {
+		got, err := ResolveRun(root, "node-01", spec)
+		if !errors.Is(err, ErrRunNotFound) {
+			t.Errorf("ResolveRun(%q) = %q, %v; want ErrRunNotFound", spec, got, err)
+		}
+	}
+	if got, err := ResolveRun(root, "node-01", "1"); err != nil || got != r1 {
+		t.Errorf("合法编号解析被误伤: %q, %v", got, err)
+	}
+}

@@ -467,7 +467,11 @@ func (d *pageDoc) rule() {
 }
 
 func (d *pageDoc) chapter(title string) {
-	d.ensure(58)
+	// 每章自动从新页开始（若调用方已换到页首则不重复分页），
+	// 让章节标题始终与后续正文同页，避免标题落在页底而正文被挤到下一页。
+	if d.y > 56 {
+		d.newPage()
+	}
 	d.gp.SetFillColor(255, 255, 255)
 	d.blank(10)
 	d.line(title, 18, colTitle)
@@ -475,7 +479,8 @@ func (d *pageDoc) chapter(title string) {
 }
 
 func (d *pageDoc) subHeading(title string) {
-	d.ensure(34)
+	// 标题至少与后续的数行正文/表格首屏同页，避免小标题孤悬页底。
+	d.ensure(78)
 	d.blank(4)
 	d.line(title, 12.5, colAccent)
 }
@@ -484,6 +489,11 @@ func (d *pageDoc) subHeading(title string) {
 // 内容在列内水平居中；行间画浅灰分隔线；行放不下时换页并重画表头。
 // widths 为各列比例（自动归一化到版心宽）。
 func (d *pageDoc) table(cols []string, widths []float64, rows [][]string, size float64) {
+	d.tableWithRowColor(cols, widths, rows, size, nil)
+}
+
+// tableWithRowColor 与 table 相同，另可按行指定文字颜色（用于对比表的差异行标红）。
+func (d *pageDoc) tableWithRowColor(cols []string, widths []float64, rows [][]string, size float64, rowColor func(row int) rgb) {
 	if d.err != nil || len(cols) == 0 {
 		return
 	}
@@ -536,7 +546,7 @@ func (d *pageDoc) table(cols []string, widths []float64, rows [][]string, size f
 	// 表头与首行必须先检查剩余空间，避免表头孤悬页底空白区。
 	d.ensure(headerH + lineH + 10)
 	drawHeader()
-	for _, row := range rows {
+	for ri, row := range rows {
 		cells := make([][]string, len(cols))
 		maxLines := 1
 		for i := range cols {
@@ -562,13 +572,17 @@ func (d *pageDoc) table(cols []string, widths []float64, rows [][]string, size f
 			return
 		}
 		rowTop := d.y + 5
+		cellColor := colBody
+		if rowColor != nil {
+			cellColor = rowColor(ri)
+		}
 		for i := range cols {
 			// 同一行内各单元格按最大行数垂直居中：单行值不会贴在多行行的顶部。
 			cellTop := rowTop + float64(maxLines-len(cells[i]))*lineH/2
 			for j, ln := range cells[i] {
 				d.y = cellTop + float64(j)*lineH
 				tx := centeredTextX(xs[i], colW[i], d.measureWidth(ln, size))
-				d.writeAtX(tx, ln, size, colBody)
+				d.writeAtX(tx, ln, size, cellColor)
 				if d.err != nil {
 					return
 				}
@@ -779,7 +793,7 @@ func (d *pageDoc) renderStress(in ReportInput) {
 
 func (d *pageDoc) renderCompare(in ReportInput) {
 	d.chapter("第四章 压测前后对比")
-	d.line("首次采集（collect-1）与二次采集（collect-2，压测后）GPU 字段对比；值不同自动标注“差异”。", 10.5, colMuted)
+	d.line("首次采集（collect-1）与二次采集（collect-2，压测后）的主要 GPU 信息对比；值不同自动标红并标注“差异”。", 10.5, colMuted)
 	if strings.TrimSpace(in.CompareNote) != "" {
 		d.line(in.CompareNote, 10.5, colBody)
 	}
@@ -788,19 +802,30 @@ func (d *pageDoc) renderCompare(in ReportInput) {
 		return
 	}
 	d.blank(4)
-	d.line("字段 | 首次采集 | 二次采集 | 标记", 10.5, colAccent)
-	d.rule()
+	rows := make([][]string, 0, len(in.CompareRows))
 	for _, row := range in.CompareRows {
-		first := defaultText(row.First, "-")
-		second := defaultText(row.Second, "-")
-		mark := ""
-		col := colBody
+		mark := "一致"
 		if row.Diff {
 			mark = "差异"
-			col = colRed
 		}
-		d.line(fmt.Sprintf("%s | %s | %s | %s", row.Field, first, second, mark), 9.5, col)
+		rows = append(rows, []string{
+			defaultText(row.Field, "-"),
+			defaultText(row.First, "-"),
+			defaultText(row.Second, "-"),
+			mark,
+		})
 	}
+	d.tableWithRowColor(
+		[]string{"GPU 字段", "首次采集（压测前）", "二次采集（压测后）", "标记"},
+		[]float64{0.34, 0.24, 0.24, 0.18},
+		rows, 8.5,
+		func(i int) rgb {
+			if i >= 0 && i < len(in.CompareRows) && in.CompareRows[i].Diff {
+				return colRed
+			}
+			return colBody
+		},
+	)
 }
 
 func (d *pageDoc) renderAnomalies(in ReportInput) {

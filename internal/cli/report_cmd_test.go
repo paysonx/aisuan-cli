@@ -15,6 +15,7 @@ import (
 	"aisuan/internal/contract"
 	"aisuan/internal/delivery"
 	"aisuan/internal/flow"
+	"aisuan/internal/pdf"
 )
 
 // reportSampleReport 构造一份包含真实模式、多模块与异常状态的采集报告。
@@ -628,5 +629,56 @@ func TestReportRunFlagSelectsHistoricalRun(t *testing.T) {
 	}
 	if !strings.Contains(out, "定位指定运行目录失败") || !strings.Contains(out, "999") {
 		t.Errorf("错误信息应包含定位失败与编号:\n%s", out)
+	}
+}
+
+func TestReportCompareRunsFiltersToUsefulGPUInfo(t *testing.T) {
+	rt := testRuntime(t)
+	id := "node-report-compare-filter"
+	run, err := delivery.NewRunDir(rt.Store.Root(), id)
+	if err != nil {
+		t.Fatalf("NewRunDir error = %v", err)
+	}
+	build := func(temp, power, topology string) *contract.Report {
+		rep := reportSampleReport()
+		gpu := rep.Modules["gpu"]
+		gpu.Data["nvlink_topology"] = contract.NewMeasurement(topology, "", "nvidia-smi", contract.StatusOK, "")
+		gpu.Data["p2p_pcie"] = contract.NewMeasurement("\x1b[4mGPU0\tX\x1b[0m", "", "nvidia-smi", contract.StatusOK, "")
+		gpus := gpu.Data["gpus"].([]contract.Record)
+		gpus[0]["temperature"] = contract.NewMeasurement(temp, "C", "nvidia-smi", contract.StatusOK, "")
+		gpus[0]["power"] = contract.NewMeasurement(power, "W", "nvidia-smi", contract.StatusOK, "")
+		gpus[0]["ecc_mode_current"] = contract.NewMeasurement("N/A", "", "nvidia-smi", contract.StatusOK, "")
+		return rep
+	}
+	second := build("41", "9.2", "\x1b[4mchanged topology\x1b[0m")
+	if err := delivery.WriteJSON(filepath.Join(delivery.CollectDir(run, delivery.StageCollect2), "report.json"), second); err != nil {
+		t.Fatalf("写 collect-2/report.json 失败: %v", err)
+	}
+	rows, note, err := reportCompareRuns(run, build("35", "9.2", "GPU0\tX"))
+	if err != nil {
+		t.Fatalf("reportCompareRuns error = %v", err)
+	}
+	byField := map[string]pdf.CompareRow{}
+	for _, row := range rows {
+		byField[row.Field] = row
+		if strings.Contains(row.First, "\x1b") || strings.Contains(row.Second, "\x1b") {
+			t.Errorf("对比值仍含 ANSI: %+v", row)
+		}
+	}
+	for _, excluded := range []string{"nvlink_topology", "p2p_pcie", "gpus[0].ecc_mode_current"} {
+		if _, ok := byField[excluded]; ok {
+			t.Errorf("不应保留无有效值/拓扑原始字段 %q: %+v", excluded, rows)
+		}
+	}
+	tempRow, ok := byField["gpus[0].temperature"]
+	if !ok || !tempRow.Diff {
+		t.Errorf("温度变化应被保留并标为差异: %+v", rows)
+	}
+	powerRow, ok := byField["gpus[0].power"]
+	if !ok || powerRow.Diff {
+		t.Errorf("功耗未变化应被保留且不标差异: %+v", rows)
+	}
+	if !strings.Contains(note, "共 1 项字段差异") || !strings.Contains(note, "已略去") {
+		t.Errorf("对比说明 = %q", note)
 	}
 }

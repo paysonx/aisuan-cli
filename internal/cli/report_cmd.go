@@ -487,16 +487,62 @@ func reportCompareRuns(runDir string, first *contract.Report) ([]pdf.CompareRow,
 	secondMod = second.Modules["gpu"]
 	gpuRows := CompareGPUModules(firstMod, secondMod)
 	rows := make([]pdf.CompareRow, 0, len(gpuRows))
-	diffs := 0
+	diffs, omitted := 0, 0
 	for _, r := range gpuRows {
-		if r.Diff {
+		if reportCompareFieldIsTopologyRaw(r.Field) {
+			omitted++
+			continue
+		}
+		firstValue := reportCompareDisplayValue(r.First)
+		secondValue := reportCompareDisplayValue(r.Second)
+		if !reportCompareValueUseful(firstValue) && !reportCompareValueUseful(secondValue) {
+			omitted++
+			continue
+		}
+		diff := firstValue != secondValue
+		if diff {
 			diffs++
 		}
-		rows = append(rows, pdf.CompareRow{Field: r.Field, First: r.First, Second: r.Second, Diff: r.Diff})
+		rows = append(rows, pdf.CompareRow{Field: r.Field, First: firstValue, Second: secondValue, Diff: diff})
 	}
 	note := "二次采集 GPU 数据与首次一致，无差异标记。"
 	if diffs > 0 {
-		note = fmt.Sprintf("共 %d 项字段差异（已标红标注“差异”）。", diffs)
+		note = fmt.Sprintf("共 %d 项字段差异（已标红并标注“差异”）。", diffs)
+	}
+	if omitted > 0 {
+		note += fmt.Sprintf(" 已略去 %d 项无有效实测值或非主要 GPU 信息的字段（如 N/A、拓扑原始输出）。", omitted)
 	}
 	return rows, note, nil
+}
+
+// reportCompareFieldIsTopologyRaw 判断对比字段是否为 nvidia 拓扑命令的原始输出；
+// 这类内容是多行矩阵文本，不属于第四章要对比的主要 GPU 信息。
+func reportCompareFieldIsTopologyRaw(field string) bool {
+	base := field
+	if i := strings.LastIndex(base, "."); i >= 0 {
+		base = base[i+1:]
+	}
+	switch base {
+	case "nvlink_topology", "p2p_nvlink", "p2p_pcie":
+		return true
+	}
+	return false
+}
+
+// reportCompareDisplayValue 去掉 ANSI 控制序列并把换行/制表符压成单空格，便于表格展示。
+func reportCompareDisplayValue(s string) string {
+	return strings.Join(strings.Fields(stripANSI(s)), " ")
+}
+
+// reportCompareValueUseful 判断对比值是否是有效实测内容；N/A 与状态占位不进入主要 GPU 对比表。
+func reportCompareValueUseful(s string) bool {
+	trimmed := strings.TrimSpace(s)
+	if trimmed == "" {
+		return false
+	}
+	switch strings.ToLower(trimmed) {
+	case "n/a", "na", "-", "unsupported", "(unsupported)", "(unknown)", "(missing)", "(error)", "(no_device)", "（无可信值）":
+		return false
+	}
+	return true
 }

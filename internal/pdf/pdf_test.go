@@ -283,3 +283,40 @@ func TestCenteredTextX(t *testing.T) {
 		t.Errorf("居中坐标 = %.1f，期望 110", got)
 	}
 }
+
+func TestChapterAlwaysStartsAtTopOfFreshPage(t *testing.T) {
+	d, err := newPageDoc()
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.chapter("第一章 封面")
+	d.line("封面正文", 10.5, colBody)
+	if got := d.gp.GetNumberOfPages(); got != 1 {
+		t.Fatalf("封面应留在第 1 页，得到 %d 页", got)
+	}
+	d.chapter("第二章 硬件清单")
+	if got := d.gp.GetNumberOfPages(); got != 2 {
+		t.Fatalf("第二章应另起新页，得到 %d 页", got)
+	}
+	d.line("硬件正文", 10.5, colBody)
+	d.chapter("第三章 压测结果")
+	if got := d.gp.GetNumberOfPages(); got != 3 {
+		t.Fatalf("第三章应另起新页，得到 %d 页", got)
+	}
+}
+
+func TestRenderCompareUsesTableAndMarksRows(t *testing.T) {
+	d, err := newPageDoc()
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := fullInput()
+	d.renderCompare(in)
+	if d.err != nil {
+		t.Fatalf("renderCompare error = %v", d.err)
+	}
+	// 表格化后内容应正常渲染且不触发错误；差异行与一致行都通过颜色回调处理。
+	if len(in.CompareRows) != 2 {
+		t.Fatalf("测试输入应含一致/差异两行")
+	}
+}

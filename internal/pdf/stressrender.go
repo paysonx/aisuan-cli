@@ -37,7 +37,8 @@ func (d *pageDoc) renderStressToolReports(in ReportInput) {
 }
 
 func (d *pageDoc) stressBlockTitle(title string) {
-	d.ensure(24)
+	// 留出后续表格首屏高度，避免区块标题孤悬页底。
+	d.ensure(68)
 	d.blank(2)
 	d.line(title, 11, colAccent)
 }

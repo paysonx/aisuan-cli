@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math"
 	"net"
 	"os"
 	"sort"
@@ -164,6 +165,7 @@ func (s *Server) routes(srv *ghttp.Server) {
 	srv.BindHandler("GET:/api/v1/config", s.handleConfig)
 	srv.BindHandler("PUT:/api/v1/config", s.handleUpdateConfig)
 	srv.BindHandler("GET:/api/v1/health", s.handleHealth)
+	srv.BindHandler("GET:/api/v1/dashboard", s.handleDashboard)
 	registerStatic(srv)
 }
 
@@ -766,6 +768,188 @@ func (s *Server) handleDownloadReport(r *ghttp.Request) {
 		return
 	}
 	r.Response.ServeFileDownload(report.StoredPath, report.Filename)
+}
+
+// ---- 仪表盘聚合 ----
+
+// dashboardResponse 是 GET /api/v1/dashboard 的聚合响应，全部数据来自真实 Store 与运行时状态。
+type dashboardResponse struct {
+	GeneratedAt    time.Time           `json:"generated_at"`
+	Nodes          dashboardNodes      `json:"nodes"`
+	Execs          dashboardExecs      `json:"execs"`
+	Reports        dashboardReports    `json:"reports"`
+	Trend          []trendPoint        `json:"trend"`
+	OsDistribution []osDistItem        `json:"os_distribution"`
+	RecentExecs    []server.ExecResult `json:"recent_execs"`
+	RecentReports  []server.Report     `json:"recent_reports"`
+	RecentLogs     []LogEntry          `json:"recent_logs"`
+}
+
+type dashboardNodes struct {
+	Total      int     `json:"total"`
+	Online     int     `json:"online"`
+	Offline    int     `json:"offline"`
+	OnlineRate float64 `json:"online_rate"`
+}
+
+type dashboardExecs struct {
+	Total       int     `json:"total"`
+	Success     int     `json:"success"`
+	Failed      int     `json:"failed"`
+	SuccessRate float64 `json:"success_rate"`
+}
+
+type dashboardReports struct {
+	Total     int   `json:"total"`
+	TotalSize int64 `json:"total_size"`
+}
+
+type trendPoint struct {
+	Date        string  `json:"date"`
+	Execs       int     `json:"execs"`
+	Success     int     `json:"success"`
+	Failed      int     `json:"failed"`
+	SuccessRate float64 `json:"success_rate"`
+}
+
+type osDistItem struct {
+	Name  string `json:"name"`
+	Count int    `json:"count"`
+}
+
+// round1 将数值四舍五入保留一位小数（用于百分比指标）。
+func round1(x float64) float64 {
+	return math.Round(x*10) / 10
+}
+
+// rate 返回 part/total 的百分比（0–100，保留一位小数）；空分母返回 0。
+func rate(part, total int) float64 {
+	if total == 0 {
+		return 0
+	}
+	return round1(float64(part) / float64(total) * 100)
+}
+
+// handleDashboard 聚合节点在线情况、执行成败、报告体量、近 7 天趋势、OS 分布与最新动态。
+func (s *Server) handleDashboard(r *ghttp.Request) {
+	now := s.now()
+
+	nodes, err := s.store.ListNodes()
+	if err != nil {
+		writeErr(r, 500, "查询节点列表失败："+err.Error())
+		return
+	}
+	execs, err := s.store.ListAllExecResults(1000)
+	if err != nil {
+		writeErr(r, 500, "查询执行历史失败："+err.Error())
+		return
+	}
+	reports, err := s.store.ListReports()
+	if err != nil {
+		writeErr(r, 500, "查询报告失败："+err.Error())
+		return
+	}
+
+	nodeAgg := dashboardNodes{Total: len(nodes)}
+	for _, n := range nodes {
+		if s.online(n.LastSeen) {
+			nodeAgg.Online++
+		}
+	}
+	nodeAgg.Offline = nodeAgg.Total - nodeAgg.Online
+	nodeAgg.OnlineRate = rate(nodeAgg.Online, nodeAgg.Total)
+
+	execAgg := dashboardExecs{Total: len(execs)}
+	for _, e := range execs {
+		if e.ExitCode == 0 {
+			execAgg.Success++
+		} else {
+			execAgg.Failed++
+		}
+	}
+	execAgg.SuccessRate = rate(execAgg.Success, execAgg.Total)
+
+	reportAgg := dashboardReports{Total: len(reports)}
+	for _, rep := range reports {
+		reportAgg.TotalSize += rep.Size
+	}
+
+	// 近 7 天趋势：按 now 所在时区的自然日分桶（今天往前 6 天，固定 7 项）。
+	loc := now.Location()
+	trend := make([]trendPoint, 7)
+	dayIndex := make(map[string]int, 7)
+	for i := 0; i < 7; i++ {
+		date := now.AddDate(0, 0, i-6).Format("2006-01-02")
+		trend[i] = trendPoint{Date: date}
+		dayIndex[date] = i
+	}
+	for _, e := range execs {
+		i, ok := dayIndex[e.CreatedAt.In(loc).Format("2006-01-02")]
+		if !ok {
+			continue // 7 天之外的执行只计入总数，不计入趋势
+		}
+		trend[i].Execs++
+		if e.ExitCode == 0 {
+			trend[i].Success++
+		} else {
+			trend[i].Failed++
+		}
+	}
+	for i := range trend {
+		trend[i].SuccessRate = rate(trend[i].Success, trend[i].Execs)
+	}
+
+	// OS 分布：数量降序，数量相同按名称升序。
+	osCounts := make(map[string]int, len(nodes))
+	for _, n := range nodes {
+		osCounts[n.OS]++
+	}
+	osDist := make([]osDistItem, 0, len(osCounts))
+	for name, count := range osCounts {
+		osDist = append(osDist, osDistItem{Name: name, Count: count})
+	}
+	sort.Slice(osDist, func(i, j int) bool {
+		if osDist[i].Count != osDist[j].Count {
+			return osDist[i].Count > osDist[j].Count
+		}
+		return osDist[i].Name < osDist[j].Name
+	})
+
+	// 最新执行 5 条（ListAllExecResults 已是最新在前）。
+	recentExecs := make([]server.ExecResult, 0, 5)
+	for i := 0; i < len(execs) && i < 5; i++ {
+		recentExecs = append(recentExecs, execs[i])
+	}
+
+	// 最新报告 5 条（ListReports 已是最新在前），列表不返回 manifest 与归档路径。
+	recentReports := make([]server.Report, 0, 5)
+	for i := 0; i < len(reports) && i < 5; i++ {
+		rep := reports[i]
+		rep.Manifest = nil
+		rep.StoredPath = ""
+		recentReports = append(recentReports, rep)
+	}
+
+	// 最新日志 5 条：s.logs 按追加顺序（最旧→最新）保存，这里在锁内逆序拷贝。
+	s.mu.Lock()
+	n := len(s.logs)
+	recentLogs := make([]LogEntry, 0, 5)
+	for i := n - 1; i >= 0 && len(recentLogs) < 5; i-- {
+		recentLogs = append(recentLogs, s.logs[i])
+	}
+	s.mu.Unlock()
+
+	writeJSON(r, 200, dashboardResponse{
+		GeneratedAt:    now.UTC(),
+		Nodes:          nodeAgg,
+		Execs:          execAgg,
+		Reports:        reportAgg,
+		Trend:          trend,
+		OsDistribution: osDist,
+		RecentExecs:    recentExecs,
+		RecentReports:  recentReports,
+		RecentLogs:     recentLogs,
+	})
 }
 
 // ---- 采集日志 / 配置 / 健康 ----

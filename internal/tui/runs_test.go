@@ -427,6 +427,177 @@ func TestRunsBrowseNoFileTreeChange(t *testing.T) {
 	}
 }
 
+func TestRunsListLoadingState(t *testing.T) {
+	fb := &fakeBackend{}
+	m, _ := enterRuns(t, newTestConfig(t, fb))
+	if !m.runsPage.loading {
+		t.Fatal("进入列表应立即处于 loading")
+	}
+	if !strings.Contains(m.View(), "状态: 加载中…") {
+		t.Fatalf("列表 loading 状态应可见:\n%s", m.View())
+	}
+}
+
+func TestRunDetailLoadingState(t *testing.T) {
+	fb := &fakeBackend{
+		listRuns: []RunSummary{{Name: "002", Path: "/tmp/r/m1/002"}},
+	}
+	m, cmd := enterRuns(t, newTestConfig(t, fb))
+	m = finishRuns(t, m, cmd)
+	m, _ = enterRunDetail(t, m)
+	if !m.runDetailPage.loading {
+		t.Fatal("进入详情应立即处于 loading")
+	}
+	if !strings.Contains(m.View(), "状态: 加载中…") {
+		t.Fatalf("详情 loading 状态应可见:\n%s", m.View())
+	}
+}
+
+func TestRunsListStaleTokenDropped(t *testing.T) {
+	fb := &fakeBackend{
+		listRuns: []RunSummary{{Name: "002", Path: "/tmp/r/m1/002"}},
+	}
+	m, cmdA := enterRuns(t, newTestConfig(t, fb))
+	msgA := cmdA().(runsListMsg) // token 1
+	out, _ := m.Update(msgA)
+	m = out.(appModel)
+	if m.runsPage.loading || len(m.runsPage.runs) != 1 {
+		t.Fatalf("首次加载应就绪: loading=%v runs=%d", m.runsPage.loading, len(m.runsPage.runs))
+	}
+	// 刷新：token 递增，重新进入 loading
+	out, cmdB := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("r")})
+	m = out.(appModel)
+	if !m.runsPage.loading {
+		t.Fatal("刷新后应重新进入 loading")
+	}
+	// 过期响应（token 1）在刷新后到达：应被丢弃，loading 保持
+	out, _ = m.Update(msgA)
+	m = out.(appModel)
+	if !m.runsPage.loading {
+		t.Fatal("过期响应不应结束 loading")
+	}
+	// 新响应（token 2）正常结束 loading
+	msgB := cmdB().(runsListMsg)
+	out, _ = m.Update(msgB)
+	m = out.(appModel)
+	if m.runsPage.loading {
+		t.Fatal("新响应应正常结束 loading")
+	}
+}
+
+func TestRunDetailStaleTokenDropped(t *testing.T) {
+	fb := &fakeBackend{
+		listRuns: []RunSummary{{Name: "002", Path: "/tmp/r/m1/002"}},
+		loadRun:  RunDetail{RunSummary: RunSummary{Name: "002", Path: "/tmp/r/m1/002", Artifacts: nineArtifacts()}},
+	}
+	m, cmd := enterRuns(t, newTestConfig(t, fb))
+	m = finishRuns(t, m, cmd)
+	m, cmdA := enterRunDetail(t, m)
+	msgA := cmdA().(runDetailMsg) // token 1
+	out, _ := m.Update(msgA)
+	m = out.(appModel)
+	if m.runDetailPage.loading || m.runDetailPage.detail == nil {
+		t.Fatalf("首次详情加载应就绪: loading=%v", m.runDetailPage.loading)
+	}
+	out, cmdB := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("r")})
+	m = out.(appModel)
+	if !m.runDetailPage.loading {
+		t.Fatal("刷新后应重新进入 loading")
+	}
+	out, _ = m.Update(msgA)
+	m = out.(appModel)
+	if !m.runDetailPage.loading {
+		t.Fatal("过期详情响应不应结束 loading")
+	}
+	msgB := cmdB().(runDetailMsg)
+	out, _ = m.Update(msgB)
+	m = out.(appModel)
+	if m.runDetailPage.loading {
+		t.Fatal("新详情响应应正常结束 loading")
+	}
+}
+
+func TestRunsListEscReturnsToHistory(t *testing.T) {
+	fb := &fakeBackend{}
+	m, cmd := enterRuns(t, newTestConfig(t, fb))
+	m = finishRuns(t, m, cmd)
+	m = appKey(t, m, tea.KeyEsc)
+	if m.screen != screenHistory || m.historyMenu == nil || m.runsPage != nil {
+		t.Fatalf("列表 Esc 应回历史菜单: screen=%v", m.screen)
+	}
+}
+
+func TestTaskPlaceholderEscReturnsToHistory(t *testing.T) {
+	m := appResize(t, NewApp(testConfig(t)), 120, 40)
+	m = appRune(t, m, "l")
+	m = appKey(t, m, tea.KeyDown) // cursor → 压测任务
+	out, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = out.(appModel)
+	if m.screen != screenTasks || m.taskList == nil {
+		t.Fatalf("应进入任务列表占位: screen=%v", m.screen)
+	}
+	m = appKey(t, m, tea.KeyEsc)
+	if m.screen != screenHistory || m.taskList != nil || m.historyMenu == nil {
+		t.Fatalf("任务占位 Esc 应回历史菜单: screen=%v", m.screen)
+	}
+}
+
+func TestRunDetailShowsAllArtifactsAndPhases(t *testing.T) {
+	st := &contract.DeliveryState{
+		SchemaVersion: "1",
+		MachineID:     "m1",
+		Phases: map[contract.Phase]contract.PhaseRecord{
+			contract.PhasePrecheck:   {Status: contract.PhaseDone, Detail: "工具齐全"},
+			contract.PhaseCollect:    {Status: contract.PhaseDone, Detail: "collect-1 完成"},
+			contract.PhaseStressPrep: {Status: contract.PhaseSkipped, Detail: "无 GPU 跳过"},
+			contract.PhaseStress:     {Status: contract.PhaseDone, Detail: "压测完成", TaskID: "task-123"},
+			contract.PhaseReview:     {Status: contract.PhaseInProgress, Detail: "复核中"},
+			contract.PhaseReport:     {Status: contract.PhasePending},
+		},
+	}
+	fb := &fakeBackend{
+		listRuns: []RunSummary{{Name: "002", Path: "/tmp/r/m1/002"}},
+		loadRun: RunDetail{
+			RunSummary:    RunSummary{Name: "002", Path: "/tmp/r/m1/002", Artifacts: nineArtifacts()},
+			DeliveryState: st,
+		},
+	}
+	m, cmd := enterRuns(t, newTestConfig(t, fb))
+	m = finishRuns(t, m, cmd)
+	m, detailCmd := enterRunDetail(t, m)
+	m = finishRuns(t, m, detailCmd)
+	view := m.View()
+	// 全部 6 个分区 Z1–Z6
+	for _, want := range []string{
+		"Z1 环境预检 [已完成] · 工具齐全",
+		"Z2 硬件采集 [已完成] · collect-1 完成",
+		"Z3 压测准备 [已跳过] · 无 GPU 跳过",
+		"Z4 压测执行 [已完成] · 压测完成 · 任务 task-123",
+		"Z5 复核确认 [进行中] · 复核中",
+		"Z6 生成报告 [待开始]",
+	} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("详情缺少分区行 %q:\n%s", want, view)
+		}
+	}
+	// 全部 9 个产物（含 config-sheet.json / evidence-package.json / evidence-package.tar.gz）
+	for _, want := range []string{
+		"collect-1/report.json  存在",
+		"stress-plan.json  存在",
+		"stress  目录，2 个文件",
+		"collect-2/report.json  缺失",
+		"report.pdf  缺失",
+		"config-sheet.json  存在",
+		"evidence-package.json  存在",
+		"evidence-package.tar.gz  缺失",
+		"raw  空",
+	} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("详情缺少产物行 %q:\n%s", want, view)
+		}
+	}
+}
+
 // snapshotMtimes 递归记录 root 下每个条目的相对路径与修改时间，用于断言只读。
 func snapshotMtimes(t *testing.T, root string) map[string]string {
 	t.Helper()

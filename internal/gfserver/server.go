@@ -13,6 +13,7 @@ import (
 	"io"
 	"log"
 	"net"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -147,6 +148,8 @@ func (s *Server) routes(srv *ghttp.Server) {
 	srv.BindHandler("POST:/api/v1/beacon", s.handleBeacon)
 	srv.BindHandler("GET:/api/v1/nodes", s.handleListNodes)
 	srv.BindHandler("GET:/api/v1/nodes/:id", s.handleGetNode)
+	srv.BindHandler("DELETE:/api/v1/nodes/:id", s.handleDeleteNode)
+	srv.BindHandler("POST:/api/v1/nodes/:id/credentials", s.handleSaveCredentials)
 	srv.BindHandler("GET:/api/v1/exec", s.handleListExec)
 	srv.BindHandler("GET:/api/v1/reports", s.handleListReports)
 	srv.BindHandler("GET:/api/v1/reports/:id", s.handleGetReport)
@@ -192,11 +195,16 @@ func (s *Server) online(lastSeen time.Time) bool {
 
 type nodeView struct {
 	server.Node
-	Online bool `json:"online"`
+	Online         bool `json:"online"`
+	HasCredentials bool `json:"has_credentials"`
 }
 
 func (s *Server) viewOf(n server.Node) nodeView {
-	return nodeView{Node: n, Online: s.online(n.LastSeen)}
+	hasCredentials := false
+	if _, err := s.store.GetCredentials(n.MachineID); err == nil {
+		hasCredentials = true
+	}
+	return nodeView{Node: n, Online: s.online(n.LastSeen), HasCredentials: hasCredentials}
 }
 
 // ---- 心跳上报 ----
@@ -221,17 +229,119 @@ func (s *Server) handleBeacon(r *ghttp.Request) {
 
 // ---- 机器列表 / 详情 ----
 
+// parsePage 解析列表分页参数：非法值回退默认值，page_size 上限 100。
+func parsePage(r *ghttp.Request, defaultSize int) (page, size int) {
+	page = r.Get("page").Int()
+	if page < 1 {
+		page = 1
+	}
+	size = r.Get("page_size").Int()
+	if size < 1 {
+		size = defaultSize
+	}
+	if size > 100 {
+		size = 100
+	}
+	return page, size
+}
+
+// pageSlice 按 1 起始页码切片；越界或空结果返回非 nil 空切片。
+func pageSlice[T any](items []T, page, size int) []T {
+	if page < 1 || size < 1 {
+		return []T{}
+	}
+	// 先判断页码范围再相乘，避免极大 page 导致整数溢出回绕。
+	if page-1 > len(items)/size {
+		return []T{}
+	}
+	start := (page - 1) * size
+	if start >= len(items) {
+		return []T{}
+	}
+	end := start + size
+	if end > len(items) {
+		end = len(items)
+	}
+	out := make([]T, end-start)
+	copy(out, items[start:end])
+	return out
+}
+
+// nodeMatchesQuery 判断节点是否命中 q（小写子串匹配 machine_id / hostname / 任一 IP / os）。
+func nodeMatchesQuery(n server.Node, q string) bool {
+	if q == "" {
+		return true
+	}
+	if strings.Contains(strings.ToLower(n.MachineID), q) ||
+		strings.Contains(strings.ToLower(n.Hostname), q) ||
+		strings.Contains(strings.ToLower(n.OS), q) {
+		return true
+	}
+	for _, ip := range n.IPs {
+		if strings.Contains(strings.ToLower(ip), q) {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Server) handleListNodes(r *ghttp.Request) {
 	nodes, err := s.store.ListNodes()
 	if err != nil {
 		writeErr(r, 500, "查询节点列表失败："+err.Error())
 		return
 	}
+	q := strings.ToLower(strings.TrimSpace(r.Get("q").String()))
+	status := r.Get("status").String()
+	sortKey := r.Get("sort").String()
+
 	views := make([]nodeView, 0, len(nodes))
 	for _, n := range nodes {
-		views = append(views, s.viewOf(n))
+		v := s.viewOf(n)
+		if status == "online" && !v.Online {
+			continue
+		}
+		if status == "offline" && v.Online {
+			continue
+		}
+		if !nodeMatchesQuery(v.Node, q) {
+			continue
+		}
+		views = append(views, v)
 	}
-	writeJSON(r, 200, map[string]any{"nodes": views})
+
+	switch sortKey {
+	case "last_seen_asc":
+		sort.SliceStable(views, func(i, j int) bool {
+			if views[i].LastSeen.Equal(views[j].LastSeen) {
+				return views[i].MachineID < views[j].MachineID
+			}
+			return views[i].LastSeen.Before(views[j].LastSeen)
+		})
+	case "machine_id_asc":
+		sort.SliceStable(views, func(i, j int) bool {
+			return views[i].MachineID < views[j].MachineID
+		})
+	case "machine_id_desc":
+		sort.SliceStable(views, func(i, j int) bool {
+			return views[i].MachineID > views[j].MachineID
+		})
+	default: // last_seen_desc 及未知排序回退
+		sort.SliceStable(views, func(i, j int) bool {
+			if views[i].LastSeen.Equal(views[j].LastSeen) {
+				return views[i].MachineID < views[j].MachineID
+			}
+			return views[i].LastSeen.After(views[j].LastSeen)
+		})
+	}
+
+	page, size := parsePage(r, 10)
+	writeJSON(r, 200, map[string]any{
+		"nodes":     pageSlice(views, page, size),
+		"total":     len(views),
+		"page":      page,
+		"page_size": size,
+	})
 }
 
 type nodeDetail struct {
@@ -266,9 +376,87 @@ func (s *Server) handleGetNode(r *ghttp.Request) {
 		return
 	}
 	writeJSON(r, 200, nodeDetail{
-		nodeView:       s.viewOf(node),
-		RecentReports:  reports,
-		RecentExecs:    execs,
+		nodeView:      s.viewOf(node),
+		RecentReports: reports,
+		RecentExecs:   execs,
+	})
+}
+
+// handleDeleteNode 删除节点及其凭据；历史执行记录与报告保留。
+func (s *Server) handleDeleteNode(r *ghttp.Request) {
+	id := r.Get("id").String()
+	if err := s.store.DeleteNode(id); err != nil {
+		if errors.Is(err, server.ErrNotFound) {
+			writeErr(r, 404, "节点不存在")
+			return
+		}
+		writeErr(r, 500, "删除节点失败："+err.Error())
+		return
+	}
+	s.logf("success", "nodes", "删除节点：%s", id)
+	writeJSON(r, 200, map[string]any{"ok": true})
+}
+
+type credentialRequest struct {
+	Username   string `json:"username"`
+	AuthType   string `json:"auth_type"`
+	Password   string `json:"password"`
+	PrivateKey string `json:"private_key"`
+}
+
+// handleSaveCredentials 登记（覆盖）节点 SSH 凭据；响应绝不回显密码或私钥。
+func (s *Server) handleSaveCredentials(r *ghttp.Request) {
+	id := r.Get("id").String()
+	var req credentialRequest
+	if err := decodeJSON(r, &req); err != nil {
+		writeErr(r, 400, "JSON 解析失败："+err.Error())
+		return
+	}
+	if _, err := s.store.GetNode(id); err != nil {
+		if errors.Is(err, server.ErrNotFound) {
+			writeErr(r, 404, "节点不存在")
+			return
+		}
+		writeErr(r, 500, "查询节点失败："+err.Error())
+		return
+	}
+	username := strings.TrimSpace(req.Username)
+	if username == "" {
+		writeErr(r, 400, "username 不能为空")
+		return
+	}
+	if req.AuthType != "password" && req.AuthType != "key" {
+		writeErr(r, 400, "auth_type 仅支持 password 或 key")
+		return
+	}
+	if req.AuthType == "password" && req.Password == "" {
+		writeErr(r, 400, "密码不能为空")
+		return
+	}
+	if req.AuthType == "key" && req.PrivateKey == "" {
+		writeErr(r, 400, "私钥不能为空")
+		return
+	}
+	creds := server.Credentials{
+		MachineID: id,
+		Username:  username,
+		AuthType:  req.AuthType,
+	}
+	if req.AuthType == "password" {
+		creds.Password = req.Password
+	} else {
+		creds.PrivateKey = req.PrivateKey
+	}
+	if err := s.store.SaveCredentials(creds); err != nil {
+		writeErr(r, 500, "保存凭据失败："+err.Error())
+		return
+	}
+	s.logf("success", "credentials", "登记 SSH 凭据：%s（%s@%s）", id, username, req.AuthType)
+	writeJSON(r, 200, map[string]any{
+		"ok":         true,
+		"machine_id": id,
+		"username":   username,
+		"auth_type":  req.AuthType,
 	})
 }
 

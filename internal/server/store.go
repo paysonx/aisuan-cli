@@ -165,6 +165,11 @@ func (s *Store) migrate() error {
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_exec_machine_created ON exec_results(machine_id, created_at DESC)`,
 		`CREATE INDEX IF NOT EXISTS idx_reports_uploaded ON reports(uploaded_at DESC)`,
+		`CREATE TABLE IF NOT EXISTS settings (
+			key TEXT PRIMARY KEY,
+			value TEXT NOT NULL,
+			updated_at INTEGER NOT NULL
+		)`,
 	}
 	for _, stmt := range stmts {
 		if _, err := s.db.Exec(stmt); err != nil {
@@ -181,6 +186,11 @@ func fromUnixNano(n int64) time.Time {
 
 // UpsertNode 幂等写入节点心跳：按 machine_id upsert，刷新 last_seen。
 func (s *Store) UpsertNode(rep contract.NodeReport) error {
+	return s.UpsertNodeAt(rep, s.now())
+}
+
+// UpsertNodeAt 同 UpsertNode，但使用调用方给定的时间戳（用于回填历史数据）。
+func (s *Store) UpsertNodeAt(rep contract.NodeReport, at time.Time) error {
 	if strings.TrimSpace(rep.MachineID) == "" {
 		return errors.New("machine_id 不能为空")
 	}
@@ -192,7 +202,7 @@ func (s *Store) UpsertNode(rep contract.NodeReport) error {
 	if err != nil {
 		return fmt.Errorf("序列化 IP 列表失败: %w", err)
 	}
-	now := unixNano(s.now())
+	now := unixNano(at.UTC())
 	_, err = s.db.Exec(`INSERT INTO nodes(machine_id, hostname, ips, os, last_seen, created_at)
 		VALUES(?, ?, ?, ?, ?, ?)
 		ON CONFLICT(machine_id) DO UPDATE SET
@@ -301,7 +311,12 @@ func (s *Store) GetCredentials(machineID string) (Credentials, error) {
 
 // SaveExecResult 持久化一次 SSH 命令执行结果。
 func (s *Store) SaveExecResult(machineID, cmd string, exitCode int, stdout, stderr string, durationMs int64) (ExecResult, error) {
-	now := s.now().UTC()
+	return s.SaveExecResultAt(machineID, cmd, exitCode, stdout, stderr, durationMs, s.now().UTC())
+}
+
+// SaveExecResultAt 同 SaveExecResult，但使用指定时间戳（用于回填历史数据）。
+func (s *Store) SaveExecResultAt(machineID, cmd string, exitCode int, stdout, stderr string, durationMs int64, at time.Time) (ExecResult, error) {
+	now := at.UTC()
 	res, err := s.db.Exec(`INSERT INTO exec_results(machine_id, cmd, exit_code, stdout, stderr, duration_ms, created_at)
 		VALUES(?, ?, ?, ?, ?, ?, ?)`, machineID, cmd, exitCode, stdout, stderr, durationMs, unixNano(now))
 	if err != nil {
@@ -312,6 +327,39 @@ func (s *Store) SaveExecResult(machineID, cmd string, exitCode int, stdout, stde
 		ID: id, MachineID: machineID, Cmd: cmd, ExitCode: exitCode,
 		Stdout: stdout, Stderr: stderr, DurationMs: durationMs, CreatedAt: now,
 	}, nil
+}
+
+// GetExecResult 返回单条执行历史，不存在时返回 ErrNotFound。
+func (s *Store) GetExecResult(id int64) (ExecResult, error) {
+	var r ExecResult
+	var created int64
+	err := s.db.QueryRow(`SELECT id, machine_id, cmd, exit_code, stdout, stderr, duration_ms, created_at
+		FROM exec_results WHERE id = ?`, id).
+		Scan(&r.ID, &r.MachineID, &r.Cmd, &r.ExitCode, &r.Stdout, &r.Stderr, &r.DurationMs, &created)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ExecResult{}, ErrNotFound
+	}
+	if err != nil {
+		return ExecResult{}, fmt.Errorf("查询执行历史失败：%w", err)
+	}
+	r.CreatedAt = fromUnixNano(created)
+	return r, nil
+}
+
+// DeleteExecResult 删除单条执行历史，不存在时返回 ErrNotFound。
+func (s *Store) DeleteExecResult(id int64) error {
+	res, err := s.db.Exec(`DELETE FROM exec_results WHERE id = ?`, id)
+	if err != nil {
+		return fmt.Errorf("删除执行历史失败: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("删除执行历史失败: %w", err)
+	}
+	if n == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 // ListExecResults 返回某节点最近 limit 条执行历史（最新在前）。
@@ -364,13 +412,18 @@ func (s *Store) ListAllExecResults(limit int) ([]ExecResult, error) {
 
 // SaveReport 写入报告归档元数据。
 func (s *Store) SaveReport(machineID, filename string, size int64, manifest []byte, storedPath string) (Report, error) {
+	return s.SaveReportAt(machineID, filename, size, manifest, storedPath, s.now().UTC())
+}
+
+// SaveReportAt 同 SaveReport，但使用指定时间戳（用于回填历史数据）。
+func (s *Store) SaveReportAt(machineID, filename string, size int64, manifest []byte, storedPath string, at time.Time) (Report, error) {
 	if strings.TrimSpace(machineID) == "" {
 		return Report{}, errors.New("machine_id 不能为空")
 	}
 	if len(manifest) == 0 {
 		manifest = []byte(`{}`)
 	}
-	now := s.now().UTC()
+	now := at.UTC()
 	res, err := s.db.Exec(`INSERT INTO reports(machine_id, filename, size, uploaded_at, manifest, stored_path)
 		VALUES(?, ?, ?, ?, ?, ?)`, machineID, filename, size, unixNano(now), string(manifest), storedPath)
 	if err != nil {
@@ -436,4 +489,72 @@ func (s *Store) GetReport(id int64) (Report, error) {
 	r.UploadedAt = fromUnixNano(uploaded)
 	r.Manifest = json.RawMessage(manifest)
 	return r, nil
+}
+
+// DeleteReport 删除单条报告元数据，不存在时返回 ErrNotFound。
+func (s *Store) DeleteReport(id int64) error {
+	res, err := s.db.Exec(`DELETE FROM reports WHERE id = ?`, id)
+	if err != nil {
+		return fmt.Errorf("删除报告失败: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("删除报告失败: %w", err)
+	}
+	if n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// DeleteNode 删除节点及其凭据（同一事务）；执行历史与报告保留。
+// 节点不存在时返回 ErrNotFound。
+func (s *Store) DeleteNode(machineID string) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return fmt.Errorf("开启事务失败：%w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.Exec(`DELETE FROM ssh_credentials WHERE machine_id = ?`, machineID); err != nil {
+		return fmt.Errorf("删除节点凭据失败：%w", err)
+	}
+	res, err := tx.Exec(`DELETE FROM nodes WHERE machine_id = ?`, machineID)
+	if err != nil {
+		return fmt.Errorf("删除节点失败：%w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("删除节点失败：%w", err)
+	}
+	if n == 0 {
+		return ErrNotFound
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("提交删除节点事务失败：%w", err)
+	}
+	return nil
+}
+
+// GetSetting 读取系统设置项，不存在时返回 ErrNotFound。
+func (s *Store) GetSetting(key string) (string, error) {
+	var value string
+	err := s.db.QueryRow(`SELECT value FROM settings WHERE key = ?`, key).Scan(&value)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	if err != nil {
+		return "", fmt.Errorf("查询设置失败：%w", err)
+	}
+	return value, nil
+}
+
+// SetSetting 写入或覆盖系统设置项。
+func (s *Store) SetSetting(key, value string) error {
+	_, err := s.db.Exec(`INSERT INTO settings(key, value, updated_at) VALUES(?, ?, ?)
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+		key, value, unixNano(s.now()))
+	if err != nil {
+		return fmt.Errorf("保存设置失败：%w", err)
+	}
+	return nil
 }

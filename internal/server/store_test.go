@@ -235,3 +235,94 @@ func TestSaveReportManifestMustBeValidJSON(t *testing.T) {
 		t.Fatalf("SaveReport: %v", err)
 	}
 }
+
+func TestStoreAtMethodsUseGivenTimestamps(t *testing.T) {
+	st, _ := testStore(t)
+	at := time.Date(2026, 12, 1, 8, 30, 0, 0, time.FixedZone("CST", 8*3600))
+	if err := st.UpsertNodeAt(contract.NodeReport{MachineID: "m-1", Hostname: "h", OS: "Ubuntu"}, at); err != nil {
+		t.Fatalf("UpsertNodeAt: %v", err)
+	}
+	exec, err := st.SaveExecResultAt("m-1", "echo hi", 0, "hi\n", "", 12, at)
+	if err != nil || !exec.CreatedAt.Equal(at.UTC()) {
+		t.Fatalf("SaveExecResultAt CreatedAt = %v, err = %v", exec.CreatedAt, err)
+	}
+	rep, err := st.SaveReportAt("m-1", "r.json", 3, []byte(`{"a":1}`), "/tmp/r.json", at)
+	if err != nil || !rep.UploadedAt.Equal(at.UTC()) {
+		t.Fatalf("SaveReportAt UploadedAt = %v, err = %v", rep.UploadedAt, err)
+	}
+	n, _ := st.GetNode("m-1")
+	if !n.LastSeen.Equal(at.UTC()) || !n.CreatedAt.Equal(at.UTC()) {
+		t.Fatalf("node 时间 = %v / %v，期望 %v", n.LastSeen, n.CreatedAt, at.UTC())
+	}
+}
+
+func TestStoreExecAndReportDelete(t *testing.T) {
+	st, _ := testStore(t)
+	exec, _ := st.SaveExecResult("m-1", "cmd", 0, "", "", 5)
+	got, err := st.GetExecResult(exec.ID)
+	if err != nil || got.Cmd != "cmd" {
+		t.Fatalf("GetExecResult = %+v, err = %v", got, err)
+	}
+	if _, err := st.GetExecResult(999); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("缺失 exec 期望 ErrNotFound，得到 %v", err)
+	}
+	if err := st.DeleteExecResult(exec.ID); err != nil {
+		t.Fatalf("DeleteExecResult: %v", err)
+	}
+	if err := st.DeleteExecResult(exec.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("重复删除 exec 期望 ErrNotFound，得到 %v", err)
+	}
+	rep, _ := st.SaveReport("m-1", "a.json", 10, []byte(`{}`), "/tmp/a.json")
+	if err := st.DeleteReport(rep.ID); err != nil {
+		t.Fatalf("DeleteReport: %v", err)
+	}
+	if _, err := st.GetReport(rep.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("删除后 GetReport 期望 ErrNotFound，得到 %v", err)
+	}
+	if err := st.DeleteReport(rep.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("重复删除 report 期望 ErrNotFound，得到 %v", err)
+	}
+}
+
+func TestStoreDeleteNodeCascadesCredentialsOnly(t *testing.T) {
+	st, _ := testStore(t)
+	_ = st.UpsertNode(contract.NodeReport{MachineID: "m-1", Hostname: "h", OS: "Ubuntu"})
+	_ = st.SaveCredentials(Credentials{MachineID: "m-1", Username: "root", AuthType: "password", Password: "p"})
+	exec, _ := st.SaveExecResult("m-1", "cmd", 0, "", "", 1)
+	rep, _ := st.SaveReport("m-1", "a.json", 1, []byte(`{}`), "/tmp/a.json")
+	if err := st.DeleteNode("m-1"); err != nil {
+		t.Fatalf("DeleteNode: %v", err)
+	}
+	if _, err := st.GetNode("m-1"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("删除后节点期望 ErrNotFound，得到 %v", err)
+	}
+	if _, err := st.GetCredentials("m-1"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("删除后凭据期望 ErrNotFound，得到 %v", err)
+	}
+	if _, err := st.GetExecResult(exec.ID); err != nil {
+		t.Fatalf("执行历史应保留: %v", err)
+	}
+	if _, err := st.GetReport(rep.ID); err != nil {
+		t.Fatalf("报告应保留: %v", err)
+	}
+	if err := st.DeleteNode("m-1"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("重复删除节点期望 ErrNotFound，得到 %v", err)
+	}
+}
+
+func TestStoreSettingsRoundTrip(t *testing.T) {
+	st, _ := testStore(t)
+	if _, err := st.GetSetting("online_window_s"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("缺失设置期望 ErrNotFound，得到 %v", err)
+	}
+	if err := st.SetSetting("online_window_s", "90"); err != nil {
+		t.Fatalf("SetSetting: %v", err)
+	}
+	if err := st.SetSetting("online_window_s", "600"); err != nil {
+		t.Fatalf("SetSetting overwrite: %v", err)
+	}
+	got, err := st.GetSetting("online_window_s")
+	if err != nil || got != "600" {
+		t.Fatalf("GetSetting = %q, err = %v", got, err)
+	}
+}

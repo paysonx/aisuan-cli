@@ -201,6 +201,42 @@ func (s *Store) List() ([]*Task, error) {
 	return tasks, nil
 }
 
+// ListReadOnly 只枚举 s.StateDir() 下的 task-*.json，用 Load 校验后返回，
+// 排序 StartedAt 倒序、同时间 ID 倒序。状态目录不存在返回空切片、nil；
+// 损坏/权限/读取错误返回含文件路径的错误。只读：不 Ensure、不建锁、不改任务。
+func (s *Store) ListReadOnly() ([]Task, error) {
+	entries, err := os.ReadDir(s.StateDir())
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return []Task{}, nil
+		}
+		return nil, fmt.Errorf("读取状态目录 %s 失败: %w", s.StateDir(), err)
+	}
+	tasks := make([]Task, 0, len(entries))
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		if !strings.HasPrefix(name, "task-") || !strings.HasSuffix(name, ".json") {
+			continue
+		}
+		id := strings.TrimSuffix(name, ".json")
+		t, err := s.Load(id)
+		if err != nil {
+			return nil, fmt.Errorf("读取任务状态文件 %s 失败: %w", filepath.Join(s.StateDir(), name), err)
+		}
+		tasks = append(tasks, *t)
+	}
+	sort.Slice(tasks, func(i, j int) bool {
+		if !tasks[i].StartedAt.Equal(tasks[j].StartedAt) {
+			return tasks[i].StartedAt.After(tasks[j].StartedAt)
+		}
+		return tasks[i].ID > tasks[j].ID
+	})
+	return tasks, nil
+}
+
 // Delete 删除任务状态文件；不删除证据目录。
 func (s *Store) Delete(id string) error {
 	norm, err := NormalizeID(id)

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -88,6 +89,57 @@ func runNumbers(base string) ([]int, error) {
 		nums = append(nums, n)
 	}
 	return nums, nil
+}
+
+// parseRunNumber 返回纯数字目录名的数值；非纯数字或非正整数返回 ok=false。
+func parseRunNumber(name string) (int, bool) {
+	if name == "" {
+		return 0, false
+	}
+	for _, r := range name {
+		if r < '0' || r > '9' {
+			return 0, false
+		}
+	}
+	n, err := strconv.Atoi(name)
+	if err != nil || n <= 0 {
+		return 0, false
+	}
+	return n, true
+}
+
+// ListRunDirs 列出 DeliveryBase(root, machineID) 下所有纯数字 run 目录的绝对路径，
+// 按数字编号降序返回。base 不存在返回空切片、nil；读取错误返回含路径的错误。
+// 只读：不创建目录、不调用 NewRunDir/LatestRun。
+func ListRunDirs(root, machineID string) ([]string, error) {
+	base := DeliveryBase(root, machineID)
+	entries, err := os.ReadDir(base)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return []string{}, nil
+		}
+		return nil, fmt.Errorf("读取交付目录 %s 失败: %w", base, err)
+	}
+	dirs := make([]string, 0, len(entries))
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		name := e.Name()
+		if _, ok := parseRunNumber(name); !ok {
+			continue
+		}
+		dirs = append(dirs, filepath.Join(base, name))
+	}
+	sort.Slice(dirs, func(i, j int) bool {
+		ni, _ := parseRunNumber(filepath.Base(dirs[i]))
+		nj, _ := parseRunNumber(filepath.Base(dirs[j]))
+		if ni != nj {
+			return ni > nj
+		}
+		return dirs[i] > dirs[j]
+	})
+	return dirs, nil
 }
 
 // NewRunDir 在 <root>/delivery/<machineID>/ 下创建下一个递增序号的 run 目录

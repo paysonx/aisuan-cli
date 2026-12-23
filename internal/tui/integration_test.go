@@ -256,8 +256,10 @@ func TestIntegrationSixPhaseFlowCompletesUnderHierarchy(t *testing.T) {
 	mustContain(t, fresh.View(), "下一分区: Z2 硬件采集")
 }
 
-// TestIntegrationSystemAndToolReadOnly 用真实 defaultBackend 注入 seam 覆盖系统查询与
-// 测试工具启动两条只读路径：均不写 flow 状态、不创建 delivery run 目录。
+// TestIntegrationSystemAndToolReadOnly 用真实 defaultBackend（注入 queryHardwareFn /
+// startTestToolFn seam）验证 appModel 层系统查询与测试工具启动两条路径：UI 层即不写
+// flow 状态、不创建 delivery run。seam 之后的真实 Manager/CLI 落地由
+// backend_default_test.go 单独覆盖，此处不重复端到端证明。
 func TestIntegrationSystemAndToolReadOnly(t *testing.T) {
 	t.Run("系统信息查询不写状态/run", func(t *testing.T) {
 		root := t.TempDir()
@@ -285,6 +287,9 @@ func TestIntegrationSystemAndToolReadOnly(t *testing.T) {
 		mustContain(t, m.View(), "查询完成")
 		if _, err := os.Stat(flow.StatePath(root, "m1")); !os.IsNotExist(err) {
 			t.Errorf("系统查询不应创建 flow 状态文件 (stat err=%v)", err)
+		}
+		if _, err := os.Stat(filepath.Join(root, "state")); !os.IsNotExist(err) {
+			t.Errorf("系统查询不应创建 state/ 目录 (stat err=%v)", err)
 		}
 		if _, err := os.Stat(delivery.DeliveryBase(root, "m1")); !os.IsNotExist(err) {
 			t.Errorf("系统查询不应创建 delivery/run 目录 (stat err=%v)", err)
@@ -328,6 +333,9 @@ func TestIntegrationSystemAndToolReadOnly(t *testing.T) {
 		}
 		if _, err := os.Stat(flow.StatePath(root, "m1")); !os.IsNotExist(err) {
 			t.Errorf("工具启动不应创建 flow 状态文件 (stat err=%v)", err)
+		}
+		if _, err := os.Stat(filepath.Join(root, "state")); !os.IsNotExist(err) {
+			t.Errorf("工具启动不应创建 state/ 目录 (stat err=%v)", err)
 		}
 		if _, err := os.Stat(delivery.DeliveryBase(root, "m1")); !os.IsNotExist(err) {
 			t.Errorf("工具启动不应创建 delivery/run 目录 (stat err=%v)", err)
@@ -460,8 +468,8 @@ func TestIntegrationStaleAsyncResponseNoPollution(t *testing.T) {
 	}
 }
 
-// TestIntegrationNarrowWideTerminalsNoPanic 覆盖窄/宽终端下导航与长文本滚动，
-// 以及极端窗口尺寸不 panic。
+// TestIntegrationNarrowWideTerminalsNoPanic 覆盖窄/宽终端下导航与长文本裁剪
+// （窄窗口只渲染可见行，不发送滚动按键），以及极端窗口尺寸（1×3、0×0）下渲染不 panic。
 func TestIntegrationNarrowWideTerminalsNoPanic(t *testing.T) {
 	var lines []string
 	for i := 1; i <= 40; i++ {
@@ -503,4 +511,96 @@ func TestIntegrationNarrowWideTerminalsNoPanic(t *testing.T) {
 		t.Fatalf("宽终端应进入运行详情: screen=%v", d.m.screen)
 	}
 	_ = d.m.View()
+}
+
+// TestIntegrationExplicitConfirmCancel 覆盖跨分支取消流程（brief 第 36 行）：
+// 历史日志 → 压测任务 → 运行中任务日志 → c 打开确认（不触发取消）→
+// n / Esc 关闭确认（不触发取消）→ c + y 恰好触发一次 CancelTask 且任务 ID 正确，
+// 全程不写 flow/delivery 状态。
+func TestIntegrationExplicitConfirmCancel(t *testing.T) {
+	root := t.TempDir()
+	fb := &fakeBackend{
+		listTasks: []TaskSummary{{ID: "task-run", Type: "gpuburn", Status: contract.TaskRunning, StartedAt: time.Now()}},
+		loadTask:  TaskSummary{ID: "task-run", Type: "gpuburn", Status: contract.TaskRunning},
+		taskLog:   "log-line",
+	}
+	cfg := Config{Root: root, MachineID: "m1", RunID: "run-1", Backend: fb}
+
+	m := appResize(t, NewApp(cfg), 120, 40)
+	// 导航：历史日志 → 压测任务 → 任务列表 → 运行中任务日志。
+	m = appRune(t, m, "l")
+	m = appKey(t, m, tea.KeyDown)
+	out, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = out.(appModel)
+	out, _ = m.Update(cmd()) // 任务列表加载
+	m = out.(appModel)
+	out, loadCmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = out.(appModel)
+	if m.screen != screenTaskLog || m.taskLog == nil {
+		t.Fatalf("应进入任务日志: screen=%v", m.screen)
+	}
+	out, _ = m.Update(loadCmd()) // 首次读取 → running
+	m = out.(appModel)
+	if m.taskLog.summary == nil || m.taskLog.summary.Status != contract.TaskRunning {
+		t.Fatalf("应读到运行中摘要: %+v", m.taskLog.summary)
+	}
+
+	// c 打开确认：取消调用仍为 0。
+	m = appRune(t, m, "c")
+	if !m.taskLog.confirming {
+		t.Fatal("运行中任务 c 应打开确认")
+	}
+	mustContain(t, m.View(), "确认取消任务 task-run")
+	if fb.cancelTaskCalls != 0 {
+		t.Fatalf("仅打开确认不应调用取消, got %d", fb.cancelTaskCalls)
+	}
+
+	// n 关闭确认：不调用取消。
+	m = appRune(t, m, "n")
+	if m.taskLog.confirming {
+		t.Fatal("n 应退出确认")
+	}
+	if fb.cancelTaskCalls != 0 {
+		t.Fatalf("n 不应调用取消, got %d", fb.cancelTaskCalls)
+	}
+
+	// 再次 c + Esc：确认态 Esc 仅关闭确认，不调用取消。
+	m = appRune(t, m, "c")
+	if !m.taskLog.confirming {
+		t.Fatal("c 应再次打开确认")
+	}
+	m = appKey(t, m, tea.KeyEsc)
+	if m.screen != screenTaskLog || m.taskLog.confirming {
+		t.Fatalf("确认态 Esc 应仅关闭确认: screen=%v confirming=%v", m.screen, m.taskLog.confirming)
+	}
+	if fb.cancelTaskCalls != 0 {
+		t.Fatalf("确认态 Esc 不应调用取消, got %d", fb.cancelTaskCalls)
+	}
+
+	// c + y：恰好调用一次 CancelTask，任务 ID 正确。
+	m = appRune(t, m, "c")
+	out, cancelCmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("y")})
+	m = out.(appModel)
+	if cancelCmd == nil {
+		t.Fatal("y 应返回取消命令")
+	}
+	cancelMsg := cancelCmd().(taskCancelMsg)
+	if fb.cancelTaskCalls != 1 {
+		t.Fatalf("y 应恰好调用 1 次 CancelTask, got %d", fb.cancelTaskCalls)
+	}
+	if len(fb.cancelTaskIDs) != 1 || fb.cancelTaskIDs[0] != "task-run" {
+		t.Fatalf("CancelTask 任务 ID = %v, 期望 [task-run]", fb.cancelTaskIDs)
+	}
+
+	// 全程不写 flow 状态、不创建 state/ 目录、不创建 delivery/run。
+	if _, err := os.Stat(flow.StatePath(root, "m1")); !os.IsNotExist(err) {
+		t.Errorf("取消流程不应创建 flow 状态文件 (stat err=%v)", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "state")); !os.IsNotExist(err) {
+		t.Errorf("取消流程不应创建 state/ 目录 (stat err=%v)", err)
+	}
+	if _, err := os.Stat(delivery.DeliveryBase(root, "m1")); !os.IsNotExist(err) {
+		t.Errorf("取消流程不应创建 delivery/run 目录 (stat err=%v)", err)
+	}
+	_ = cancelMsg
 }

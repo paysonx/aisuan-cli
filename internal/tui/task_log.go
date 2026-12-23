@@ -131,7 +131,7 @@ func (p *taskLogPage) handleLoadResult(msg taskLogMsg) (*taskLogPage, tea.Cmd) {
 	p.loaded = true
 	if msg.summaryErr != nil {
 		p.summaryErr = msg.summaryErr.Error()
-		p.summary = nil
+		// 保留上次成功摘要：瞬时读取失败不应中断运行中任务的轮询
 	} else {
 		p.summaryErr = ""
 		s := msg.summary
@@ -177,7 +177,8 @@ func (p *taskLogPage) handleCancelResult(msg taskCancelMsg) (*taskLogPage, tea.C
 	p.confirming = false
 	if msg.err != nil {
 		p.cancelErr = msg.err.Error()
-		return p, nil // 失败只显示原始错误，不刷新
+		// 取消失败后仍按已知运行状态继续轮询，不中断轮询链
+		return p, p.maybeScheduleTick()
 	}
 	p.cancelErr = ""
 	// 成功后以只读重读状态，不假设终态已变。
@@ -215,6 +216,7 @@ func (p *taskLogPage) handleKey(key tea.KeyMsg) (*taskLogPage, tea.Cmd) {
 	}
 	switch key.String() {
 	case "r":
+		p.cancelErr = "" // 手动刷新清除上一次取消失败的错误
 		return p, p.load()
 	case "c":
 		if p.summary != nil && p.summary.Status == contract.TaskRunning {
@@ -276,6 +278,8 @@ func (p *taskLogPage) View(width, height int) string {
 
 	if p.logErr != "" {
 		b.WriteString(errorStyle.Render(p.logErr) + "\n")
+	} else if !p.loaded {
+		b.WriteString(dimStyle.Render("日志加载中…") + "\n")
 	} else if len(lines) == 0 {
 		b.WriteString(dimStyle.Render("日志尚未生成/为空") + "\n")
 	} else {
@@ -310,13 +314,16 @@ func (p *taskLogPage) headerLines() []string {
 	switch {
 	case p.loading:
 		out = append(out, noticeStyle.Render("状态: 加载中…"))
-	case p.summaryErr != "":
+	case p.summaryErr != "" && p.summary == nil:
 		out = append(out, errorStyle.Render("状态: 读取失败"))
 		out = append(out, splitLines(p.summaryErr)...)
 	default:
 		out = append(out, sectionStyle.Render("摘要"))
 		if p.summary != nil {
 			out = append(out, p.summaryLines()...)
+			if p.summaryErr != "" {
+				out = append(out, errorStyle.Render("状态刷新失败: "+p.summaryErr))
+			}
 		} else {
 			out = append(out, dimStyle.Render("(尚未加载)"))
 		}

@@ -3,6 +3,10 @@ package tui
 import (
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"reflect"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -74,8 +78,15 @@ func TestTaskLogRenderSummaryAndParams(t *testing.T) {
 	p := newTaskLogPage(fb, "task-abc", screenTools, time.Second)
 	p.title = "测试工具 › GPU Burn 压力测试 · 任务 task-abc"
 	cmd := p.load()
-	if !strings.Contains(p.View(100, 30), "加载中") {
-		t.Fatalf("加载态应显示 loading:\n%s", p.View(100, 30))
+	loadingView := p.View(100, 30)
+	if !strings.Contains(loadingView, "加载中") {
+		t.Fatalf("加载态应显示 loading:\n%s", loadingView)
+	}
+	if !strings.Contains(loadingView, "日志加载中…") {
+		t.Fatalf("首次加载完成前日志正文应显示加载占位:\n%s", loadingView)
+	}
+	if strings.Contains(loadingView, "日志尚未生成/为空") {
+		t.Fatalf("首次加载完成前不应显示空日志占位:\n%s", loadingView)
 	}
 	lm := cmd().(taskLogMsg)
 	np, _ := taskLogUpdate(t, p, lm)
@@ -189,7 +200,10 @@ func TestTaskLogPollingStopsAtTerminal(t *testing.T) {
 	if cmd == nil {
 		t.Fatal("仍认为 running 时应返回命令（切终态发生在 tick 之后）")
 	}
-	np, _ = taskLogUpdate(t, np, cmd().(taskLogMsg))
+	np, resultCmd := taskLogUpdate(t, np, cmd().(taskLogMsg))
+	if resultCmd != nil {
+		t.Fatal("终态读取结果不应再调度轮询")
+	}
 	if np.summary == nil || np.summary.Status != contract.TaskCompleted {
 		t.Fatal("应读到终态")
 	}
@@ -499,9 +513,12 @@ func TestTaskLogEscClosesConfirmFirst(t *testing.T) {
 	if m.screen != screenTools || m.taskLog != nil {
 		t.Fatalf("第二次 Esc 应返回工具列表: screen=%v", m.screen)
 	}
+	if fb.cancelTaskCalls != 0 {
+		t.Fatalf("仅关闭确认/返回不应调用取消，got %d", fb.cancelTaskCalls)
+	}
 }
 
-func TestTaskLogCancelBusyBlocksEsc(t *testing.T) {
+func TestTaskLogEscLeavesDuringCancelBusy(t *testing.T) {
 	fb := &fakeBackend{loadTask: TaskSummary{ID: "task", Type: "gpuburn", Status: contract.TaskRunning}}
 	m := appResize(t, NewApp(newTestConfig(t, fb)), 120, 40)
 	m.screen = screenTaskLog
@@ -512,8 +529,183 @@ func TestTaskLogCancelBusyBlocksEsc(t *testing.T) {
 	p.cancelBusy = true
 	m.taskLog = p
 
+	// 取消请求进行中 Esc 仍应离开页面（页面实例守卫丢弃迟到取消结果）。
 	m = appKey(t, m, tea.KeyEsc)
-	if m.screen != screenTaskLog || m.taskLog == nil {
-		t.Fatalf("取消请求进行中 Esc 不应离开: screen=%v", m.screen)
+	if m.screen != screenTools || m.taskLog != nil {
+		t.Fatalf("取消请求进行中 Esc 应离开页面: screen=%v taskLog=%v", m.screen, m.taskLog)
+	}
+	// 迟到取消结果被丢弃：不崩溃、不改状态。
+	out, _ := m.Update(taskCancelMsg{page: p, token: p.token})
+	m2, ok := out.(appModel)
+	if !ok {
+		t.Fatalf("Update 返回类型错误: %T", out)
+	}
+	if m2.screen != screenTools || m2.taskLog != nil {
+		t.Fatalf("迟到取消结果不应改变状态: screen=%v taskLog=%v", m2.screen, m2.taskLog)
+	}
+}
+
+func TestTaskLogPollingSurvivesTransientSummaryError(t *testing.T) {
+	fb := &fakeBackend{
+		loadTask: TaskSummary{ID: "task", Type: "gpuburn", Status: contract.TaskRunning},
+		taskLog:  "a\nb",
+	}
+	p := loadTaskLog(t, fb, "task")
+	fb.loadTaskErr = errors.New("瞬时失败: backend 超时")
+	np, cmd := taskLogUpdate(t, p, taskLogTickMsg{page: p, tickSeq: p.tickSeq})
+	if cmd == nil {
+		t.Fatal("running 的 tick 应触发重读")
+	}
+	np, next := taskLogUpdate(t, np, cmd().(taskLogMsg))
+	if np.summary == nil || np.summary.Status != contract.TaskRunning {
+		t.Fatal("瞬时读取失败应保留上次 running 摘要")
+	}
+	if next == nil {
+		t.Fatal("瞬时读取失败后应继续调度轮询")
+	}
+	view := np.View(100, 30)
+	if !strings.Contains(view, "瞬时失败") || !strings.Contains(view, "运行中") {
+		t.Fatalf("应显示瞬时错误并保留摘要:\n%s", view)
+	}
+}
+
+func TestTaskLogCancelFailureReschedulesTick(t *testing.T) {
+	fb := &fakeBackend{
+		loadTask:      TaskSummary{ID: "task", Type: "gpuburn", Status: contract.TaskRunning},
+		taskLog:       "a",
+		cancelTaskErr: errors.New("取消失败: task not running"),
+	}
+	p := loadTaskLog(t, fb, "task")
+	np, _ := taskLogUpdate(t, p, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("c")})
+	np, cmd := taskLogUpdate(t, np, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("y")})
+	cm := cmd().(taskCancelMsg)
+	np, next := taskLogUpdate(t, np, cm)
+	if fb.cancelTaskCalls != 1 {
+		t.Fatalf("CancelTask 应调用 1 次，got %d", fb.cancelTaskCalls)
+	}
+	if !strings.Contains(np.View(100, 30), "task not running") {
+		t.Fatalf("应显示取消错误:\n%s", np.View(100, 30))
+	}
+	if next == nil {
+		t.Fatal("取消失败后应重新调度轮询（tick 继续）")
+	}
+}
+
+func TestTaskLogStaleLoadAndCancelDropped(t *testing.T) {
+	fb := &fakeBackend{
+		loadTask: TaskSummary{ID: "task", Type: "gpuburn", Status: contract.TaskRunning},
+		taskLog:  "a",
+	}
+	p := loadTaskLog(t, fb, "task")
+	before := fb.loadTaskCalls
+
+	// 过期 token 的 taskLogMsg 被丢弃：不触发重读、不改摘要。
+	np, cmd := taskLogUpdate(t, p, taskLogMsg{page: p, token: p.token + 999, summary: TaskSummary{ID: "task", Status: contract.TaskCompleted}})
+	if cmd != nil {
+		t.Fatal("过期 taskLogMsg 不应返回命令")
+	}
+	if np.summary == nil || np.summary.Status != contract.TaskRunning {
+		t.Fatal("过期 taskLogMsg 不应改变摘要")
+	}
+
+	// 过期 token 的 taskCancelMsg 被丢弃：不触发刷新。
+	np, cmd = taskLogUpdate(t, np, taskCancelMsg{page: p, token: p.token + 999})
+	if cmd != nil {
+		t.Fatal("过期 taskCancelMsg 不应返回命令")
+	}
+
+	// 跨页 taskLogMsg 被丢弃。
+	other := newTaskLogPage(fb, "task", screenTools, time.Millisecond)
+	np, cmd = taskLogUpdate(t, np, taskLogMsg{page: other, token: np.token, summary: TaskSummary{ID: "task", Status: contract.TaskCompleted}})
+	if cmd != nil {
+		t.Fatal("跨页 taskLogMsg 不应返回命令")
+	}
+	if np.summary == nil || np.summary.Status != contract.TaskRunning {
+		t.Fatal("跨页 taskLogMsg 不应改变摘要")
+	}
+	if fb.loadTaskCalls != before {
+		t.Fatalf("被丢弃的消息不应触发读取: before=%d after=%d", before, fb.loadTaskCalls)
+	}
+}
+
+func TestTaskLogMessageAfterLeaveDropped(t *testing.T) {
+	fb := &fakeBackend{loadTask: TaskSummary{ID: "task", Type: "gpuburn", Status: contract.TaskRunning}}
+	m := appResize(t, NewApp(newTestConfig(t, fb)), 120, 40)
+	m.screen = screenTaskLog
+	p := newTaskLogPage(fb, "task", screenTools, time.Millisecond)
+	m.taskLog = p
+	m = appKey(t, m, tea.KeyEsc) // 离开页面
+	if m.taskLog != nil || m.screen != screenTools {
+		t.Fatalf("Esc 应离开日志页: screen=%v taskLog=%v", m.screen, m.taskLog)
+	}
+	for name, msg := range map[string]tea.Msg{
+		"taskLogMsg":     taskLogMsg{page: p, token: p.token, summary: TaskSummary{ID: "task", Status: contract.TaskCompleted}},
+		"taskCancelMsg":  taskCancelMsg{page: p, token: p.token},
+		"taskLogTickMsg": taskLogTickMsg{page: p, tickSeq: p.tickSeq},
+	} {
+		out, _ := m.Update(msg)
+		m2, ok := out.(appModel)
+		if !ok {
+			t.Fatalf("%s Update 返回类型错误: %T", name, out)
+		}
+		if m2.screen != screenTools || m2.taskLog != nil {
+			t.Fatalf("%s 迟到消息不应改变状态: screen=%v taskLog=%v", name, m2.screen, m2.taskLog)
+		}
+	}
+}
+
+func snapshotTree(t *testing.T, root string) []string {
+	t.Helper()
+	var paths []string
+	err := filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		if path == root {
+			return nil
+		}
+		rel, rerr := filepath.Rel(root, path)
+		if rerr != nil {
+			return rerr
+		}
+		paths = append(paths, rel)
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk %s: %v", root, err)
+	}
+	sort.Strings(paths)
+	return paths
+}
+
+func TestTaskLogReadOnlyNoFilesystemMutation(t *testing.T) {
+	fb := &fakeBackend{
+		loadTask: TaskSummary{ID: "task", Type: "gpuburn", Status: contract.TaskRunning},
+		taskLog:  "a\nb",
+	}
+	cfg := newTestConfig(t, fb)
+	if err := os.WriteFile(filepath.Join(cfg.Root, "existing.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	before := snapshotTree(t, cfg.Root)
+
+	p := newTaskLogPage(fb, "task", screenTools, time.Millisecond)
+	cmd := p.load()
+	p, _ = taskLogUpdate(t, p, cmd().(taskLogMsg))
+	// 轮询两次 + 取消一次。
+	for i := 0; i < 2; i++ {
+		np, c := taskLogUpdate(t, p, taskLogTickMsg{page: p, tickSeq: p.tickSeq})
+		if c == nil {
+			t.Fatal("运行中 tick 应返回命令")
+		}
+		p, _ = taskLogUpdate(t, np, c().(taskLogMsg))
+	}
+	p, _ = taskLogUpdate(t, p, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("c")})
+	p, cc := taskLogUpdate(t, p, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("y")})
+	p, _ = taskLogUpdate(t, p, cc().(taskCancelMsg))
+
+	after := snapshotTree(t, cfg.Root)
+	if !reflect.DeepEqual(before, after) {
+		t.Fatalf("日志页轮询/取消不应改动文件系统: before=%v after=%v", before, after)
 	}
 }

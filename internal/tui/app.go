@@ -528,9 +528,6 @@ func (m appModel) updateTaskLog(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	if msg.Type == tea.KeyEsc {
-		if p.cancelBusy {
-			return m, nil // 取消请求进行中禁止离开
-		}
 		if p.confirming {
 			p.confirming = false
 			return m, nil

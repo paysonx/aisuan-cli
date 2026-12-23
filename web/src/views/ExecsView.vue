@@ -256,9 +256,12 @@ async function load(): Promise<void> {
     if (seq !== requestSeq) return
     rows.value = res.results
     total.value = res.total
-    if (res.results.length === 0 && page.value > 1 && res.total > 0) {
-      page.value -= 1
-      void load()
+    if (res.results.length === 0 && page.value > 1) {
+      const maxPage = Math.max(1, Math.ceil(res.total / pageSize.value))
+      if (page.value !== maxPage) {
+        page.value = maxPage
+        void load()
+      }
     }
   } catch (err) {
     if (seq !== requestSeq) return

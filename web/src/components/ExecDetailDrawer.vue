@@ -77,7 +77,7 @@
           <el-button
             type="primary"
             :loading="retrying"
-            :disabled="!canAct"
+            :disabled="!canAct || actionBusy"
             @click="handleRetry"
           >
             重跑
@@ -86,7 +86,7 @@
             type="danger"
             plain
             :loading="deleting"
-            :disabled="!canAct"
+            :disabled="!canAct || actionBusy"
             @click="handleDelete"
           >
             删除
@@ -99,7 +99,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { deleteExec, fetchExec, retryExec } from '@/api'
 import { ApiError } from '@/api/request'
@@ -121,14 +121,31 @@ const emit = defineEmits<{
 const detail = ref<ExecResult | null>(null)
 const loading = ref(false)
 const error = ref('')
-const retrying = ref(false)
-const deleting = ref(false)
+
+interface PendingAction {
+  kind: 'retry' | 'delete'
+  token: number
+}
+
+const pendingActions = reactive(new Map<number, PendingAction>())
+const confirmingDelete = ref(false)
 
 let loadSeq = 0
+let actionSeq = 0
 
 const canAct = computed(
   () => props.execId !== null && detail.value !== null && !loading.value && !error.value,
 )
+
+const retrying = computed(
+  () => props.execId !== null && pendingActions.get(props.execId)?.kind === 'retry',
+)
+
+const deleting = computed(
+  () => props.execId !== null && pendingActions.get(props.execId)?.kind === 'delete',
+)
+
+const actionBusy = computed(() => confirmingDelete.value || retrying.value || deleting.value)
 
 function errorText(err: unknown, fallback: string): string {
   if (err instanceof ApiError) return err.message
@@ -162,8 +179,6 @@ function reload(): void {
 function resetForOpen(): void {
   detail.value = null
   error.value = ''
-  retrying.value = false
-  deleting.value = false
 }
 
 function resetAll(): void {
@@ -193,26 +208,37 @@ watch(
 
 async function handleRetry(): Promise<void> {
   const id = props.execId
-  if (id === null || retrying.value || !detail.value) return
-  retrying.value = true
+  if (id === null || !detail.value || pendingActions.has(id)) return
+  const token = ++actionSeq
+  pendingActions.set(id, { kind: 'retry', token })
   try {
     const res = await retryExec(id)
-    if (props.modelValue && props.execId === id) {
+    const current = pendingActions.get(id)
+    if (
+      current &&
+      current.token === token &&
+      props.modelValue &&
+      props.execId === id
+    ) {
       detail.value = res
       error.value = ''
+      loadSeq += 1
+      loading.value = false
     }
     ElMessage.success('重跑完成，已生成新的执行记录')
     emit('changed')
   } catch (err) {
     ElMessage.error(errorText(err, '重跑失败'))
   } finally {
-    retrying.value = false
+    const current = pendingActions.get(id)
+    if (current && current.token === token) pendingActions.delete(id)
   }
 }
 
 async function handleDelete(): Promise<void> {
   const id = props.execId
-  if (id === null || deleting.value || !detail.value) return
+  if (id === null || !detail.value || pendingActions.has(id) || confirmingDelete.value) return
+  confirmingDelete.value = true
   try {
     await ElMessageBox.confirm(DELETE_CONFIRM_TEXT, '删除执行记录', {
       type: 'warning',
@@ -221,17 +247,30 @@ async function handleDelete(): Promise<void> {
     })
   } catch {
     return
+  } finally {
+    confirmingDelete.value = false
   }
-  deleting.value = true
+  if (!props.modelValue || props.execId !== id || pendingActions.has(id)) return
+  const token = ++actionSeq
+  pendingActions.set(id, { kind: 'delete', token })
   try {
     await deleteExec(id)
     ElMessage.success('执行记录已删除')
     emit('changed')
-    emit('update:modelValue', false)
+    const current = pendingActions.get(id)
+    if (
+      current &&
+      current.token === token &&
+      props.modelValue &&
+      props.execId === id
+    ) {
+      emit('update:modelValue', false)
+    }
   } catch (err) {
     ElMessage.error(errorText(err, '删除执行记录失败'))
   } finally {
-    deleting.value = false
+    const current = pendingActions.get(id)
+    if (current && current.token === token) pendingActions.delete(id)
   }
 }
 

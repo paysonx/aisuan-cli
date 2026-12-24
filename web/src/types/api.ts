@@ -85,6 +85,19 @@ export interface OsDistItem {
   count: number
 }
 
+export interface DashboardDelivery {
+  machine_id: string
+  hostname: string
+  ips: string[]
+  online: boolean
+  has_credentials: boolean
+  stage: string
+  current_step: string
+  step_status: string
+  needs_attention: boolean
+  steps: DeliveryStepState[]
+}
+
 export interface DashboardData {
   generated_at: string
   nodes: {
@@ -108,6 +121,7 @@ export interface DashboardData {
   recent_execs: ExecResult[]
   recent_reports: Report[]
   recent_logs: LogEntry[]
+  deliveries: DashboardDelivery[]
 }
 
 export interface CredentialRequest {
@@ -147,4 +161,141 @@ export interface LogListParams {
   source?: string
   page?: number
   page_size?: number
+}
+
+// ---- 认证与角色（2026-12-24 Web 平台） ----
+
+export type Role = 'admin' | 'operator' | 'reviewer' | 'viewer'
+
+export interface LoginResponse {
+  token: string
+  username: string
+  role: Role
+}
+
+export interface MeResponse {
+  username: string
+  role: Role
+}
+
+// ---- 账号管理 ----
+
+export interface User {
+  id: number
+  username: string
+  role: Role
+  created_at: string
+  updated_at?: string
+}
+
+export interface CreateUserRequest {
+  username: string
+  password: string
+  role: Role
+}
+
+export interface UpdateUserRequest {
+  role?: Role
+  password?: string
+}
+
+// ---- 审计 ----
+
+export interface AuditEntry {
+  id: number
+  actor: string
+  action: string
+  target?: string
+  machine_id?: string
+  detail?: string
+  result?: string
+  created_at: string
+}
+
+export interface AuditListParams {
+  limit?: number
+  actor?: string
+  action?: string
+}
+
+// ---- 交付流程 ----
+
+export type DeliveryStep =
+  | 'precheck'
+  | 'collect'
+  | 'stress-plan'
+  | 'stress'
+  | 'second-collect'
+  | 'review'
+
+export type StepStatus = 'pending' | 'running' | 'success' | 'failed' | 'review'
+
+export interface DeliveryStepState {
+  machine_id: string
+  step: DeliveryStep
+  status: StepStatus
+  detail?: string
+  started_at?: string
+  updated_at: string
+}
+
+export type RunStepKind = 'precheck' | 'collect' | 'stress' | 'second-collect' | 'report'
+
+export type TaskStatus = 'pending' | 'running' | 'success' | 'failed' | 'canceled'
+
+export interface Task {
+  id: number
+  machine_id: string
+  kind: string
+  status: TaskStatus
+  remote_id?: string
+  log?: string
+  created_at: string
+  updated_at: string
+}
+
+export interface TaskListParams {
+  machine_id?: string
+  limit?: number
+}
+
+export interface ReviewRequest {
+  conclusion: 'pass' | 'fail'
+  note?: string
+}
+
+// ---- 压测档位 ----
+
+export interface StressTool {
+  name: string
+  duration?: number
+  args?: string[]
+}
+
+export interface StressProfile {
+  name: string
+  tools: StressTool[]
+}
+
+export interface StressPreset {
+  name: string
+  profile: StressProfile
+  builtin: boolean
+  created_at: string
+  updated_at: string
+}
+
+export interface PresetRequest {
+  name?: string
+  profile: StressProfile
+}
+
+// ---- 心跳进度摘要（contract.ProgressSummary） ----
+
+export interface ProgressSummary {
+  phase: string
+  step: string
+  status: string
+  detail?: string
+  percent: number
 }

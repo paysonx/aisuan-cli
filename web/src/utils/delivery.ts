@@ -24,6 +24,7 @@ export const STEP_STATUS_LABELS: Record<StepStatus, string> = {
   success: '已完成',
   failed: '失败',
   review: '待复核',
+  partial_success: '部分成功',
 }
 
 export function stepStatusTagType(
@@ -37,6 +38,8 @@ export function stepStatusTagType(
     case 'failed':
       return 'danger'
     case 'review':
+      return 'warning'
+    case 'partial_success':
       return 'warning'
     default:
       return 'info'
@@ -58,6 +61,7 @@ export const TASK_STATUS_LABELS: Record<TaskStatus, string> = {
   success: '成功',
   failed: '失败',
   canceled: '已取消',
+  partial_success: '部分成功',
 }
 
 export function taskStatusTagType(
@@ -74,6 +78,8 @@ export function taskStatusTagType(
       return 'danger'
     case 'canceled':
       return 'info'
+    case 'partial_success':
+      return 'warning'
     default:
       return 'info'
   }

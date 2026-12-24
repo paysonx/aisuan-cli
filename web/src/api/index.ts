@@ -20,6 +20,7 @@ import type {
   PresetRequest,
   Report,
   ReportListParams,
+  ReportResponse,
   ReviewRequest,
   RunStepKind,
   StressPreset,
@@ -111,10 +112,6 @@ export function fetchReports(p: ReportListParams): Promise<{ reports: Report[] }
     page: p.page ?? 1,
     page_size: p.page_size ?? 10,
   })
-}
-
-export function fetchReport(id: number): Promise<Report> {
-  return request<Report>(`/reports/${id}`)
 }
 
 export function deleteReport(id: number): Promise<{ ok: boolean }> {
@@ -221,6 +218,27 @@ export function deletePreset(name: string): Promise<{ ok: boolean }> {
 export function fetchSteps(machineId: string): Promise<{ steps: DeliveryStepState[] }> {
   return request<{ steps: DeliveryStepState[] }>(
     `/nodes/${encodeURIComponent(machineId)}/steps`,
+  )
+}
+
+/**
+ * 兼容两种调用：
+ * - `fetchReport(id)`：按归档报告 id 读取证据包详情（GET /reports/:id）；
+ * - `fetchReport(machineId, step)`：读取节点交付采集报告及模块字段 schema
+ *   （GET /nodes/:id/report?step=...，默认 step='collect'）。
+ */
+export function fetchReport(id: number): Promise<Report>
+export function fetchReport(machineId: string, step?: string): Promise<ReportResponse>
+export function fetchReport(
+  idOrMachineId: number | string,
+  step: string = 'collect',
+): Promise<Report | ReportResponse> {
+  if (typeof idOrMachineId === 'number') {
+    return request<Report>(`/reports/${idOrMachineId}`)
+  }
+  return getJSON<ReportResponse>(
+    `/nodes/${encodeURIComponent(idOrMachineId)}/report`,
+    { step },
   )
 }
 

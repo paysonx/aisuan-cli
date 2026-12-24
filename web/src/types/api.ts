@@ -228,7 +228,7 @@ export type DeliveryStep =
   | 'second-collect'
   | 'review'
 
-export type StepStatus = 'pending' | 'running' | 'success' | 'failed' | 'review'
+export type StepStatus = 'pending' | 'running' | 'success' | 'failed' | 'review' | 'partial_success'
 
 export interface DeliveryStepState {
   machine_id: string
@@ -241,7 +241,7 @@ export interface DeliveryStepState {
 
 export type RunStepKind = 'precheck' | 'collect' | 'stress' | 'second-collect' | 'report'
 
-export type TaskStatus = 'pending' | 'running' | 'success' | 'failed' | 'canceled'
+export type TaskStatus = 'pending' | 'running' | 'success' | 'failed' | 'canceled' | 'partial_success'
 
 export interface Task {
   id: number
@@ -262,6 +262,41 @@ export interface TaskListParams {
 export interface ReviewRequest {
   conclusion: 'pass' | 'fail'
   note?: string
+}
+
+// ---- 采集报告（contract.Report JSON + 模块字段 schema） ----
+
+export interface CollectMeasurement {
+  value?: unknown
+  unit?: string
+  source?: string
+  status?: string
+  detail?: string
+}
+
+export interface CollectModule {
+  status: string
+  data: Record<string, unknown>
+  warnings?: string[]
+}
+
+export interface CollectReport {
+  schema_version?: string
+  mode?: string
+  run_dir?: string
+  device?: { identity?: string; hostname?: string; os?: string; collected_at?: string }
+  toolchain?: Record<string, { present: boolean; version?: string }>
+  modules?: Record<string, CollectModule>
+}
+
+export interface ModuleField {
+  key: string
+  label: string
+}
+
+export interface ReportResponse {
+  report: CollectReport
+  schema: Record<string, ModuleField[]>
 }
 
 // ---- 压测档位 ----

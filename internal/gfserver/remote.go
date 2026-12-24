@@ -43,6 +43,35 @@ func collectCommand() string {
 	return "aisuan collect --all --json --no-pager"
 }
 
+// collectModules 是采集模块白名单（固定顺序，与 CLI 查询 flag 的声明顺序一致）。
+var collectModules = []string{"cpu", "memory", "disk", "network", "gpu", "bmc", "raid", "oem", "psu"}
+
+// collectCommandModules 返回仅采集指定模块的命令（白名单校验、固定顺序、去重）。
+// 模块名必须精确命中白名单；任一非法名或空列表直接返回 ErrCommandNotAllowed，绝不拼接用户输入。
+func collectCommandModules(names []string) (string, error) {
+	if len(names) == 0 {
+		return "", fmt.Errorf("%w：模块列表不能为空", ErrCommandNotAllowed)
+	}
+	allowed := make(map[string]bool, len(collectModules))
+	for _, m := range collectModules {
+		allowed[m] = true
+	}
+	want := make(map[string]bool, len(names))
+	for _, n := range names {
+		if !allowed[n] {
+			return "", fmt.Errorf("%w：非法模块名 %q", ErrCommandNotAllowed, n)
+		}
+		want[n] = true
+	}
+	flags := make([]string, 0, len(want))
+	for _, m := range collectModules {
+		if want[m] {
+			flags = append(flags, "--"+m)
+		}
+	}
+	return "aisuan collect " + strings.Join(flags, " ") + " --json --no-pager", nil
+}
+
 // secondCollectCommand 返回第二批采集命令。
 func secondCollectCommand() string {
 	return "aisuan second-collect --json --no-pager"

@@ -252,7 +252,8 @@ func (s *Server) handleCollectReport(r *ghttp.Request) {
 // ---- 执行流程步骤 ----
 
 type runStepRequest struct {
-	Preset string `json:"preset"`
+	Preset  string   `json:"preset"`
+	Modules []string `json:"modules"`
 }
 
 // handleRunStep 处理 POST /api/v1/nodes/:id/steps/:step/run（仅 admin/operator）。
@@ -324,7 +325,16 @@ func (s *Server) handleRunStep(r *ghttp.Request) {
 		case "precheck":
 			cmd = precheckCommand()
 		case "collect":
-			cmd = collectCommand()
+			if len(req.Modules) > 0 {
+				moduleCmd, cerr := collectCommandModules(req.Modules)
+				if cerr != nil {
+					writeErr(r, http.StatusBadRequest, "采集模块校验失败："+cerr.Error())
+					return
+				}
+				cmd = moduleCmd
+			} else {
+				cmd = collectCommand()
+			}
 		case "second-collect":
 			cmd = secondCollectCommand()
 		case "report":
@@ -359,7 +369,7 @@ func (s *Server) handleRunStep(r *ghttp.Request) {
 	} else {
 		go func() {
 			defer cancel()
-			s.runSyncCommandTask(ctx, taskCopy, node, creds, cmd, step, hasStep)
+			s.runSyncCommandTask(ctx, taskCopy, node, creds, cmd, step, hasStep, req.Modules)
 		}()
 	}
 	writeJSON(r, http.StatusOK, map[string]any{"task": task})
@@ -375,7 +385,7 @@ func (s *Server) markTaskCanceled(task server.Task, step server.DeliveryStep, ha
 }
 
 // runSyncCommandTask 在新连接上同步执行一条白名单命令（长超时），并更新任务与步骤状态。
-func (s *Server) runSyncCommandTask(parent context.Context, task server.Task, node server.Node, creds server.Credentials, cmd string, step server.DeliveryStep, hasStep bool) {
+func (s *Server) runSyncCommandTask(parent context.Context, task server.Task, node server.Node, creds server.Credentials, cmd string, step server.DeliveryStep, hasStep bool, modules []string) {
 	defer s.unregisterCancel(task.ID)
 	started := s.now().UTC()
 	if hasStep {
@@ -426,6 +436,55 @@ func (s *Server) runSyncCommandTask(parent context.Context, task server.Task, no
 			logText = truncateTail(logText+"\n"+detail, maxTaskLogBytes)
 		}
 		fail(detail, logText)
+		return
+	}
+	if task.Kind == "collect" && len(modules) > 0 && (res.ExitCode == 0 || isPartialExit(res.ExitCode)) {
+		// 仅重试异常模块：把本次结果合并进旧报告，保留未重试模块的成功结果。
+		newReport, perr := parseCollectReport(res.Stdout)
+		if perr != nil {
+			fail("采集报告解析失败："+perr.Error(), output)
+			return
+		}
+		var oldReport *contract.Report
+		oldJSON, gerr := s.store.GetDeliveryReport(task.MachineID, string(step))
+		if gerr != nil && !errors.Is(gerr, server.ErrNotFound) {
+			fail("读取历史采集报告失败："+gerr.Error(), output)
+			return
+		}
+		if gerr == nil {
+			oldReport, perr = parseCollectReport(oldJSON)
+			if perr != nil {
+				fail("历史采集报告解析失败："+perr.Error(), output)
+				return
+			}
+		}
+		merged := mergeReports(oldReport, newReport, modules)
+		mergedJSON, merr := json.Marshal(merged)
+		if merr != nil {
+			fail("合并采集报告失败："+merr.Error(), output)
+			return
+		}
+		if err := s.store.SaveDeliveryReport(task.MachineID, string(step), string(mergedJSON)); err != nil {
+			s.logf("error", "delivery", "保存采集报告失败（%s）：%v", task.MachineID, err)
+		}
+		logText := output
+		if logText == "" {
+			logText = "退出码 0"
+		}
+		if summary := collectPartialSummary(merged); len(summary) > 0 {
+			detail := "部分成功：异常模块 " + strings.Join(summary, "、")
+			s.updateTask(task.ID, server.TaskPartialSuccess, "", logText)
+			if hasStep {
+				s.setStep(task.MachineID, step, server.StepPartialSuccess, detail, nil)
+			}
+			s.logf("warning", "tasks", "任务 #%d（%s %s）部分成功：%s", task.ID, task.Kind, task.MachineID, detail)
+			return
+		}
+		s.updateTask(task.ID, server.TaskSuccess, "", logText)
+		if hasStep {
+			s.setStep(task.MachineID, step, server.StepSuccess, "命令完成（退出码 0）", nil)
+		}
+		s.logf("success", "tasks", "任务 #%d（%s %s）完成", task.ID, task.Kind, task.MachineID)
 		return
 	}
 	if isPartialOutcome(task.Kind, res.ExitCode) {

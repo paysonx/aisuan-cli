@@ -367,6 +367,30 @@ func (s *Server) runSyncCommandTask(parent context.Context, task server.Task, no
 		fail(detail, logText)
 		return
 	}
+	if isPartialOutcome(task.Kind, res.ExitCode) {
+		// collect/second-collect 退出码 2 表示存在异常模块：标记 partial_success；
+		// 报告解析必须使用干净的 res.Stdout（output 已被合并与截断）。
+		report, perr := parseCollectReport(res.Stdout)
+		if perr != nil {
+			fail("采集报告解析失败："+perr.Error(), output)
+			return
+		}
+		detail := "部分成功（退出码 2）"
+		if summary := collectPartialSummary(report); len(summary) > 0 {
+			detail = "部分成功：异常模块 " + strings.Join(summary, "、")
+		}
+		if task.Kind == "collect" {
+			if err := s.store.SaveDeliveryReport(task.MachineID, string(step), strings.TrimSpace(res.Stdout)); err != nil {
+				s.logf("error", "delivery", "保存采集报告失败（%s）：%v", task.MachineID, err)
+			}
+		}
+		s.updateTask(task.ID, server.TaskPartialSuccess, "", output)
+		if hasStep {
+			s.setStep(task.MachineID, step, server.StepPartialSuccess, detail, nil)
+		}
+		s.logf("warning", "tasks", "任务 #%d（%s %s）部分成功：%s", task.ID, task.Kind, task.MachineID, detail)
+		return
+	}
 	if res.ExitCode != 0 {
 		detail := "执行失败（退出码 " + itoa(res.ExitCode) + "）"
 		logText := output

@@ -84,7 +84,7 @@ func mapRemoteStatus(raw string) server.TaskStatus {
 
 func isTerminalTaskStatus(status server.TaskStatus) bool {
 	switch status {
-	case server.TaskSuccess, server.TaskFailed, server.TaskCanceled:
+	case server.TaskSuccess, server.TaskFailed, server.TaskCanceled, server.TaskPartialSuccess:
 		return true
 	}
 	return false

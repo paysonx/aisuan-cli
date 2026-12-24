@@ -122,12 +122,12 @@ func runReport(out io.Writer, opts *rootOpts, rt *runtime) error {
 	if err != nil {
 		return &exitError{code: contract.ExitError, msg: err.Error()}
 	}
-	compareRows, compareNote, err := reportCompareRuns(runDir, rep)
+	beforeSnapshot, afterSnapshot, err := reportCompareRuns(runDir, rep)
 	if err != nil {
 		return &exitError{code: contract.ExitError, msg: err.Error()}
 	}
 
-	input := buildReportInput(rep, state, sheet, anomalies, unverified, stress, compareRows, compareNote, now)
+	input := buildReportInput(rep, state, sheet, anomalies, unverified, stress, beforeSnapshot, afterSnapshot, now)
 
 	sheetPath := filepath.Join(runDir, "config-sheet.json")
 	pdfPath := filepath.Join(runDir, "report.pdf")
@@ -173,7 +173,7 @@ func runReport(out io.Writer, opts *rootOpts, rt *runtime) error {
 }
 
 // buildReportInput 构造 PDF 渲染输入：展示层时间统一为中文格式、落款统一为交付实施部。
-func buildReportInput(rep *contract.Report, state *contract.DeliveryState, sheet *contract.ConfigSheet, anomalies []contract.Anomaly, unverified []string, stress reportStressArtifacts, compareRows []pdf.CompareRow, compareNote string, now time.Time) pdf.ReportInput {
+func buildReportInput(rep *contract.Report, state *contract.DeliveryState, sheet *contract.ConfigSheet, anomalies []contract.Anomaly, unverified []string, stress reportStressArtifacts, beforeSnapshot, afterSnapshot pdf.HardwareSnapshot, now time.Time) pdf.ReportInput {
 	device := rep.Device
 	device.CollectedAt = report.FormatTimeCN(rep.Device.CollectedAt)
 	verdict, reason, reviewedAt := "未复核", "", ""
@@ -203,8 +203,8 @@ func buildReportInput(rep *contract.Report, state *contract.DeliveryState, sheet
 		XidLines:          stress.XidLines,
 		XidSummary:        stress.XidSummary,
 		LogSummaries:      stress.LogSummaries,
-		CompareRows:       compareRows,
-		CompareNote:       compareNote,
+		BeforeSnapshot:    beforeSnapshot,
+		AfterSnapshot:     afterSnapshot,
 	}
 }
 
@@ -461,88 +461,120 @@ func reportTaskIDFromName(name, prefix, suffix string) string {
 	return id
 }
 
-// reportCompareRuns 读取 collect-2/report.json 生成 GPU 前后对比行；mock 的二次采集不进入正式报告。
-func reportCompareRuns(runDir string, first *contract.Report) ([]pdf.CompareRow, string, error) {
+const (
+	gpuSnapshotTitleBefore = "表 4-1 压测前硬件快照（首次采集 collect-1）"
+	gpuSnapshotTitleAfter  = "表 4-2 压测后硬件快照（二次采集 collect-2）"
+)
+
+// gpuSnapshotHeaders 是第四章两张快照表共用的中文展示字段。
+// 这些字段面向人工阅读，不使用 collect-2 对比时的原始字段键名。
+var gpuSnapshotHeaders = []string{
+	"GPU",
+	"总线地址",
+	"型号",
+	"架构",
+	"显存",
+	"序列号",
+	"PCIe 链路",
+	"温度 摄氏度",
+	"功耗",
+	"功耗上限",
+	"VBIOS 版本",
+}
+
+// reportCompareRuns 为第四章构建压测前（collect-1）与压测后（collect-2）两张 GPU 硬件快照表。
+// 二次采集缺失、为 mock 或非 real 模式时不生成压测后表，仅返回说明文字。
+func reportCompareRuns(runDir string, first *contract.Report) (pdf.HardwareSnapshot, pdf.HardwareSnapshot, error) {
+	before := reportGPUSnapshot(first, gpuSnapshotTitleBefore)
+	after := pdf.HardwareSnapshot{Title: gpuSnapshotTitleAfter}
 	secondPath := filepath.Join(delivery.CollectDir(runDir, delivery.StageCollect2), "report.json")
 	if _, err := os.Stat(secondPath); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return nil, "未找到 collect-2/report.json（尚未执行二次采集）。", nil
+			after.Note = "未找到 collect-2/report.json（尚未执行二次采集），暂无法展示压测后硬件快照。"
+			return before, after, nil
 		}
-		return nil, "", fmt.Errorf("检查二次采集报告失败: %w", err)
+		return pdf.HardwareSnapshot{}, pdf.HardwareSnapshot{}, fmt.Errorf("检查二次采集报告失败: %w", err)
 	}
 	second := &contract.Report{}
 	if err := delivery.ReadJSON(secondPath, second); err != nil {
-		return nil, "", fmt.Errorf("读取二次采集报告失败: %w", err)
+		return pdf.HardwareSnapshot{}, pdf.HardwareSnapshot{}, fmt.Errorf("读取二次采集报告失败: %w", err)
 	}
 	if second.Mode == contract.ModeMock {
-		return nil, "collect-2 为模拟数据（mode=mock），已忽略，不纳入正式报告对比。", nil
+		after.Note = "collect-2 为模拟数据（mode=mock），已忽略，不纳入正式报告，不展示压测后硬件快照。"
+		return before, after, nil
 	}
 	if second.Mode != contract.ModeReal {
-		return nil, fmt.Sprintf("collect-2 模式为 %q，非 real，已忽略对比。", second.Mode), nil
+		after.Note = fmt.Sprintf("collect-2 模式为 %q，非 real，已忽略，不展示压测后硬件快照。", second.Mode)
+		return before, after, nil
 	}
-	var firstMod, secondMod *contract.Module
-	if first != nil {
-		firstMod = first.Modules["gpu"]
-	}
-	secondMod = second.Modules["gpu"]
-	gpuRows := CompareGPUModules(firstMod, secondMod)
-	rows := make([]pdf.CompareRow, 0, len(gpuRows))
-	diffs, omitted := 0, 0
-	for _, r := range gpuRows {
-		if reportCompareFieldIsTopologyRaw(r.Field) {
-			omitted++
-			continue
-		}
-		firstValue := reportCompareDisplayValue(r.First)
-		secondValue := reportCompareDisplayValue(r.Second)
-		if !reportCompareValueUseful(firstValue) && !reportCompareValueUseful(secondValue) {
-			omitted++
-			continue
-		}
-		diff := firstValue != secondValue
-		if diff {
-			diffs++
-		}
-		rows = append(rows, pdf.CompareRow{Field: r.Field, First: firstValue, Second: secondValue, Diff: diff})
-	}
-	note := "二次采集 GPU 数据与首次一致，无差异标记。"
-	if diffs > 0 {
-		note = fmt.Sprintf("共 %d 项字段差异（已标红并标注“差异”）。", diffs)
-	}
-	if omitted > 0 {
-		note += fmt.Sprintf(" 已略去 %d 项无有效实测值或非主要 GPU 信息的字段（如 N/A、拓扑原始输出）。", omitted)
-	}
-	return rows, note, nil
+	after = reportGPUSnapshot(second, gpuSnapshotTitleAfter)
+	return before, after, nil
 }
 
-// reportCompareFieldIsTopologyRaw 判断对比字段是否为 nvidia 拓扑命令的原始输出；
-// 这类内容是多行矩阵文本，不属于第四章要对比的主要 GPU 信息。
-func reportCompareFieldIsTopologyRaw(field string) bool {
-	base := field
-	if i := strings.LastIndex(base, "."); i >= 0 {
-		base = base[i+1:]
+// reportGPUSnapshot 从采集报告整理一张 GPU 硬件快照表：每张 GPU 一行、中文字段一列。
+func reportGPUSnapshot(rep *contract.Report, title string) pdf.HardwareSnapshot {
+	snap := pdf.HardwareSnapshot{Title: title}
+	if rep == nil {
+		snap.Note = "未提供采集报告，无法展示 GPU 硬件快照。"
+		return snap
 	}
-	switch base {
-	case "nvlink_topology", "p2p_nvlink", "p2p_pcie":
-		return true
+	mod := rep.Modules["gpu"]
+	if mod == nil {
+		snap.Note = "本次采集未返回 GPU 模块数据。"
+		return snap
 	}
-	return false
+	gpus := dataRecordSlice(hardwareNormalizeData(mod.Data), "gpus")
+	if len(gpus) == 0 {
+		if mod.Status != "" && mod.Status != contract.ModuleOK {
+			snap.Note = fmt.Sprintf("GPU 模块状态为 %s（%s），未采集到可用硬件数据。", mod.Status.Label(), mod.Status)
+		} else {
+			snap.Note = "本次采集未包含 GPU 硬件数据。"
+		}
+		return snap
+	}
+	snap.Headers = append([]string(nil), gpuSnapshotHeaders...)
+	snap.Rows = make([][]string, 0, len(gpus))
+	for _, g := range gpus {
+		snap.Rows = append(snap.Rows, []string{
+			reportSnapshotCell(recordCell(g, "index")),
+			reportSnapshotCell(shortPCIBusID(recordCell(g, "pci_bus_id"))),
+			reportSnapshotCell(recordCell(g, "model")),
+			reportSnapshotCell(recordCell(g, "architecture")),
+			reportSnapshotCell(recordCell(g, "memory")),
+			reportSnapshotCell(recordCell(g, "serial")),
+			reportSnapshotCell(pcieLinkCell(g, "pcie_gen_current", "pcie_link_width_current")),
+			reportSnapshotCell(reportSnapshotTemperature(g)),
+			reportSnapshotCell(recordUnitCell(g, "power")),
+			reportSnapshotCell(recordUnitCell(g, "current_power_limit")),
+			reportSnapshotCell(recordCell(g, "vbios_version")),
+		})
+	}
+	return snap
 }
 
-// reportCompareDisplayValue 去掉 ANSI 控制序列并把换行/制表符压成单空格，便于表格展示。
-func reportCompareDisplayValue(s string) string {
-	return strings.Join(strings.Fields(stripANSI(s)), " ")
+// reportSnapshotCell 清理快照单元格展示值：去 ANSI/多余空白，无有效实测值时统一显示 "-"。
+func reportSnapshotCell(s string) string {
+	s = strings.TrimSpace(stripANSI(s))
+	if s == "" {
+		return "-"
+	}
+	switch strings.ToLower(s) {
+	case "n/a", "na", "[n/a]", "-", "unsupported", "(unsupported)", "(unknown)", "(missing)", "(error)", "(no_device)", "（无可信值）":
+		return "-"
+	}
+	return strings.Join(strings.Fields(s), " ")
 }
 
-// reportCompareValueUseful 判断对比值是否是有效实测内容；N/A 与状态占位不进入主要 GPU 对比表。
-func reportCompareValueUseful(s string) bool {
-	trimmed := strings.TrimSpace(s)
-	if trimmed == "" {
-		return false
+// reportSnapshotTemperature 返回不带单位的温度值；单位统一体现在表头“温度 摄氏度”中。
+func reportSnapshotTemperature(g contract.Record) string {
+	s := strings.TrimSpace(recordUnitCell(g, "temperature"))
+	if s == "" || s == "-" {
+		return "-"
 	}
-	switch strings.ToLower(trimmed) {
-	case "n/a", "na", "-", "unsupported", "(unsupported)", "(unknown)", "(missing)", "(error)", "(no_device)", "（无可信值）":
-		return false
+	for _, suffix := range []string{"°C", "℃", " C"} {
+		if strings.HasSuffix(s, suffix) {
+			return strings.TrimSpace(strings.TrimSuffix(s, suffix))
+		}
 	}
-	return true
+	return s
 }

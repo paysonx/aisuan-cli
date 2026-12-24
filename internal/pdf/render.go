@@ -793,39 +793,120 @@ func (d *pageDoc) renderStress(in ReportInput) {
 
 func (d *pageDoc) renderCompare(in ReportInput) {
 	d.chapter("第四章 压测前后对比")
-	d.line("首次采集（collect-1）与二次采集（collect-2，压测后）的主要 GPU 信息对比；值不同自动标红并标注“差异”。", 10.5, colMuted)
-	if strings.TrimSpace(in.CompareNote) != "" {
-		d.line(in.CompareNote, 10.5, colBody)
+	d.line("以下分列两张独立的 GPU 硬件快照表，分别对应压测前（首次采集 collect-1）与压测后（二次采集 collect-2）；两表字段与顺序一致，便于人工逐项对照。", 10.5, colMuted)
+	d.renderHardwareSnapshot(in.BeforeSnapshot)
+	d.renderHardwareSnapshot(in.AfterSnapshot)
+}
+
+// snapshotWidths 为 GPU 硬件快照表分配列宽：短列按完整内容保宽，避免总线地址、
+// 功耗单位、中文表头被折断；版面不足时优先压缩最长的可折行文本列（如型号/VBIOS）。
+func (d *pageDoc) snapshotWidths(headers []string, rows [][]string, size float64) []float64 {
+	total := d.pageW - 2*d.margin
+	n := len(headers)
+	if n == 0 {
+		return nil
 	}
-	if len(in.CompareRows) == 0 {
-		d.line("无字段级对比数据。", 10.5, colMuted)
+	const pad = 7.0
+	need := make([]float64, n)
+	floor := make([]float64, n)
+	sumNeed := 0.0
+	for i := range headers {
+		maxW := d.measureWidth(headers[i], size)
+		for _, row := range rows {
+			if i >= len(row) {
+				continue
+			}
+			if w := d.measureWidth(row[i], size); w > maxW {
+				maxW = w
+			}
+		}
+		need[i] = maxW + pad
+		floor[i] = math.Max(d.measureWidth(headers[i], size)+pad, 24)
+		sumNeed += need[i]
+	}
+	widths := append([]float64(nil), need...)
+	if sumNeed > total {
+		excess := sumNeed - total
+		for excess > 1e-9 {
+			idx := -1
+			maxRoom := 0.0
+			for i := range widths {
+				if room := widths[i] - floor[i]; room > maxRoom {
+					idx, maxRoom = i, room
+				}
+			}
+			if idx < 0 {
+				break
+			}
+			cut := math.Min(excess, maxRoom)
+			widths[idx] -= cut
+			excess -= cut
+		}
+	}
+	// 按版心宽度归一化；若极端情况下所有列均已压到表头下限，也按比例缩小防止横向溢出。
+	sum := 0.0
+	for _, w := range widths {
+		sum += w
+	}
+	if sum <= 0 {
+		return widths
+	}
+	for i := range widths {
+		widths[i] /= sum
+	}
+	return widths
+}
+
+// renderHardwareSnapshot 渲染第四章的一张独立 GPU 硬件快照表：
+// 中文字段列 + 每卡一行，不使用原始字段键名、不做差异标记或标红。
+func (d *pageDoc) renderHardwareSnapshot(s HardwareSnapshot) {
+	if d.err != nil {
 		return
 	}
-	d.blank(4)
-	rows := make([][]string, 0, len(in.CompareRows))
-	for _, row := range in.CompareRows {
-		mark := "一致"
-		if row.Diff {
-			mark = "差异"
-		}
-		rows = append(rows, []string{
-			defaultText(row.Field, "-"),
-			defaultText(row.First, "-"),
-			defaultText(row.Second, "-"),
-			mark,
-		})
+	d.blank(6)
+	title := strings.TrimSpace(s.Title)
+	if title != "" {
+		// 表题、表头与首行数据至少同页，避免表题孤悬页底。
+		d.ensure(84)
+		d.line(title, 11.5, colAccent)
+		d.blank(2)
 	}
-	d.tableWithRowColor(
-		[]string{"GPU 字段", "首次采集（压测前）", "二次采集（压测后）", "标记"},
-		[]float64{0.34, 0.24, 0.24, 0.18},
-		rows, 8.5,
-		func(i int) rgb {
-			if i >= 0 && i < len(in.CompareRows) && in.CompareRows[i].Diff {
-				return colRed
+	note := strings.TrimSpace(s.Note)
+	if len(s.Headers) == 0 || len(s.Rows) == 0 {
+		if note == "" {
+			note = "未采集到 GPU 硬件数据。"
+		}
+		d.line(note, 10.5, colMuted)
+		return
+	}
+	size := 9.0
+	switch {
+	case len(s.Headers) >= 14:
+		size = 7.0
+	case len(s.Headers) >= 12:
+		size = 7.5
+	case len(s.Headers) >= 9:
+		size = 7.5
+	case len(s.Headers) >= 7:
+		size = 8.5
+	}
+	rows := make([][]string, len(s.Rows))
+	for i, row := range s.Rows {
+		cells := make([]string, len(s.Headers))
+		for j := range s.Headers {
+			if j < len(row) && strings.TrimSpace(row[j]) != "" {
+				cells[j] = row[j]
+			} else {
+				cells[j] = "-"
 			}
-			return colBody
-		},
-	)
+		}
+		rows[i] = cells
+	}
+	d.table(s.Headers, d.snapshotWidths(s.Headers, rows, size), rows, size)
+	if note != "" {
+		d.blank(2)
+		d.line(note, 9, colMuted)
+	}
 }
 
 func (d *pageDoc) renderAnomalies(in ReportInput) {

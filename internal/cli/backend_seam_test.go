@@ -109,6 +109,27 @@ func TestBackendReviewValidates(t *testing.T) {
 	}
 }
 
+func TestBackendCollectWritesRunDir(t *testing.T) {
+	root := t.TempDir()
+	cfg := SeamConfig{Root: root, MachineID: "m1", Mock: true}
+	var out strings.Builder
+	runDir, err := BackendCollect(context.Background(), &out, cfg, nil, nil)
+	if err != nil {
+		t.Fatalf("BackendCollect error = %v; output:\n%s", err, out.String())
+	}
+	if runDir == "" {
+		t.Fatal("BackendCollect 返回的 runDir 为空")
+	}
+	reportPath := filepath.Join(delivery.CollectDir(runDir, delivery.StageCollect1), "report.json")
+	var report contract.Report
+	if err := delivery.ReadJSON(reportPath, &report); err != nil {
+		t.Fatalf("读取 collect-1/report.json 失败: %v", err)
+	}
+	if want := filepath.Base(runDir); report.RunDir != want {
+		t.Errorf("report.RunDir = %q, want %q", report.RunDir, want)
+	}
+}
+
 func TestBackendStartStressPlanMissingPlan(t *testing.T) {
 	root := t.TempDir()
 	cfg := SeamConfig{Root: root, MachineID: "m1"}

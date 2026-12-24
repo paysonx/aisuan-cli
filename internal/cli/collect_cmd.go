@@ -50,6 +50,7 @@ func newCollectCmd(out io.Writer, opts *rootOpts, rt *runtime) *cobra.Command {
 			if err != nil {
 				return &exitError{code: contract.ExitError, msg: err.Error()}
 			}
+			report.RunDir = filepath.Base(run)
 			collect1 := delivery.CollectDir(run, delivery.StageCollect1)
 			if err := delivery.WriteJSON(filepath.Join(collect1, "report.json"), report); err != nil {
 				return &exitError{code: contract.ExitError, msg: err.Error()}

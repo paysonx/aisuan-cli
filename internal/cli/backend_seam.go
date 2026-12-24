@@ -123,6 +123,7 @@ func BackendCollect(ctx context.Context, out io.Writer, cfg SeamConfig, names []
 	if nerr != nil {
 		return "", &exitError{code: contract.ExitError, msg: nerr.Error()}
 	}
+	report.RunDir = filepath.Base(run)
 	collect1 := delivery.CollectDir(run, delivery.StageCollect1)
 	if werr := delivery.WriteJSON(filepath.Join(collect1, "report.json"), report); werr != nil {
 		return "", &exitError{code: contract.ExitError, msg: werr.Error()}

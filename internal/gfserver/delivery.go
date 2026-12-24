@@ -289,6 +289,16 @@ func (s *Server) handleRunStep(r *ghttp.Request) {
 		return
 	}
 
+	active, err := s.store.HasActiveTask(machineID, kind)
+	if err != nil {
+		writeErr(r, http.StatusInternalServerError, "查询进行中任务失败："+err.Error())
+		return
+	}
+	if active {
+		writeErr(r, http.StatusConflict, "该节点已有进行中的同类型任务")
+		return
+	}
+
 	var (
 		cmd        string
 		presetName string

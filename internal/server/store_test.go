@@ -939,3 +939,60 @@ func TestStoreDeliveryReportSaveGet(t *testing.T) {
 		t.Fatalf("不同 (machine_id, step) 不应命中，得到 %v", err)
 	}
 }
+
+func TestStoreHasActiveTask(t *testing.T) {
+	st, _ := testStore(t)
+
+	// 无任务时没有任何进行中任务。
+	active, err := st.HasActiveTask("m-1", "collect")
+	if err != nil {
+		t.Fatalf("HasActiveTask empty: %v", err)
+	}
+	if active {
+		t.Fatalf("无任务时不应有进行中任务")
+	}
+
+	// running 的 collect 命中；不同 kind、不同 machine 不命中。
+	running, err := st.CreateTask(Task{MachineID: "m-1", Kind: "collect", Status: TaskRunning})
+	if err != nil {
+		t.Fatalf("CreateTask running: %v", err)
+	}
+	if active, err := st.HasActiveTask("m-1", "collect"); err != nil || !active {
+		t.Fatalf("running collect 应命中: active=%v err=%v", active, err)
+	}
+	if active, err := st.HasActiveTask("m-1", "stress"); err != nil || active {
+		t.Fatalf("不同 kind 不应命中: active=%v err=%v", active, err)
+	}
+	if active, err := st.HasActiveTask("m-2", "collect"); err != nil || active {
+		t.Fatalf("不同 machine 不应命中: active=%v err=%v", active, err)
+	}
+
+	// 更新为 success 后不再命中。
+	running.Status = TaskSuccess
+	if err := st.UpdateTask(running); err != nil {
+		t.Fatalf("UpdateTask success: %v", err)
+	}
+	if active, err := st.HasActiveTask("m-1", "collect"); err != nil || active {
+		t.Fatalf("success 不应命中: active=%v err=%v", active, err)
+	}
+
+	// pending 也命中。
+	pending, err := st.CreateTask(Task{MachineID: "m-1", Kind: "collect", Status: TaskPending})
+	if err != nil {
+		t.Fatalf("CreateTask pending: %v", err)
+	}
+	if active, err := st.HasActiveTask("m-1", "collect"); err != nil || !active {
+		t.Fatalf("pending 应命中: active=%v err=%v", active, err)
+	}
+
+	// 所有已结束状态都不阻塞。
+	for _, status := range []TaskStatus{TaskSuccess, TaskFailed, TaskCanceled, TaskPartialSuccess} {
+		pending.Status = status
+		if err := st.UpdateTask(pending); err != nil {
+			t.Fatalf("UpdateTask %s: %v", status, err)
+		}
+		if active, err := st.HasActiveTask("m-1", "collect"); err != nil || active {
+			t.Fatalf("%s 不应命中: active=%v err=%v", status, active, err)
+		}
+	}
+}

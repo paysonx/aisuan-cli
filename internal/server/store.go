@@ -1204,6 +1204,21 @@ func (s *Store) ListTasks(machineID string, limit int) ([]Task, error) {
 	return out, nil
 }
 
+// HasActiveTask 判断某机器某类型是否已有 running/pending 的任务。
+// 已结束（success/failed/canceled/partial_success）不计入，避免误杀合法重试。
+func (s *Store) HasActiveTask(machineID, kind string) (bool, error) {
+	var one int
+	err := s.db.QueryRow(`SELECT 1 FROM tasks WHERE machine_id = ? AND kind = ? AND status IN ('running','pending') LIMIT 1`,
+		machineID, kind).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("查询进行中任务失败: %w", err)
+	}
+	return true, nil
+}
+
 // ---- 压测档位 ----
 
 // StressPreset 是持久化的压测档位（profile 列存 contract.StressProfile 的 JSON）。

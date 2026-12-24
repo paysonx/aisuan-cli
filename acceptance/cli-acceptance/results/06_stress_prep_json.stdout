@@ -1,0 +1,25 @@
+{
+  "schema_version": "1.0",
+  "machine_id": "cli-accept-demo",
+  "machine_id_source": "flag:--machine-id",
+  "run_dir": "/var/lib/aisuan/delivery/cli-accept-demo/001",
+  "plan_path": "/var/lib/aisuan/delivery/cli-accept-demo/001/stress-plan.json",
+  "profile": {
+    "name": "demo",
+    "tools": [
+      {
+        "name": "gpuburn",
+        "duration": 120
+      }
+    ]
+  },
+  "temp_guard": {
+    "max_celsius": 85,
+    "sample_sec": 2
+  },
+  "gpu_precheck": "模拟模式：跳过真实 GPU 架构查询",
+  "mock": true,
+  "phase": "z3_stress_prep",
+  "phase_status": "done",
+  "next_command": "aisuan gpu stress --plan /var/lib/aisuan/delivery/cli-accept-demo/001/stress-plan.json"
+}

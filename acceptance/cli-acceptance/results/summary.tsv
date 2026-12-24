@@ -1,0 +1,20 @@
+case	exit	stdout_bytes	stderr_bytes	json_valid	schema_version	argv
+01_root_help	0	3367	0	-	-	/tmp/aisuan-cli-accept/aisuan --help
+02_check_tools_json	0	850	0	yes	1.0	/tmp/aisuan-cli-accept/aisuan check-tools --json --machine-id cli-accept-demo
+03_precheck_json	0	1182	0	yes	1.0	/tmp/aisuan-cli-accept/aisuan precheck --json --machine-id cli-accept-demo
+04_collect_mock_json	0	49943	0	yes	1.0	/tmp/aisuan-cli-accept/aisuan collect --mock --json --machine-id cli-accept-demo
+05b_presets_add_json	1	0	30	no	-	/tmp/aisuan-cli-accept/aisuan presets add {"name":"demo","tools":[{"name":"gpuburn","duration":120}]} --json
+05_presets_list_json	0	501	0	yes	1.0	/tmp/aisuan-cli-accept/aisuan presets list --json
+06_stress_prep_json	0	689	0	yes	1.0	/tmp/aisuan-cli-accept/aisuan stress-prep --mock --preset demo --json --machine-id cli-accept-demo
+07_gpu_info_mock_json	0	4327	0	yes	1.0	/tmp/aisuan-cli-accept/aisuan gpu info --mock --json --machine-id cli-accept-demo
+08_flow_status_json	0	1833	0	yes	1.0	/tmp/aisuan-cli-accept/aisuan flow status --json --machine-id cli-accept-demo
+09_review_json	0	419	0	yes	1.0	/tmp/aisuan-cli-accept/aisuan review --verdict pass --reason 验收演示 --json --machine-id cli-accept-demo
+10_second_collect_json	0	7563	0	yes	1.0	/tmp/aisuan-cli-accept/aisuan second-collect --json --machine-id cli-accept-demo
+11_report_mock_rejected_json	1	0	171	no	-	/tmp/aisuan-cli-accept/aisuan report --json --machine-id cli-accept-demo
+12_task_list_json	0	4332	0	yes	1.0	/tmp/aisuan-cli-accept/aisuan task list --json
+13_agent_print_unit_json	0	738	0	yes	1.0	/tmp/aisuan-cli-accept/aisuan agent --print-unit --json --server http://127.0.0.1:8080
+14_error_streams	1	0	40	-	-	/tmp/aisuan-cli-accept/aisuan --cpu --memory
+15_machine_id_override	0	1263	0	yes	1.0	/tmp/aisuan-cli-accept/aisuan flow status --json --machine-id node-07
+16_output_flag	0	501	0	yes	1.0	/tmp/aisuan-cli-accept/aisuan presets list --json --output /root/cli-aisuan/acceptance/cli-acceptance/results/output-flag.json
+17_verbose_diagnostic	0	501	11	-	-	/tmp/aisuan-cli-accept/aisuan presets list --json --verbose
+18_flow_status_text	0	1293	0	-	-	/tmp/aisuan-cli-accept/aisuan flow status --machine-id cli-accept-demo

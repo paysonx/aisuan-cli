@@ -395,7 +395,7 @@ func TestStressPlanModeRejectsFlags(t *testing.T) {
 	})
 	t.Run("json", func(t *testing.T) {
 		code, out := runWithRuntime(rt, "--json", "--machine-id", "node-reject", "gpu", "stress", "--plan")
-		if code != contract.ExitError || !strings.Contains(out, "不支持 --json") {
+		if code != contract.ExitError || !strings.Contains(out, `"schema_version"`) || !strings.Contains(out, `"all_completed": false`) {
 			t.Fatalf("json 计划 exit = %d, out=%s", code, out)
 		}
 		assertNoStressTask(t, rt)
@@ -519,5 +519,109 @@ func TestMarkStressPhaseDonePersistsWithoutFinalTask(t *testing.T) {
 	}
 	if rec := state.Phases[contract.PhaseStress]; rec.TaskID != "task-z" {
 		t.Errorf("rec.TaskID = %q, want task-z", rec.TaskID)
+	}
+}
+
+func TestStressPlanContinuesAfterToolFailureAndReportsFailed(t *testing.T) {
+	runFn := func(ctx context.Context, command []string) (string, int, error) {
+		joined := strings.Join(command, " ")
+		switch {
+		case strings.Contains(joined, "temperature.gpu,power.draw"):
+			return "40.5, 120.0\n", 0, nil
+		case len(command) > 0 && command[0] == "dmesg":
+			return "", 0, nil
+		default:
+			return fakeNvidiaSmi([]string{"9.0"}, []string{"0"})(ctx, command)
+		}
+	}
+	cfg, _ := stressConfigFor(t, "nvidia-smi", "gpu_burn", "nvbandwidth")
+	rt := testRuntime(t, withStressRun(runFn))
+	run, err := delivery.NewRunDir(rt.Store.Root(), "node-plan-fail")
+	if err != nil {
+		t.Fatalf("NewRunDir error = %v", err)
+	}
+	plan := delivery.StressPlan{
+		SchemaVersion: "1.0",
+		Profile: contract.StressProfile{
+			Name: "plan-fail-test",
+			Tools: []contract.StressTool{
+				{Name: "gpuburn", Duration: 60, Args: []string{"-d"}},
+				{Name: "fieldiag"},
+				{Name: "nvbandwidth", Duration: 300},
+			},
+		},
+		TempGuard: contract.TempGuard{MaxCelsius: 85, SampleSec: 2},
+		RunDir:    run,
+	}
+	if err := delivery.WriteStressPlan(run, plan); err != nil {
+		t.Fatalf("WriteStressPlan error = %v", err)
+	}
+
+	done := make(chan stressResult, 1)
+	go func() {
+		code, out := runWithRuntime(rt, "--config", cfg, "--machine-id", "node-plan-fail", "gpu", "stress", "--plan")
+		done <- stressResult{code: code, out: out}
+	}()
+
+	seen := map[string]bool{}
+	first := waitForNewRunningTask(t, rt, seen)
+	seen[first.ID] = true
+	appendTaskLog(t, rt, first.ID, "gpuburn: failed\n")
+	if err := finishStoredTask(rt.Store, first.ID, contract.TaskFailed, 1); err != nil {
+		t.Fatalf("结束失败任务: %v", err)
+	}
+
+	// fieldiag 缺少可执行文件，预检失败后仍应继续执行计划内下一个工具。
+	third := waitForNewRunningTask(t, rt, seen)
+	seen[third.ID] = true
+	if third.Type != "nvbandwidth" {
+		t.Fatalf("失败后继续执行的任务 type = %q, want nvbandwidth", third.Type)
+	}
+	appendTaskLog(t, rt, third.ID, "nvbandwidth: done\n")
+	if err := finishStoredTask(rt.Store, third.ID, contract.TaskCompleted, 0); err != nil {
+		t.Fatalf("结束完成任务: %v", err)
+	}
+
+	var res stressResult
+	select {
+	case res = <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("包含失败工具的计划未在后续任务结束后退出")
+	}
+	if res.code != contract.ExitError {
+		t.Fatalf("exit = %d, want %d; out=%s", res.code, contract.ExitError, res.out)
+	}
+	for _, want := range []string{
+		"计划工具 1/3: gpuburn",
+		"计划工具 3/3: nvbandwidth",
+		"压测计划 plan-fail-test 已执行完毕（成功 1/3，失败 2）",
+		"fieldiag",
+	} {
+		if !strings.Contains(res.out, want) {
+			t.Errorf("输出缺少 %q:\n%s", want, res.out)
+		}
+	}
+	taskMap, err := delivery.ReadStressTaskMap(run)
+	if err != nil {
+		t.Fatalf("读取 stress-tasks.json 失败: %v", err)
+	}
+	if len(taskMap.Tasks) != 3 {
+		t.Fatalf("stress-tasks.json 条目数 = %d, want 3", len(taskMap.Tasks))
+	}
+	if taskMap.Tasks[0].Tool != "gpuburn" || taskMap.Tasks[0].TaskID != first.ID ||
+		taskMap.Tasks[0].Status != string(contract.TaskFailed) {
+		t.Errorf("gpuburn 映射 = %+v", taskMap.Tasks[0])
+	}
+	if taskMap.Tasks[1].Tool != "fieldiag" || taskMap.Tasks[1].TaskID != "" ||
+		taskMap.Tasks[1].Status != string(contract.TaskFailed) || taskMap.Tasks[1].Error == "" {
+		t.Errorf("fieldiag 预检失败映射 = %+v", taskMap.Tasks[1])
+	}
+	if taskMap.Tasks[2].Tool != "nvbandwidth" || taskMap.Tasks[2].TaskID != third.ID ||
+		taskMap.Tasks[2].Status != string(contract.TaskCompleted) {
+		t.Errorf("nvbandwidth 映射 = %+v", taskMap.Tasks[2])
+	}
+	rec := stressPhase(t, rt.Store.Root(), "node-plan-fail")
+	if rec.Status != contract.PhaseDone || !strings.Contains(rec.Detail, "gpuburn（失败") || !strings.Contains(rec.Detail, "fieldiag（失败") {
+		t.Errorf("Z4 分区 = %+v, want done 且详情记录各工具失败", rec)
 	}
 }

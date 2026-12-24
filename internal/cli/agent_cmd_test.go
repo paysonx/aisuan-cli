@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"aisuan/internal/contract"
+	"aisuan/internal/flow"
+	"aisuan/internal/task"
 )
 
 // waitForAgent 轮询等待条件成立，避免测试对调度顺序做脆弱假设。
@@ -118,7 +120,7 @@ func TestAgentCommandRejectsBadFlags(t *testing.T) {
 func TestBuildNodeReportPayloadFields(t *testing.T) {
 	rt := testRuntime(t)
 	opts := &rootOpts{machineID: "node-agent-01"}
-	rep := buildNodeReport(opts, rt.Now())
+	rep := buildNodeReport(opts, rt, rt.Now())
 
 	if rep.MachineID != "node-agent-01" {
 		t.Errorf("MachineID = %q，期望 node-agent-01", rep.MachineID)
@@ -139,6 +141,13 @@ func TestBuildNodeReportPayloadFields(t *testing.T) {
 	if rep.SentinelAt != "2026-12-22T12:00:00Z" {
 		t.Errorf("SentinelAt = %q，期望固定时钟时间", rep.SentinelAt)
 	}
+	if rep.Progress == nil {
+		t.Fatal("Progress 不应为 nil：无运行中任务时应上报 idle 摘要")
+	}
+	if rep.Progress.Phase != "idle" || rep.Progress.Step != "" || rep.Progress.Status != "pending" ||
+		rep.Progress.Detail != "" || rep.Progress.Percent != 0 {
+		t.Errorf("idle 进度摘要不符: %+v", *rep.Progress)
+	}
 
 	raw, err := json.Marshal(rep)
 	if err != nil {
@@ -148,13 +157,20 @@ func TestBuildNodeReportPayloadFields(t *testing.T) {
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		t.Fatalf("反序列化失败: %v", err)
 	}
-	for _, key := range []string{"machine_id", "hostname", "ips", "os", "sentinel_at"} {
+	for _, key := range []string{"machine_id", "hostname", "ips", "os", "sentinel_at", "progress"} {
 		if _, ok := fields[key]; !ok {
 			t.Errorf("载荷 JSON 缺少字段 %q: %s", key, raw)
 		}
 	}
 	if fields["machine_id"] != "node-agent-01" || fields["sentinel_at"] != "2026-12-22T12:00:00Z" {
 		t.Errorf("载荷字段值不符: %s", raw)
+	}
+	progress, ok := fields["progress"].(map[string]any)
+	if !ok {
+		t.Fatalf("progress 应为 JSON 对象: %s", raw)
+	}
+	if progress["phase"] != "idle" || progress["status"] != "pending" || progress["percent"] != float64(0) {
+		t.Errorf("progress JSON 不符: %s", raw)
 	}
 }
 
@@ -183,6 +199,10 @@ func TestHTTPAgentTransportPostsToBeacon(t *testing.T) {
 		IPs:        []string{"10.0.0.8"},
 		OS:         "Linux",
 		SentinelAt: "2026-12-22T12:00:00Z",
+		Progress: &contract.ProgressSummary{
+			Phase: "stress", Step: "stress", Status: "running",
+			Detail: "压测任务运行中：gpuburn", Percent: 42,
+		},
 	}
 	endpoint := strings.TrimRight(srv.URL, "/") + "/api/v1/beacon"
 	if err := newHTTPAgentTransport().Post(context.Background(), endpoint, rep); err != nil {
@@ -200,6 +220,14 @@ func TestHTTPAgentTransportPostsToBeacon(t *testing.T) {
 		gotReport.OS != rep.OS || gotReport.SentinelAt != rep.SentinelAt ||
 		len(gotReport.IPs) != 1 || gotReport.IPs[0] != "10.0.0.8" {
 		t.Errorf("服务端收到的载荷不符: %+v", gotReport)
+	}
+	if gotReport.Progress == nil {
+		t.Fatal("服务端收到的 Progress 不应为 nil")
+	}
+	if gotReport.Progress.Phase != "stress" || gotReport.Progress.Step != "stress" ||
+		gotReport.Progress.Status != "running" || gotReport.Progress.Detail != "压测任务运行中：gpuburn" ||
+		gotReport.Progress.Percent != 42 {
+		t.Errorf("服务端收到的 Progress 不符: %+v", *gotReport.Progress)
 	}
 }
 
@@ -334,8 +362,186 @@ func TestAgentCommandInjectsTransportAndSendsPayload(t *testing.T) {
 		strings.TrimSpace(gotReport.Hostname) == "" || strings.TrimSpace(gotReport.OS) == "" || gotReport.IPs == nil {
 		t.Errorf("命令上报载荷字段不完整: %+v", gotReport)
 	}
+	if gotReport.Progress == nil || gotReport.Progress.Phase != "idle" || gotReport.Progress.Status != "pending" ||
+		gotReport.Progress.Percent != 0 {
+		t.Errorf("无运行中任务时心跳 Progress 应为 idle/pending: %+v", gotReport.Progress)
+	}
 	text := buf.String()
 	if !strings.Contains(text, "开始节点心跳上报") || !strings.Contains(text, "上报成功") || !strings.Contains(text, "节点心跳上报已停止") {
 		t.Errorf("命令输出不符:\n%s", text)
+	}
+}
+
+func TestNodeReportWithoutProgressOmitsField(t *testing.T) {
+	// 向后兼容：未设置 Progress 时 JSON 不包含 progress 字段，老服务端可正常解析。
+	raw, err := json.Marshal(contract.NodeReport{
+		MachineID:  "legacy-node",
+		Hostname:   "legacy-host",
+		IPs:        []string{"10.0.0.9"},
+		OS:         "Linux",
+		SentinelAt: "2026-12-22T12:00:00Z",
+	})
+	if err != nil {
+		t.Fatalf("序列化失败: %v", err)
+	}
+	var fields map[string]any
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		t.Fatalf("反序列化失败: %v", err)
+	}
+	if _, ok := fields["progress"]; ok {
+		t.Errorf("Progress 为 nil 时 JSON 不应包含 progress 字段: %s", raw)
+	}
+}
+
+func TestAgentProgressFromLocalTaskAndFlowState(t *testing.T) {
+	t.Run("运行中任务上报 stress/running", func(t *testing.T) {
+		rt := testRuntime(t)
+		seedStoredTask(t, rt.Store, task.Task{
+			Type:      "gpuburn",
+			Status:    contract.TaskRunning,
+			StartedAt: rt.Now(),
+		})
+		opts := &rootOpts{machineID: "node-progress-task"}
+		rep := buildNodeReport(opts, rt, rt.Now())
+		if rep.Progress == nil {
+			t.Fatal("运行中任务应上报 Progress")
+		}
+		p := rep.Progress
+		if p.Phase != "stress" || p.Step != "stress" || p.Status != "running" || p.Percent != 0 {
+			t.Errorf("运行中任务的 Progress 不符: %+v", *p)
+		}
+		if !strings.Contains(p.Detail, "gpuburn") {
+			t.Errorf("运行中任务的 Detail 应包含任务类型 gpuburn: %q", p.Detail)
+		}
+	})
+
+	t.Run("交付流程进行中分区上报 delivery/running", func(t *testing.T) {
+		rt := testRuntime(t)
+		opts := &rootOpts{machineID: "node-progress-flow"}
+		state := flow.NewState("node-progress-flow")
+		flow.MarkPhase(state, contract.PhasePrecheck, contract.PhaseDone, "预检通过")
+		flow.MarkPhase(state, contract.PhaseCollect, contract.PhaseInProgress, "采集进行中")
+		if err := flow.SaveState(rt.Store.Root(), state); err != nil {
+			t.Fatalf("保存交付状态失败: %v", err)
+		}
+		rep := buildNodeReport(opts, rt, rt.Now())
+		if rep.Progress == nil {
+			t.Fatal("交付流程进行中应上报 Progress")
+		}
+		p := rep.Progress
+		if p.Phase != "delivery" || p.Step != "collect" || p.Status != "running" ||
+			p.Detail != "采集进行中" || p.Percent != 16 {
+			t.Errorf("交付流程进行中的 Progress 不符: %+v", *p)
+		}
+	})
+
+	t.Run("六分区已完成且无运行中任务时为 idle", func(t *testing.T) {
+		rt := testRuntime(t)
+		opts := &rootOpts{machineID: "node-progress-done"}
+		state := flow.NewState("node-progress-done")
+		for _, p := range contract.Phases() {
+			flow.MarkPhase(state, p, contract.PhaseDone, "完成")
+		}
+		if err := flow.SaveState(rt.Store.Root(), state); err != nil {
+			t.Fatalf("保存交付状态失败: %v", err)
+		}
+		rep := buildNodeReport(opts, rt, rt.Now())
+		if rep.Progress == nil || rep.Progress.Phase != "idle" || rep.Progress.Status != "pending" ||
+			rep.Progress.Percent != 0 {
+			t.Errorf("无运行中任务/流程时应为 idle/pending: %+v", rep.Progress)
+		}
+	})
+
+	t.Run("runtime 为 nil 时按 idle 处理", func(t *testing.T) {
+		rep := buildNodeReport(&rootOpts{machineID: "node-progress-nil"}, nil, time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC))
+		if rep.Progress == nil || rep.Progress.Phase != "idle" || rep.Progress.Status != "pending" {
+			t.Errorf("nil runtime 应回退 idle/pending: %+v", rep.Progress)
+		}
+	})
+}
+
+func TestAgentCommandReportsProgressPayload(t *testing.T) {
+	cases := []struct {
+		name        string
+		seed        func(t *testing.T, rt *runtime)
+		wantPhase   string
+		wantStep    string
+		wantStatus  string
+		wantPercent float64
+	}{
+		{
+			name:        "无运行中任务为 idle",
+			seed:        func(t *testing.T, rt *runtime) {},
+			wantPhase:   "idle",
+			wantStep:    "",
+			wantStatus:  "pending",
+			wantPercent: 0,
+		},
+		{
+			name: "运行中压测任务为 stress",
+			seed: func(t *testing.T, rt *runtime) {
+				seedStoredTask(t, rt.Store, task.Task{
+					Type:      "gpuburn",
+					Status:    contract.TaskRunning,
+					StartedAt: rt.Now(),
+				})
+			},
+			wantPhase:   "stress",
+			wantStep:    "stress",
+			wantStatus:  "running",
+			wantPercent: 0,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			rt := testRuntime(t)
+			tc.seed(t, rt)
+			var mu sync.Mutex
+			var got contract.NodeReport
+			rt.AgentTransport = agentTransportFunc(func(ctx context.Context, endpoint string, rep contract.NodeReport) error {
+				mu.Lock()
+				got = rep
+				mu.Unlock()
+				cancel()
+				return nil
+			})
+			opts := &rootOpts{machineID: "node-progress-cmd"}
+			var buf bytes.Buffer
+			cmd := newAgentCmd(&buf, opts, rt)
+			cmd.SetArgs([]string{"--server", "http://beat.test:9090", "--interval", "5s"})
+			cmd.SetContext(ctx)
+			if err := cmd.Execute(); err != nil {
+				t.Fatalf("agent 命令应干净退出: %v", err)
+			}
+			mu.Lock()
+			rep := got
+			mu.Unlock()
+			if rep.Progress == nil {
+				t.Fatal("上报载荷缺少 Progress")
+			}
+			if rep.Progress.Phase != tc.wantPhase || rep.Progress.Step != tc.wantStep ||
+				rep.Progress.Status != tc.wantStatus {
+				t.Errorf("Progress = %+v，期望 phase=%q step=%q status=%q",
+					*rep.Progress, tc.wantPhase, tc.wantStep, tc.wantStatus)
+			}
+			raw, err := json.Marshal(rep)
+			if err != nil {
+				t.Fatalf("序列化上报载荷失败: %v", err)
+			}
+			var fields map[string]any
+			if err := json.Unmarshal(raw, &fields); err != nil {
+				t.Fatalf("反序列化上报载荷失败: %v", err)
+			}
+			progress, ok := fields["progress"].(map[string]any)
+			if !ok {
+				t.Fatalf("上报 JSON 缺少 progress 对象: %s", raw)
+			}
+			if progress["phase"] != tc.wantPhase || progress["step"] != tc.wantStep ||
+				progress["status"] != tc.wantStatus || progress["percent"] != tc.wantPercent {
+				t.Errorf("progress JSON 不符: %s", raw)
+			}
+		})
 	}
 }

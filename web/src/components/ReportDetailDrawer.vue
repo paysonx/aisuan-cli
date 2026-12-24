@@ -52,10 +52,16 @@
     <template #footer>
       <div class="drawer-footer">
         <div class="footer-actions">
-          <el-button type="primary" :disabled="!canAct" @click="handleDownload">
+          <el-button
+            type="primary"
+            :loading="downloading"
+            :disabled="!canAct"
+            @click="handleDownload"
+          >
             下载
           </el-button>
           <el-button
+            v-if="appStore.canRunFlow"
             type="danger"
             plain
             :loading="deleting"
@@ -74,12 +80,15 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { deleteReport, fetchReport } from '@/api'
+import { deleteReport, downloadReport, fetchReport } from '@/api'
 import { ApiError } from '@/api/request'
+import { useAppStore } from '@/stores/app'
 import type { Report } from '@/types/api'
 import { formatBytes, formatTime } from '@/utils/format'
 
 const DELETE_CONFIRM_TEXT = '确认删除该报告及其归档文件？此操作不可恢复。'
+
+const appStore = useAppStore()
 
 const props = defineProps<{
   modelValue: boolean
@@ -96,6 +105,7 @@ const loading = ref(false)
 const error = ref('')
 const confirmingDelete = ref(false)
 const pendingDeleteId = ref<number | null>(null)
+const downloading = ref(false)
 
 let loadSeq = 0
 
@@ -103,7 +113,9 @@ const deleting = computed(
   () => props.reportId !== null && pendingDeleteId.value === props.reportId,
 )
 
-const actionBusy = computed(() => confirmingDelete.value || pendingDeleteId.value !== null)
+const actionBusy = computed(
+  () => confirmingDelete.value || pendingDeleteId.value !== null || downloading.value,
+)
 
 const canAct = computed(
   () =>
@@ -176,14 +188,23 @@ watch(
   { immediate: true },
 )
 
-function handleDownload(): void {
+async function handleDownload(): Promise<void> {
   const report = detail.value
-  if (!report) return
-  window.open(`/api/v1/reports/${report.id}/download`)
+  if (!report || downloading.value) return
+  downloading.value = true
+  try {
+    await downloadReport(report.id, report.filename)
+    ElMessage.success('报告下载已开始')
+  } catch (err) {
+    ElMessage.error(errorText(err, '报告下载失败'))
+  } finally {
+    downloading.value = false
+  }
 }
 
 async function handleDelete(): Promise<void> {
   const id = props.reportId
+  if (!appStore.canRunFlow) return
   if (id === null || !detail.value || actionBusy.value) return
   confirmingDelete.value = true
   try {

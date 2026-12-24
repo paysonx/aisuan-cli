@@ -6,10 +6,14 @@ import "path/filepath"
 const StressTaskMapFileName = "stress-tasks.json"
 
 // StressTaskRef 是压测计划中单个工具对应的任务引用。
+// Status/Error 用于记录未创建任务即失败的条目（例如工具预检失败），
+// 使报告能区分"预检失败"与"尚未执行"。
 type StressTaskRef struct {
 	Index  int    `json:"index"` // 计划中的工具序号，从 1 开始
 	Tool   string `json:"tool"`
 	TaskID string `json:"task_id"`
+	Status string `json:"status,omitempty"`
+	Error  string `json:"error,omitempty"`
 }
 
 // StressTaskMap 是 <run>/stress-tasks.json 的落盘结构，供报告按工具加载任务摘要与原始日志。

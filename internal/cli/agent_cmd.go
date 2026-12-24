@@ -84,21 +84,63 @@ func (r *runtime) agentTransportOrDefault() agentTransport {
 	return newHTTPAgentTransport()
 }
 
+// agentJSONEvent 是 agent 上报事件（--json 模式下每行一个 JSON 对象）。
+type agentJSONEvent struct {
+	SchemaVersion string               `json:"schema_version"`
+	OK            bool                 `json:"ok"`
+	Endpoint      string               `json:"endpoint"`
+	MachineID     string               `json:"machine_id"`
+	Hostname      string               `json:"hostname,omitempty"`
+	SentinelAt    string               `json:"sentinel_at,omitempty"`
+	Interval      string               `json:"interval,omitempty"`
+	Report        *contract.NodeReport `json:"report,omitempty"`
+	Error         string               `json:"error,omitempty"`
+}
+
+// agentUnitJSON 是 agent --print-unit --json 的输出结构。
+type agentUnitJSON struct {
+	SchemaVersion   string `json:"schema_version"`
+	MachineID       string `json:"machine_id"`
+	MachineIDSource string `json:"machine_id_source"`
+	Executable      string `json:"executable"`
+	Server          string `json:"server"`
+	Interval        string `json:"interval"`
+	Unit            string `json:"unit"`
+}
+
 // newAgentCmd 构建 `aisuan agent` 子命令：循环上报节点心跳，或打印 systemd unit 模板。
 func newAgentCmd(out io.Writer, opts *rootOpts, rt *runtime) *cobra.Command {
 	var server string
 	var interval time.Duration
 	var printUnit bool
+	var once bool
 	cmd := &cobra.Command{
 		Use:   "agent",
 		Short: "节点心跳上报（POST /api/v1/beacon）与 systemd unit 模板",
 		Long: "循环向 <server>/api/v1/beacon POST 节点心跳载荷（NodeReport：机器标识/主机名/IP/OS/时间），\n" +
 			"失败按 --interval 周期重试，不忙等、不退避死循环；Ctrl+C 或 SIGTERM 退出。\n" +
-			"使用 --print-unit 打印包含 ExecStart 与 Restart=always 的 systemd unit 模板文本（不发起上报）。",
+			"使用 --print-unit 打印包含 ExecStart 与 Restart=always 的 systemd unit 模板文本（不发起上报）。\n" +
+			"使用 --once 只上报一次并返回（成功 0，失败 1）；使用 --json 时输出结构化 JSON（循环模式为逐行 JSON/NDJSON）。",
+		Example: "  aisuan agent --server http://10.0.0.1:8080\n" +
+			"  aisuan agent --server http://10.0.0.1:8080 --once --json\n" +
+			"  aisuan agent --print-unit --server http://10.0.0.1:8080 --json",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			asJSON := opts != nil && opts.json
 			if printUnit {
 				execPath := agentExecutablePath(rt)
+				if asJSON {
+					id := machineIDResult(opts)
+					return writeJSONResult(out, agentUnitJSON{
+						SchemaVersion:   jsonSchemaVersion,
+						MachineID:       id.ID,
+						MachineIDSource: id.Source,
+						Executable:      execPath,
+						Server:          strings.TrimSpace(server),
+						Interval:        interval.String(),
+						Unit:            agentUnitText(execPath, strings.TrimSpace(server), interval),
+					})
+				}
 				fmt.Fprint(out, agentUnitText(execPath, strings.TrimSpace(server), interval))
 				return nil
 			}
@@ -119,13 +161,44 @@ func newAgentCmd(out io.Writer, opts *rootOpts, rt *runtime) *cobra.Command {
 				rt = defaultRuntime()
 			}
 			transport := rt.agentTransportOrDefault()
-			fmt.Fprintf(out, "开始节点心跳上报：机器=%s 目标=%s 间隔=%s（Ctrl+C 停止）\n",
-				machineID(opts), endpoint, interval)
+			build := func() contract.NodeReport {
+				return buildNodeReport(opts, rt, rt.now())
+			}
+
+			if once {
+				report := build()
+				postErr := transport.Post(ctx, endpoint, report)
+				if asJSON {
+					ev := agentJSONEvent{SchemaVersion: jsonSchemaVersion, OK: postErr == nil, Endpoint: endpoint, MachineID: report.MachineID, Hostname: report.Hostname, SentinelAt: report.SentinelAt, Interval: interval.String(), Report: &report}
+					if postErr != nil {
+						ev.Error = postErr.Error()
+					}
+					if werr := writeJSONResult(out, ev); werr != nil {
+						return werr
+					}
+					if postErr != nil {
+						return &exitError{code: contract.ExitError, msg: postErr.Error()}
+					}
+					return nil
+				}
+				if postErr != nil {
+					fmt.Fprintf(out, "上报失败（%s）: %v\n", endpoint, postErr)
+					return &exitError{code: contract.ExitError, msg: postErr.Error()}
+				}
+				fmt.Fprintf(out, "上报成功：机器=%s 时间=%s -> %s\n", report.MachineID, report.SentinelAt, endpoint)
+				return nil
+			}
+
 			ticker := time.NewTicker(interval)
 			defer ticker.Stop()
-			build := func() contract.NodeReport {
-				return buildNodeReport(opts, rt.now())
+			if asJSON {
+				if err := runAgentLoopJSON(ctx, endpoint, interval, transport, build, ticker.C, out); err != nil {
+					return &exitError{code: contract.ExitError, msg: err.Error()}
+				}
+				return nil
 			}
+			fmt.Fprintf(out, "开始节点心跳上报：机器=%s 目标=%s 间隔=%s（Ctrl+C 停止）\n",
+				machineID(opts), endpoint, interval)
 			if err := runAgentLoop(ctx, endpoint, interval, transport, build, ticker.C, out); err != nil {
 				return &exitError{code: contract.ExitError, msg: err.Error()}
 			}
@@ -136,7 +209,56 @@ func newAgentCmd(out io.Writer, opts *rootOpts, rt *runtime) *cobra.Command {
 	cmd.Flags().StringVar(&server, "server", "", "上报服务器地址（例如 http://10.0.0.1:8080）")
 	cmd.Flags().DurationVar(&interval, "interval", 30*time.Second, "上报/失败重试间隔（默认 30s）")
 	cmd.Flags().BoolVar(&printUnit, "print-unit", false, "打印 systemd unit 模板文本（不发起上报）")
+	cmd.Flags().BoolVar(&once, "once", false, "只上报一次并退出（成功 0，失败 1）")
 	return cmd
+}
+
+// runAgentLoopJSON 与 runAgentLoop 行为一致，但每次上报以一行 JSON 对象输出。
+func runAgentLoopJSON(ctx context.Context, endpoint string, interval time.Duration, transport agentTransport, build func() contract.NodeReport, ticks <-chan time.Time, out io.Writer) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if transport == nil {
+		return errors.New("节点心跳上报失败：未配置上报传输")
+	}
+	if build == nil {
+		return errors.New("节点心跳上报失败：未配置载荷构建函数")
+	}
+	if ticks == nil {
+		return errors.New("节点心跳上报失败：未配置心跳滴答通道")
+	}
+	if out == nil {
+		out = io.Discard
+	}
+	enc := json.NewEncoder(out)
+	enc.SetEscapeHTML(false)
+	for {
+		if ctx.Err() != nil {
+			return nil
+		}
+		report := build()
+		err := transport.Post(ctx, endpoint, report)
+		ev := agentJSONEvent{SchemaVersion: jsonSchemaVersion, Endpoint: endpoint, MachineID: report.MachineID, Hostname: report.Hostname, SentinelAt: report.SentinelAt, Interval: interval.String(), Report: &report}
+		if err != nil {
+			if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+				return nil
+			}
+			ev.Error = err.Error()
+		} else {
+			ev.OK = true
+		}
+		if werr := enc.Encode(ev); werr != nil {
+			return werr
+		}
+		if ctx.Err() != nil {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-ticks:
+		}
+	}
 }
 
 // now 返回运行时时钟（未注入时使用 time.Now）。
@@ -204,8 +326,9 @@ func agentBeaconEndpoint(server string) (string, error) {
 	return strings.TrimRight(trimmed, "/") + "/api/v1/beacon", nil
 }
 
-// buildNodeReport 采集并组装节点心跳载荷（机器标识复用现有 --machine-id/主机名机制）。
-func buildNodeReport(opts *rootOpts, now time.Time) contract.NodeReport {
+// buildNodeReport 采集并组装节点心跳载荷（机器标识复用现有 --machine-id/主机名机制），
+// 并从本地任务/交付流程状态派生轻量进度摘要。
+func buildNodeReport(opts *rootOpts, rt *runtime, now time.Time) contract.NodeReport {
 	hostname, err := os.Hostname()
 	if err != nil || strings.TrimSpace(hostname) == "" {
 		hostname = defaultMachineID()
@@ -216,6 +339,88 @@ func buildNodeReport(opts *rootOpts, now time.Time) contract.NodeReport {
 		IPs:        agentIPs(),
 		OS:         agentOS(),
 		SentinelAt: now.Format(time.RFC3339),
+		Progress:   agentProgress(opts, rt),
+	}
+}
+
+// agentProgress 从本地运行时状态派生心跳进度摘要：
+// 有正在运行的压测任务时上报 stress/running；否则读交付流程状态，
+// 有进行中的分区时上报 delivery/running；都没有时上报 idle/pending。
+// 进度摘要只读本地状态，读取失败按空闲处理，绝不影响心跳上报。
+func agentProgress(opts *rootOpts, rt *runtime) *contract.ProgressSummary {
+	if rt == nil || rt.Store == nil {
+		return idleProgressSummary()
+	}
+	if tasks, err := rt.Store.List(); err == nil {
+		for _, t := range tasks {
+			if t == nil || t.Status != contract.TaskRunning {
+				continue
+			}
+			detail := "压测任务运行中"
+			if typ := strings.TrimSpace(t.Type); typ != "" {
+				detail = fmt.Sprintf("压测任务运行中：%s", typ)
+			}
+			return &contract.ProgressSummary{
+				Phase:  "stress",
+				Step:   "stress",
+				Status: "running",
+				Detail: detail,
+				// 任务耗时取决于工具参数与实机情况，本地无法可靠换算完成百分比，保持 0。
+				Percent: 0,
+			}
+		}
+	}
+	if state, err := loadDeliveryState(opts, rt); err == nil && state != nil {
+		completed := 0
+		for _, p := range contract.Phases() {
+			switch state.Phases[p].Status {
+			case contract.PhaseDone, contract.PhaseSkipped:
+				completed++
+			}
+		}
+		for _, p := range contract.Phases() {
+			rec := state.Phases[p]
+			if rec.Status != contract.PhaseInProgress {
+				continue
+			}
+			detail := strings.TrimSpace(rec.Detail)
+			if detail == "" {
+				detail = p.Label() + "进行中"
+			}
+			return &contract.ProgressSummary{
+				Phase:   "delivery",
+				Step:    progressStepForPhase(p),
+				Status:  "running",
+				Detail:  detail,
+				Percent: completed * 100 / len(contract.Phases()),
+			}
+		}
+	}
+	return idleProgressSummary()
+}
+
+// idleProgressSummary 返回无运行中任务/流程时的进度摘要。
+func idleProgressSummary() *contract.ProgressSummary {
+	return &contract.ProgressSummary{Phase: "idle", Status: "pending", Percent: 0}
+}
+
+// progressStepForPhase 把交付流程分区映射为服务端步骤标识。
+func progressStepForPhase(p contract.Phase) string {
+	switch p {
+	case contract.PhasePrecheck:
+		return "precheck"
+	case contract.PhaseCollect:
+		return "collect"
+	case contract.PhaseStressPrep:
+		return "stress-plan"
+	case contract.PhaseStress:
+		return "stress"
+	case contract.PhaseReview:
+		return "second-collect"
+	case contract.PhaseReport:
+		return "report"
+	default:
+		return ""
 	}
 }
 

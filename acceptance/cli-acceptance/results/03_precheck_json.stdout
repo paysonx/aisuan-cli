@@ -1,0 +1,62 @@
+{
+  "schema_version": "1.0",
+  "tools": {
+    "dmidecode": {
+      "present": true,
+      "version": ""
+    },
+    "ip": {
+      "present": true,
+      "version": ""
+    },
+    "ipmitool": {
+      "present": true,
+      "version": ""
+    },
+    "lsblk": {
+      "present": true,
+      "version": ""
+    },
+    "lscpu": {
+      "present": true,
+      "version": ""
+    },
+    "lspci": {
+      "present": true,
+      "version": ""
+    },
+    "nvidia-smi": {
+      "present": true,
+      "version": ""
+    },
+    "smartctl": {
+      "present": true,
+      "version": ""
+    },
+    "storcli64": {
+      "present": true,
+      "version": ""
+    }
+  },
+  "required": [
+    "dmidecode",
+    "ip",
+    "ipmitool",
+    "lsblk",
+    "lscpu",
+    "lspci",
+    "nvidia-smi",
+    "smartctl",
+    "storcli64"
+  ],
+  "missing": [],
+  "ok": true,
+  "exit_code": 0,
+  "machine_id": "cli-accept-demo",
+  "machine_id_source": "flag:--machine-id",
+  "state_path": "/var/lib/aisuan/state/delivery-cli-accept-demo.json",
+  "phase": "z1_precheck",
+  "phase_status": "done",
+  "next_command": "aisuan collect",
+  "message": "环境预检通过：Z1 环境预检 已完成。下一步：`aisuan collect`"
+}

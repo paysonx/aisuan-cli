@@ -1,0 +1,1 @@
+拒绝生成正式报告：collect-1/report.json 为模拟数据（mode=mock），mock 数据不得进入正式报告；请使用真实采集重新运行 `aisuan collect`

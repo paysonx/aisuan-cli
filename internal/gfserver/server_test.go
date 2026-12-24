@@ -36,6 +36,11 @@ func TestMain(m *testing.M) {
 
 var testServerSeq atomic.Uint64
 
+// testAuthToken 保存最近一次 startTestServer 创建的 admin 会话令牌，
+// doReq/doRaw/doHTTP 在请求未显式带 Authorization 时自动附带。
+// 测试均为串行执行；需要测试未登录/低权限场景时显式设置 Authorization 即可覆盖。
+var testAuthToken string
+
 // startTestServer 启动一个真实的 GoFrame ghttp 回环服务端用于集成测试。
 func startTestServer(t *testing.T, seed bool, now func() time.Time) (*Server, string) {
 	t.Helper()
@@ -65,6 +70,11 @@ func startTestServer(t *testing.T, seed bool, now func() time.Time) (*Server, st
 	serverLogger.SetLevel(glog.LEVEL_NONE)
 	gs.SetLogger(serverLogger)
 	s.routes(gs)
+	token, err := s.sessions.create("admin", server.RoleAdmin, s.now())
+	if err != nil {
+		t.Fatalf("创建测试 admin 会话失败: %v", err)
+	}
+	testAuthToken = token
 	if err := gs.Start(); err != nil {
 		t.Fatalf("启动测试服务端失败: %v", err)
 	}
@@ -129,6 +139,9 @@ func doRaw(t *testing.T, method, url, body string) (int, []byte, http.Header) {
 
 func doHTTP(t *testing.T, req *http.Request) (int, []byte, http.Header) {
 	t.Helper()
+	if req.Header.Get("Authorization") == "" && testAuthToken != "" {
+		req.Header.Set("Authorization", "Bearer "+testAuthToken)
+	}
 	client := &http.Client{Timeout: 10 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
@@ -254,6 +267,7 @@ func TestConcurrentConfigUpdatesStayConsistent(t *testing.T) {
 				return
 			}
 			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Authorization", "Bearer "+testAuthToken)
 			resp, err := client.Do(req)
 			if err != nil {
 				errCh <- err.Error()

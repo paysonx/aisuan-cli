@@ -1,0 +1,28 @@
+{
+  "schema_version": "1.0",
+  "presets_file": "/var/lib/aisuan/state/stress-presets.json",
+  "presets": [
+    {
+      "name": "gpu-burn-30m",
+      "tools": [
+        {
+          "name": "gpuburn",
+          "duration": 1800
+        }
+      ],
+      "source": "default",
+      "total_duration": 1800
+    },
+    {
+      "name": "demo",
+      "tools": [
+        {
+          "name": "gpuburn",
+          "duration": 120
+        }
+      ],
+      "source": "user",
+      "total_duration": 120
+    }
+  ]
+}

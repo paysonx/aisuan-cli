@@ -22,7 +22,14 @@ func newCollectCmd(out io.Writer, opts *rootOpts, rt *runtime) *cobra.Command {
 	return &cobra.Command{
 		Use:   "collect",
 		Short: "九模块全量采集：写 collect-1 报告与原始输出并记录 Z2",
-		Args:  cobra.NoArgs,
+		Long: "对九个硬件模块执行全量采集，写入新运行目录的 collect-1/report.json 与 raw/ 原始输出，并记录 Z2 采集分区。\n\n" +
+			"使用 --json 时向 stdout 输出完整 Report JSON（与 collect-1/report.json 一致），并同样落盘与更新分区状态；" +
+			"存在采集异常模块时退出码为 2（partial）。",
+		Example: "  aisuan collect\n" +
+			"  aisuan collect --json\n" +
+			"  aisuan collect --machine-id node-07 --output collect.json\n" +
+			"  aisuan collect --mock",
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			names, err := collectModuleNames(opts)
 			if err != nil {

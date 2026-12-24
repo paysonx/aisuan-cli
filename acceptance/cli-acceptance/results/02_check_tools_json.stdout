@@ -1,0 +1,55 @@
+{
+  "schema_version": "1.0",
+  "tools": {
+    "dmidecode": {
+      "present": true,
+      "version": ""
+    },
+    "ip": {
+      "present": true,
+      "version": ""
+    },
+    "ipmitool": {
+      "present": true,
+      "version": ""
+    },
+    "lsblk": {
+      "present": true,
+      "version": ""
+    },
+    "lscpu": {
+      "present": true,
+      "version": ""
+    },
+    "lspci": {
+      "present": true,
+      "version": ""
+    },
+    "nvidia-smi": {
+      "present": true,
+      "version": ""
+    },
+    "smartctl": {
+      "present": true,
+      "version": ""
+    },
+    "storcli64": {
+      "present": true,
+      "version": ""
+    }
+  },
+  "required": [
+    "dmidecode",
+    "ip",
+    "ipmitool",
+    "lsblk",
+    "lscpu",
+    "lspci",
+    "nvidia-smi",
+    "smartctl",
+    "storcli64"
+  ],
+  "missing": [],
+  "ok": true,
+  "exit_code": 0
+}

@@ -133,9 +133,9 @@ func finishStressTask(ctx context.Context, out io.Writer, rt *runtime, m *task.M
 	return final, false, nil
 }
 
-// markStressPhaseDone 把任务 ID 写入 Z4 压测分区的 TaskID 并标记为已完成。
-// taskID 为空时（例如任务被中断、final 为 nil）不写 ID，但详情必须落盘。
-func markStressPhaseDone(rt *runtime, opts *rootOpts, taskID string, detail string) error {
+// markStressPhaseStatus 写入 Z4 压测分区的任务 ID 与状态/详情。
+// taskID 为空时不覆盖既有 TaskID，但状态与详情必须落盘。
+func markStressPhaseStatus(rt *runtime, opts *rootOpts, status contract.PhaseStatus, taskID string, detail string) error {
 	if rt == nil || rt.Store == nil {
 		return nil
 	}
@@ -149,8 +149,14 @@ func markStressPhaseDone(rt *runtime, opts *rootOpts, taskID string, detail stri
 		}
 		state.Phases[contract.PhaseStress] = rec
 	}
-	flow.MarkPhase(state, contract.PhaseStress, contract.PhaseDone, detail)
+	flow.MarkPhase(state, contract.PhaseStress, status, detail)
 	return saveDeliveryState(rt, state)
+}
+
+// markStressPhaseDone 把任务 ID 写入 Z4 压测分区的 TaskID 并标记为已完成。
+// taskID 为空时（例如任务被中断、final 为 nil）不写 ID，但详情必须落盘。
+func markStressPhaseDone(rt *runtime, opts *rootOpts, taskID string, detail string) error {
+	return markStressPhaseStatus(rt, opts, contract.PhaseDone, taskID, detail)
 }
 
 // stressProgressDetail 生成压测分区 detail：只含计划名与各工具状态，不含任务 ID。
@@ -161,8 +167,39 @@ func stressProgressDetail(planName string, done []string) string {
 	return fmt.Sprintf("计划 %s；%s", planName, strings.Join(done, "、"))
 }
 
+// gpuStressPlanTaskJSON 描述计划模式下单个工具的执行结果。
+type gpuStressPlanTaskJSON struct {
+	Index       int    `json:"index"`
+	Tool        string `json:"tool"`
+	TaskID      string `json:"task_id,omitempty"`
+	Status      string `json:"status,omitempty"`
+	StatusLabel string `json:"status_label,omitempty"`
+	Error       string `json:"error,omitempty"`
+}
+
+// gpuStressPlanJSON 是 `gpu stress --plan ... --json` 的稳定输出结构（全部工具执行完后输出一次）。
+type gpuStressPlanJSON struct {
+	SchemaVersion   string                  `json:"schema_version"`
+	MachineID       string                  `json:"machine_id"`
+	MachineIDSource string                  `json:"machine_id_source"`
+	RunDir          string                  `json:"run_dir"`
+	PlanPath        string                  `json:"plan_path"`
+	Profile         contract.StressProfile  `json:"profile"`
+	TempGuard       contract.TempGuard      `json:"temp_guard"`
+	Mock            bool                    `json:"mock"`
+	Total           int                     `json:"total"`
+	Completed       int                     `json:"completed"`
+	Failed          int                     `json:"failed"`
+	AllCompleted    bool                    `json:"all_completed"`
+	Interrupted     bool                    `json:"interrupted"`
+	Tasks           []gpuStressPlanTaskJSON `json:"tasks"`
+	Phase           contract.Phase          `json:"phase"`
+	PhaseStatus     contract.PhaseStatus    `json:"phase_status,omitempty"`
+	NextCommand     string                  `json:"next_command"`
+}
+
 // runGPUStressPlan 按 stress-plan.json 顺序执行全部工具：逐个启动任务、监控温度/功耗、跟随日志并记录证据。
-func runGPUStressPlan(cmd *cobra.Command, out io.Writer, opts *rootOpts, rt *runtime, so *stressOpts) error {
+func runGPUStressPlan(cmd *cobra.Command, out io.Writer, opts *rootOpts, rt *runtime, so *stressOpts) (retErr error) {
 	ctx := cmd.Context()
 	if ctx == nil {
 		ctx = context.Background()
@@ -175,9 +212,6 @@ func runGPUStressPlan(cmd *cobra.Command, out io.Writer, opts *rootOpts, rt *run
 	}
 	if so.detach {
 		return &exitError{code: contract.ExitError, msg: "--plan 计划模式按顺序执行全部工具，不支持 --detach"}
-	}
-	if opts.json {
-		return &exitError{code: contract.ExitError, msg: "--plan 计划模式不支持 --json（会逐工具跟随日志输出）"}
 	}
 	if so.timeout < 0 {
 		return &exitError{code: contract.ExitError, msg: "超时时间不能为负数"}
@@ -213,6 +247,43 @@ func runGPUStressPlan(cmd *cobra.Command, out io.Writer, opts *rootOpts, rt *run
 		runDir = plan.RunDir
 	}
 
+	asJSON := opts.json
+	total := len(plan.Profile.Tools)
+	tasksJSON := make([]gpuStressPlanTaskJSON, 0, total)
+	done := make([]string, 0, total)
+	failed := 0
+	allCompleted := false
+	interrupted := false
+	phaseStatus := contract.PhaseInProgress
+	nextCommand := phaseCommandHint(contract.PhaseStress)
+	if asJSON {
+		defer func() {
+			id := machineIDResult(opts)
+			err := writeJSONResult(out, gpuStressPlanJSON{
+				SchemaVersion:   jsonSchemaVersion,
+				MachineID:       id.ID,
+				MachineIDSource: id.Source,
+				RunDir:          runDir,
+				PlanPath:        planPath,
+				Profile:         plan.Profile,
+				TempGuard:       guard,
+				Mock:            opts.mock,
+				Total:           total,
+				Completed:       len(done),
+				Failed:          failed,
+				AllCompleted:    allCompleted,
+				Interrupted:     interrupted,
+				Tasks:           tasksJSON,
+				Phase:           contract.PhaseStress,
+				PhaseStatus:     phaseStatus,
+				NextCommand:     nextCommand,
+			})
+			if err != nil && retErr == nil {
+				retErr = err
+			}
+		}()
+	}
+
 	configPath := stress.DefaultConfigPath
 	explicit := false
 	if opts.config != "" {
@@ -225,36 +296,91 @@ func runGPUStressPlan(cmd *cobra.Command, out io.Writer, opts *rootOpts, rt *run
 	}
 	resolver := stress.NewToolResolver(cfg)
 	m := rt.manager()
-	total := len(plan.Profile.Tools)
-	done := make([]string, 0, total)
 	taskMap := delivery.StressTaskMap{SchemaVersion: "1.0", Tasks: []delivery.StressTaskRef{}}
 	if err := delivery.WriteStressTaskMap(runDir, taskMap); err != nil {
 		return taskCommandError(fmt.Errorf("初始化压测任务映射失败: %w", err))
 	}
+	logOut := out
+	if asJSON {
+		logOut = io.Discard
+	}
+	errOut := cmd.ErrOrStderr()
+	if errOut == nil {
+		errOut = out
+	}
 
+	// entries 按计划下标记录每个工具的状态说明；失败的工具不阻塞后续工具，
+	// 最终汇总到 Z4 详情与退出错误中（单个工具失败是允许的，仍继续执行计划）。
+	entries := make([]string, total)
+	failures := make([]string, 0)
+	lastTaskID := ""
+	markProgress := func() {
+		_ = markStressPhaseStatus(rt, opts, contract.PhaseInProgress, lastTaskID, stressProgressDetail(plan.Profile.Name, nonEmptyEntries(entries)))
+	}
 	for i := range plan.Profile.Tools {
 		tool := plan.Profile.Tools[i]
 		name := strings.TrimSpace(tool.Name)
 		if name == "" {
 			return &exitError{code: contract.ExitError, msg: fmt.Sprintf("压测计划第 %d 个工具缺少名称", i+1)}
 		}
+		refIdx := len(taskMap.Tasks)
+		taskMap.Tasks = append(taskMap.Tasks, delivery.StressTaskRef{Index: i + 1, Tool: name})
+
+		// recordPreflightFailure 记录工具未创建任务就失败的条目，并继续下一个工具。
+		recordPreflightFailure := func(stage string, cause error) {
+			failed++
+			msg := strings.TrimSpace(cause.Error())
+			tasksJSON = append(tasksJSON, gpuStressPlanTaskJSON{
+				Index: i + 1, Tool: name, TaskID: taskMap.Tasks[refIdx].TaskID,
+				Status: string(contract.TaskFailed), StatusLabel: contract.TaskFailed.Label(),
+				Error: msg,
+			})
+			entries[i] = fmt.Sprintf("%s（失败：%s）", name, compactPlanError(msg))
+			taskMap.Tasks[refIdx].Status = string(contract.TaskFailed)
+			taskMap.Tasks[refIdx].Error = msg
+			_ = delivery.WriteStressTaskMap(runDir, taskMap)
+			fmt.Fprintf(errOut, "计划工具 %d/%d 失败（%s）：%s\n", i+1, total, name, compactPlanError(msg))
+			failures = append(failures, fmt.Sprintf("%s（%s）", name, compactPlanError(msg)))
+		}
+
+		if ctx.Err() != nil {
+			interrupted = true
+			entries[i] = fmt.Sprintf("%s（未执行）", name)
+			tasksJSON = append(tasksJSON, gpuStressPlanTaskJSON{Index: i + 1, Tool: name, Status: "skipped", StatusLabel: "未执行"})
+			_ = delivery.WriteStressTaskMap(runDir, taskMap)
+			for j := i + 1; j < total; j++ {
+				rest := strings.TrimSpace(plan.Profile.Tools[j].Name)
+				entries[j] = fmt.Sprintf("%s（未执行）", rest)
+				tasksJSON = append(tasksJSON, gpuStressPlanTaskJSON{Index: j + 1, Tool: rest, Status: "skipped", StatusLabel: "未执行"})
+			}
+			break
+		}
+
 		adapter, ok := rt.adapters()[name]
 		if !ok || adapter == nil {
 			adapter, ok = stress.ByName(name)
 		}
 		if !ok || adapter == nil {
-			return &exitError{code: contract.ExitError, msg: fmt.Sprintf("压测计划中的工具 %q 没有对应适配器", name)}
+			recordPreflightFailure("缺少适配器", fmt.Errorf("压测计划中的工具 %q 没有对应适配器", name))
+			markProgress()
+			continue
 		}
 		params, err := planToolParams(tool, so, ids)
 		if err != nil {
-			return taskCommandError(err)
+			recordPreflightFailure("参数无效", err)
+			markProgress()
+			continue
 		}
 		if err := adapter.Validate(params); err != nil {
-			return taskCommandError(fmt.Errorf("工具 %s 参数无效: %w", name, err))
+			recordPreflightFailure("参数无效", fmt.Errorf("工具 %s 参数无效: %w", name, err))
+			markProgress()
+			continue
 		}
 		tools, err := resolver.Resolve(adapter.RequiredTools())
 		if err != nil {
-			return taskCommandError(err)
+			recordPreflightFailure("工具不可用", err)
+			markProgress()
+			continue
 		}
 		build, err := adapter.Build(ctx, task.BuildInput{
 			Tools:    tools,
@@ -263,7 +389,9 @@ func runGPUStressPlan(cmd *cobra.Command, out io.Writer, opts *rootOpts, rt *run
 			Executor: rt.Exec,
 		})
 		if err != nil {
-			return taskCommandError(err)
+			recordPreflightFailure("预检失败", err)
+			markProgress()
+			continue
 		}
 		t, err := m.Start(ctx, task.StartSpec{
 			Type:        name,
@@ -273,38 +401,125 @@ func runGPUStressPlan(cmd *cobra.Command, out io.Writer, opts *rootOpts, rt *run
 			ToolVersion: build.ToolVersion,
 		})
 		if err != nil {
-			return taskCommandError(err)
+			recordPreflightFailure("启动失败", err)
+			markProgress()
+			continue
+		}
+		taskMap.Tasks[refIdx].TaskID = t.ID
+		taskMap.Tasks[refIdx].Status = string(contract.TaskRunning)
+		lastTaskID = t.ID
+		if err := delivery.WriteStressTaskMap(runDir, taskMap); err != nil {
+			return taskCommandError(fmt.Errorf("记录压测任务映射失败: %w", err))
 		}
 		if rt != nil && rt.OnStressTask != nil {
 			rt.OnStressTask(i, total, name, t.ID)
 		}
-		taskMap.Tasks = append(taskMap.Tasks, delivery.StressTaskRef{Index: i + 1, Tool: name, TaskID: t.ID})
-		if err := delivery.WriteStressTaskMap(runDir, taskMap); err != nil {
-			return taskCommandError(fmt.Errorf("记录压测任务映射失败: %w", err))
+		if !asJSON {
+			fmt.Fprintf(out, "计划工具 %d/%d: %s\n", i+1, total, name)
+			writeStressTaskStarted(out, t)
 		}
-		fmt.Fprintf(out, "计划工具 %d/%d: %s\n", i+1, total, name)
-		writeStressTaskStarted(out, t)
-		final, interrupted, ferr := finishStressTask(ctx, out, rt, m, t, runDir, guard, tools["nvidia-smi"])
+		final, interruptedRun, ferr := finishStressTask(ctx, logOut, rt, m, t, runDir, guard, tools["nvidia-smi"])
+		if interruptedRun {
+			interrupted = true
+			tasksJSON = append(tasksJSON, gpuStressPlanTaskJSON{Index: i + 1, Tool: name, TaskID: t.ID, Status: "interrupted", StatusLabel: "已中断"})
+			taskMap.Tasks[refIdx].Status = "interrupted"
+			_ = delivery.WriteStressTaskMap(runDir, taskMap)
+			entries[i] = fmt.Sprintf("%s（已中断）", name)
+			for j := i + 1; j < total; j++ {
+				rest := strings.TrimSpace(plan.Profile.Tools[j].Name)
+				entries[j] = fmt.Sprintf("%s（未执行）", rest)
+				tasksJSON = append(tasksJSON, gpuStressPlanTaskJSON{Index: j + 1, Tool: rest, Status: "skipped", StatusLabel: "未执行"})
+			}
+			markProgress()
+			break
+		}
 		if ferr != nil {
-			_ = markStressPhaseDone(rt, opts, t.ID, stressProgressDetail(plan.Profile.Name, done))
-			return taskCommandError(ferr)
-		}
-		if interrupted {
-			_ = markStressPhaseDone(rt, opts, t.ID, stressProgressDetail(plan.Profile.Name, done))
-			return nil
+			// 跟随/监控中途出错时任务可能仍在运行，尽力取消后记录失败并继续下一个工具。
+			_, _ = m.Cancel(context.Background(), t.ID)
+			recordPreflightFailure("执行监控失败", ferr)
+			markProgress()
+			continue
 		}
 		if final != nil {
-			done = append(done, fmt.Sprintf("%s（%s）", name, final.Status.Label()))
+			lastTaskID = final.ID
+			taskMap.Tasks[refIdx].TaskID = final.ID
+			taskMap.Tasks[refIdx].Status = string(final.Status)
+			entry := fmt.Sprintf("%s（%s）", name, final.Status.Label())
+			taskJSON := gpuStressPlanTaskJSON{
+				Index: i + 1, Tool: name, TaskID: final.ID,
+				Status: string(final.Status), StatusLabel: final.Status.Label(),
+			}
+			if final.Status == contract.TaskCompleted {
+				done = append(done, entry)
+			} else {
+				failed++
+				errText := strings.TrimSpace(final.Error)
+				if errText == "" {
+					errText = fmt.Sprintf("任务 %s 未成功完成（状态：%s）", final.ID, final.Status.Label())
+				}
+				taskJSON.Error = errText
+				taskMap.Tasks[refIdx].Error = errText
+				failures = append(failures, fmt.Sprintf("%s（%s：%s）", name, final.Status.Label(), compactPlanError(errText)))
+				entry = fmt.Sprintf("%s（%s：%s）", name, final.Status.Label(), compactPlanError(errText))
+				fmt.Fprintf(errOut, "计划工具 %d/%d 失败（%s）：%s\n", i+1, total, name, compactPlanError(errText))
+			}
+			entries[i] = entry
+			tasksJSON = append(tasksJSON, taskJSON)
+			if err := delivery.WriteStressTaskMap(runDir, taskMap); err != nil {
+				return taskCommandError(fmt.Errorf("记录压测任务映射失败: %w", err))
+			}
+			markProgress()
 		}
-		if err := markStressPhaseDone(rt, opts, final.ID, stressProgressDetail(plan.Profile.Name, done)); err != nil {
+	}
+
+	allCompleted = failed == 0 && !interrupted && len(done) == total
+	detail := stressProgressDetail(plan.Profile.Name, nonEmptyEntries(entries))
+	if !interrupted {
+		if err := markStressPhaseDone(rt, opts, lastTaskID, detail); err != nil {
 			return taskCommandError(err)
 		}
-		if final.Status != contract.TaskCompleted {
-			return &exitError{
-				code: contract.ExitError,
-				msg:  fmt.Sprintf("计划工具 %s 的任务 %s 未成功完成（状态：%s）", name, final.ID, final.Status.Label()),
-			}
+		phaseStatus = contract.PhaseDone
+		nextCommand = phaseCommandHint(contract.PhaseReview)
+	} else {
+		_ = markStressPhaseStatus(rt, opts, contract.PhaseInProgress, lastTaskID, detail)
+	}
+	if !asJSON {
+		if interrupted {
+			fmt.Fprintf(out, "压测计划 %s 已中断：成功 %d，失败 %d，共 %d 个工具；未执行工具已跳过。\n", plan.Profile.Name, len(done), failed, total)
+		} else {
+			fmt.Fprintf(out, "压测计划 %s 执行结束：成功 %d，失败 %d，共 %d 个工具。\n", plan.Profile.Name, len(done), failed, total)
+		}
+	}
+	if interrupted {
+		return nil
+	}
+	if failed > 0 {
+		return &exitError{
+			code: contract.ExitError,
+			msg:  fmt.Sprintf("压测计划 %s 已执行完毕（成功 %d/%d，失败 %d）：%s", plan.Profile.Name, len(done), total, failed, strings.Join(failures, "；")),
 		}
 	}
 	return nil
+}
+
+// nonEmptyEntries 过滤按计划下标记录的空项，保持顺序。
+func nonEmptyEntries(entries []string) []string {
+	out := make([]string, 0, len(entries))
+	for _, e := range entries {
+		if e != "" {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// compactPlanError 把错误信息压成单行并限制长度，供状态详情与日志摘要使用。
+func compactPlanError(msg string) string {
+	s := strings.Join(strings.Fields(msg), " ")
+	const maxRunes = 120
+	r := []rune(s)
+	if len(r) > maxRunes {
+		return string(r[:maxRunes]) + "…"
+	}
+	return s
 }

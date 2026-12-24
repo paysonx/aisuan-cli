@@ -1,0 +1,58 @@
+{
+  "schema_version": "1.0",
+  "machine_id": "node-07",
+  "machine_id_source": "flag:--machine-id",
+  "state_path": "/var/lib/aisuan/state/delivery-node-07.json",
+  "phases": [
+    {
+      "index": 1,
+      "phase": "z1_precheck",
+      "name": "环境预检",
+      "status": "pending",
+      "status_label": "未开始"
+    },
+    {
+      "index": 2,
+      "phase": "z2_collect",
+      "name": "硬件采集",
+      "status": "pending",
+      "status_label": "未开始"
+    },
+    {
+      "index": 3,
+      "phase": "z3_stress_prep",
+      "name": "压测准备",
+      "status": "pending",
+      "status_label": "未开始"
+    },
+    {
+      "index": 4,
+      "phase": "z4_stress",
+      "name": "压测执行",
+      "status": "pending",
+      "status_label": "未开始"
+    },
+    {
+      "index": 5,
+      "phase": "z5_review",
+      "name": "复核确认",
+      "status": "pending",
+      "status_label": "未开始"
+    },
+    {
+      "index": 6,
+      "phase": "z6_report",
+      "name": "生成报告",
+      "status": "pending",
+      "status_label": "未开始"
+    }
+  ],
+  "next": {
+    "index": 1,
+    "phase": "z1_precheck",
+    "name": "环境预检",
+    "status": "pending",
+    "command_hint": "aisuan precheck"
+  },
+  "all_done": false
+}

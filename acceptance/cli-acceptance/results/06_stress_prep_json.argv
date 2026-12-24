@@ -1,0 +1,1 @@
+/tmp/aisuan-cli-accept/aisuan stress-prep --mock --preset demo --json --machine-id cli-accept-demo

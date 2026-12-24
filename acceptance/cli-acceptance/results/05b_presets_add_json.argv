@@ -1,0 +1,1 @@
+/tmp/aisuan-cli-accept/aisuan presets add {"name":"demo","tools":[{"name":"gpuburn","duration":120}]} --json

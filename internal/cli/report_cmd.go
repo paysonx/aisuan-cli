@@ -30,7 +30,11 @@ func newReportCmd(out io.Writer, opts *rootOpts, rt *runtime) *cobra.Command {
 		Short: "生成正式交付报告：配置单、六章 PDF 与证据包",
 		Long: "读取指定运行目录（--run，默认最近一次运行）的 collect-1/report.json（仅接受 real 模式采集报告，拒绝 mock），\n" +
 			"按规则表提取实测配置单 config-sheet.json，归集异常与未实机验证声明，渲染六章中文 PDF（report.pdf），\n" +
-			"写出 evidence-package.json 并打包 evidence-package.tar.gz，最后把 Z6 生成报告分区标记为已完成。",
+			"写出 evidence-package.json 并打包 evidence-package.tar.gz，最后把 Z6 生成报告分区标记为已完成。\n" +
+			"使用 --json 时输出结构化结果（产物路径、条目计数与状态）。",
+		Example: "  aisuan report\n" +
+			"  aisuan report --json\n" +
+			"  aisuan report --run 2 --json",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			opts.run = runSpec
@@ -39,6 +43,25 @@ func newReportCmd(out io.Writer, opts *rootOpts, rt *runtime) *cobra.Command {
 	}
 	cmd.Flags().StringVar(&runSpec, "run", "", "指定运行编号或运行目录绝对路径（如 2、002 或 /路径/002；默认最近一次运行）")
 	return cmd
+}
+
+// reportJSON 是 `aisuan report --json` 的输出结构。
+type reportJSON struct {
+	SchemaVersion    string               `json:"schema_version"`
+	MachineID        string               `json:"machine_id"`
+	MachineIDSource  string               `json:"machine_id_source"`
+	RunDir           string               `json:"run_dir"`
+	Mode             contract.Mode        `json:"mode"`
+	ConfigSheetPath  string               `json:"config_sheet_path"`
+	PDFPath          string               `json:"pdf_path"`
+	EvidencePath     string               `json:"evidence_path"`
+	EvidenceArchive  string               `json:"evidence_archive"`
+	ConfigSheetItems int                  `json:"config_sheet_items"`
+	AnomalyCount     int                  `json:"anomaly_count"`
+	UnverifiedCount  int                  `json:"unverified_count"`
+	Phase            contract.Phase       `json:"phase"`
+	PhaseStatus      contract.PhaseStatus `json:"phase_status"`
+	NextCommand      string               `json:"next_command"`
 }
 
 // reportStressArtifacts 汇总压测计划与压测产物（plan、温度 CSV、Xid、日志摘要）。
@@ -162,6 +185,26 @@ func runReport(out io.Writer, opts *rootOpts, rt *runtime) error {
 		return &exitError{code: contract.ExitError, msg: fmt.Sprintf("保存交付状态失败: %v", err)}
 	}
 
+	if opts.json {
+		id := machineIDResult(opts)
+		return writeJSONResult(out, reportJSON{
+			SchemaVersion:    jsonSchemaVersion,
+			MachineID:        id.ID,
+			MachineIDSource:  id.Source,
+			RunDir:           runDir,
+			Mode:             rep.Mode,
+			ConfigSheetPath:  sheetPath,
+			PDFPath:          pdfPath,
+			EvidencePath:     evidencePath,
+			EvidenceArchive:  archive,
+			ConfigSheetItems: len(sheet.Items),
+			AnomalyCount:     len(anomalies),
+			UnverifiedCount:  len(unverified),
+			Phase:            contract.PhaseReport,
+			PhaseStatus:      contract.PhaseDone,
+			NextCommand:      "aisuan agent --server <url>",
+		})
+	}
 	fmt.Fprintln(out, "正式报告已生成（仅使用 real 模式实测数据）")
 	fmt.Fprintf(out, "运行目录: %s\n", runDir)
 	fmt.Fprintf(out, "实测配置单: %s（%d 项）\n", sheetPath, len(sheet.Items))

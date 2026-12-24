@@ -19,14 +19,27 @@ import (
 const reviewerDept = "交付实施部"
 
 func newReviewCmd(out io.Writer, in io.Reader, opts *rootOpts, rt *runtime) *cobra.Command {
-	return &cobra.Command{
+	var verdictFlag, reasonFlag string
+	cmd := &cobra.Command{
 		Use:   "review",
 		Short: "人工复核：记录通过/不通过/暂缓结论",
-		Long: "交互式询问复核结论（通过/不通过/暂缓）与理由（可选）。\n" +
+		Long: "记录人工复核结论（通过/不通过/暂缓）与理由（可选）。\n" +
+			"默认交互式询问；也可用 --verdict 与 --reason 非交互提交（--json 必须提供 --verdict）。\n" +
 			"结论不会自动生成，必须由经办人明确输入；经办人统一记为交付实施部，记录写入交付状态并把 Z5 复核分区标记为已完成。",
+		Example: "  aisuan review\n" +
+			"  aisuan review --verdict 通过 --reason \"烤机与二次采集结果一致\"\n" +
+			"  aisuan review --verdict fail --reason \"温度超限\" --json",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := runReview(in, out, rt, opts); err != nil {
+			verdictChanged := cmd.Flags().Changed("verdict")
+			reasonChanged := cmd.Flags().Changed("reason")
+			var err error
+			if verdictChanged || reasonChanged || (opts != nil && opts.json) {
+				err = runReviewNonInteractive(out, rt, opts, verdictFlag, reasonFlag, verdictChanged)
+			} else {
+				err = runReview(in, out, rt, opts)
+			}
+			if err != nil {
 				var ee *exitError
 				if errors.As(err, &ee) {
 					return ee
@@ -36,6 +49,88 @@ func newReviewCmd(out io.Writer, in io.Reader, opts *rootOpts, rt *runtime) *cob
 			return nil
 		},
 	}
+	cmd.Flags().StringVar(&verdictFlag, "verdict", "", "复核结论：通过/不通过/暂缓（或 1/2/3、pass/fail/hold）")
+	cmd.Flags().StringVar(&reasonFlag, "reason", "", "复核理由（可选，仅用于记录）")
+	return cmd
+}
+
+// reviewJSON 是 review --json 的输出结构。
+type reviewJSON struct {
+	SchemaVersion   string                `json:"schema_version"`
+	MachineID       string                `json:"machine_id"`
+	MachineIDSource string                `json:"machine_id_source"`
+	StatePath       string                `json:"state_path"`
+	Review          contract.ReviewRecord `json:"review"`
+	Phase           contract.Phase        `json:"phase"`
+	PhaseStatus     contract.PhaseStatus  `json:"phase_status"`
+	NextCommand     string                `json:"next_command"`
+}
+
+// runReviewNonInteractive 使用 --verdict/--reason 完成复核（不读取交互输入）。
+func runReviewNonInteractive(out io.Writer, rt *runtime, opts *rootOpts, verdictRaw, reasonRaw string, verdictChanged bool) error {
+	if !verdictChanged {
+		return &exitError{code: contract.ExitError, msg: "缺少复核结论：请通过 --verdict 提供（--json 不进行交互）"}
+	}
+	verdict, ok := parseReviewVerdict(verdictRaw)
+	if !ok {
+		return &exitError{code: contract.ExitError, msg: fmt.Sprintf("无法识别的复核结论 %q，请输入 1/2/3 或 通过/不通过/暂缓。", strings.TrimSpace(verdictRaw))}
+	}
+	reason := strings.TrimSpace(reasonRaw)
+	rec, _, root, err := recordReview(rt, opts, verdict, reason)
+	if err != nil {
+		return err
+	}
+	if opts != nil && opts.json {
+		id := machineIDResult(opts)
+		return writeJSONResult(out, reviewJSON{
+			SchemaVersion:   jsonSchemaVersion,
+			MachineID:       id.ID,
+			MachineIDSource: id.Source,
+			StatePath:       flow.StatePath(root, id.ID),
+			Review:          rec,
+			Phase:           contract.PhaseReview,
+			PhaseStatus:     contract.PhaseDone,
+			NextCommand:     phaseCommandHint(contract.PhaseReport),
+		})
+	}
+	fmt.Fprintf(out, "复核已记录：结论=%s，经办人=%s，时间=%s\n", rec.Verdict.Label(), rec.Reviewer, rec.ReviewedAt)
+	if rec.Reason != "" {
+		fmt.Fprintf(out, "理由：%s\n", rec.Reason)
+	}
+	fmt.Fprintln(out, "分区状态：Z5 人工复核 已完成。下一步：`aisuan report`")
+	return nil
+}
+
+// recordReview 写入复核记录并标记 Z5 完成，返回记录、更新后的状态与状态文件路径。
+func recordReview(rt *runtime, opts *rootOpts, verdict contract.Verdict, reason string) (contract.ReviewRecord, *contract.DeliveryState, string, error) {
+	now := time.Now()
+	if rt != nil && rt.Now != nil {
+		now = rt.Now()
+	}
+	rec := contract.ReviewRecord{
+		Verdict:    verdict,
+		Reviewer:   reviewerDept,
+		Reason:     strings.TrimSpace(reason),
+		ReviewedAt: now.Format(time.RFC3339),
+	}
+	state, err := loadDeliveryState(opts, rt)
+	if err != nil {
+		return rec, nil, "", fmt.Errorf("加载交付状态失败: %w", err)
+	}
+	flow.SetReview(state, rec)
+	detail := fmt.Sprintf("结论: %s；经办人: %s", rec.Verdict.Label(), rec.Reviewer)
+	if rec.Reason != "" {
+		detail += "；理由: " + rec.Reason
+	}
+	flow.MarkPhase(state, contract.PhaseReview, contract.PhaseDone, detail)
+	if err := saveDeliveryState(rt, state); err != nil {
+		return rec, nil, "", fmt.Errorf("保存交付状态失败: %w", err)
+	}
+	root := ""
+	if rt != nil && rt.Store != nil {
+		root = rt.Store.Root()
+	}
+	return rec, state, root, nil
 }
 
 // runReview 执行复核交互（输入流与时钟可注入以便测试）。
@@ -55,30 +150,10 @@ func runReview(in io.Reader, out io.Writer, rt *runtime, opts *rootOpts) error {
 		return err
 	}
 
-	now := time.Now()
-	if rt != nil && rt.Now != nil {
-		now = rt.Now()
-	}
-	rec := contract.ReviewRecord{
-		Verdict:    verdict,
-		Reviewer:   reviewerDept,
-		Reason:     reason,
-		ReviewedAt: now.Format(time.RFC3339),
-	}
-	state, err := loadDeliveryState(opts, rt)
+	rec, _, _, err := recordReview(rt, opts, verdict, reason)
 	if err != nil {
-		return fmt.Errorf("加载交付状态失败: %w", err)
+		return err
 	}
-	flow.SetReview(state, rec)
-	detail := fmt.Sprintf("结论: %s；经办人: %s", rec.Verdict.Label(), rec.Reviewer)
-	if rec.Reason != "" {
-		detail += "；理由: " + rec.Reason
-	}
-	flow.MarkPhase(state, contract.PhaseReview, contract.PhaseDone, detail)
-	if err := saveDeliveryState(rt, state); err != nil {
-		return fmt.Errorf("保存交付状态失败: %w", err)
-	}
-
 	fmt.Fprintf(out, "复核已记录：结论=%s，经办人=%s，时间=%s\n", rec.Verdict.Label(), rec.Reviewer, rec.ReviewedAt)
 	if rec.Reason != "" {
 		fmt.Fprintf(out, "理由：%s\n", rec.Reason)

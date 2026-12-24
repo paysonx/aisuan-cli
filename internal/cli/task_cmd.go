@@ -24,7 +24,14 @@ func newTaskCmd(out io.Writer, in io.Reader, opts *rootOpts, rt *runtime) *cobra
 	cmd := &cobra.Command{
 		Use:   "task",
 		Short: "查看与管理 GPU 压测任务",
-		Long:  "查看与管理通过 systemd 后台运行的 GPU 压测任务。",
+		Long: "查看与管理通过 systemd 后台运行的 GPU 压测任务。\n\n" +
+			"所有子命令都支持 --json 输出机器可读结果；task logs --json 输出 {\"content\": \"...\"}，" +
+			"--json 与 -f 同用时按行持续输出 JSON 事件。",
+		Example: "  aisuan task list\n" +
+			"  aisuan task list --json\n" +
+			"  aisuan task show <id> --json\n" +
+			"  aisuan task logs <id> -f\n" +
+			"  aisuan task cancel <id> --json",
 		PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
 			if opts != nil && opts.mock {
 				return &exitError{code: contract.ExitError, msg: taskMockMessage}
@@ -52,7 +59,10 @@ func newTaskListCmd(out io.Writer, opts *rootOpts, rt *runtime) *cobra.Command {
 	return &cobra.Command{
 		Use:   "list",
 		Short: "列出全部压测任务",
-		Args:  taskNoArgs,
+		Long:  "列出通过 systemd 管理的全部压测任务。使用 --json 输出含 schema_version/tasks 的结构化结果。",
+		Example: "  aisuan task list\n" +
+			"  aisuan task list --json",
+		Args: taskNoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			tasks, err := rt.manager().List(cmd.Context())
 			if err != nil {
@@ -63,8 +73,9 @@ func newTaskListCmd(out io.Writer, opts *rootOpts, rt *runtime) *cobra.Command {
 					tasks = []*task.Task{}
 				}
 				return writeTaskJSON(out, struct {
-					Tasks []*task.Task `json:"tasks"`
-				}{Tasks: tasks})
+					SchemaVersion string       `json:"schema_version"`
+					Tasks         []*task.Task `json:"tasks"`
+				}{SchemaVersion: jsonSchemaVersion, Tasks: tasks})
 			}
 			if len(tasks) == 0 {
 				fmt.Fprintln(out, "暂无任务")
@@ -89,7 +100,10 @@ func newTaskShowCmd(out io.Writer, opts *rootOpts, rt *runtime) *cobra.Command {
 	return &cobra.Command{
 		Use:   "show <id>",
 		Short: "显示单个压测任务详情",
-		Args:  taskOneArg,
+		Long:  "按任务 ID 显示状态、参数、命令、日志路径与摘要。使用 --json 输出完整 Task JSON。",
+		Example: "  aisuan task show <id>\n" +
+			"  aisuan task show <id> --json",
+		Args: taskOneArg,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			t, err := rt.manager().Show(cmd.Context(), args[0])
 			if err != nil {
@@ -123,7 +137,11 @@ func newTaskLogsCmd(out io.Writer, opts *rootOpts, rt *runtime) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "logs <id>",
 		Short: "输出压测任务日志",
-		Args:  taskOneArg,
+		Long:  "输出指定压测任务的日志内容。-f/--follow 会持续跟随到任务结束；--json 输出 {\"content\": ...}，与 -f 同用时逐行输出 JSON 事件。",
+		Example: "  aisuan task logs <id>\n" +
+			"  aisuan task logs <id> -f\n" +
+			"  aisuan task logs <id> --json",
+		Args: taskOneArg,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runTaskLogs(cmd, out, opts, rt, args[0], follow)
 		},
@@ -136,7 +154,10 @@ func newTaskCancelCmd(out io.Writer, opts *rootOpts, rt *runtime) *cobra.Command
 	return &cobra.Command{
 		Use:   "cancel <id>",
 		Short: "取消运行中的压测任务",
-		Args:  taskOneArg,
+		Long:  "取消指定运行中的压测任务并等待其停止。使用 --json 输出取消后的 Task JSON。",
+		Example: "  aisuan task cancel <id>\n" +
+			"  aisuan task cancel <id> --json",
+		Args: taskOneArg,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			t, err := rt.manager().Cancel(cmd.Context(), args[0])
 			if err != nil {

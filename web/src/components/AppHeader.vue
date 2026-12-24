@@ -36,14 +36,16 @@
           <span class="user-avatar">
             <el-icon :size="16"><UserFilled /></el-icon>
           </span>
-          <span class="user-name">admin</span>
+          <span class="user-name">{{ appStore.username || '未登录' }}</span>
+          <span v-if="roleLabelText" class="user-role">{{ roleLabelText }}</span>
           <el-icon class="user-caret"><ArrowDown /></el-icon>
         </button>
         <template #dropdown>
           <el-dropdown-menu>
             <el-dropdown-item disabled>版本 v0.1.0</el-dropdown-item>
-            <el-dropdown-item disabled>仅演示数据，无登录鉴权</el-dropdown-item>
+            <el-dropdown-item disabled>当前角色：{{ roleLabelText }}</el-dropdown-item>
             <el-dropdown-item divided command="refresh">刷新数据</el-dropdown-item>
+            <el-dropdown-item command="logout" :icon="SwitchButton">退出登录</el-dropdown-item>
           </el-dropdown-menu>
         </template>
       </el-dropdown>
@@ -52,27 +54,62 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
-import { useRoute } from 'vue-router'
-import { ArrowDown, Expand, Fold, UserFilled } from '@element-plus/icons-vue'
+import { computed, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
+import { ArrowDown, Expand, Fold, SwitchButton, UserFilled } from '@element-plus/icons-vue'
 import { useAppStore } from '@/stores/app'
 import { formatTime } from '@/utils/format'
+import { roleLabel } from '@/utils/permissions'
 
 const emit = defineEmits<{ 'toggle-sidebar': [] }>()
 
 const appStore = useAppStore()
 const route = useRoute()
+const router = useRouter()
 
-const currentTitle = computed(() => route.meta.title as string | undefined)
+const loggingOut = ref(false)
+
+const currentTitle = computed(() => route.meta.title)
+const roleLabelText = computed(() => (appStore.role ? roleLabel(appStore.role) : ''))
 
 const healthTitle = computed(() => {
   const t = appStore.lastHealth?.server_time
   return t ? `最近健康检查：${formatTime(t)}` : '健康检查状态'
 })
 
-function handleCommand(command: string | number | object) {
+async function handleCommand(command: string | number | object) {
   if (command === 'refresh') {
     window.location.reload()
+    return
+  }
+  if (command === 'logout') {
+    if (loggingOut.value) return
+    loggingOut.value = true
+    try {
+      await appStore.logout()
+      ElMessage.success('已退出登录')
+      await router.replace('/login')
+    } finally {
+      loggingOut.value = false
+    }
   }
 }
 </script>
+
+<style scoped>
+.user-role {
+  padding: 1px 6px;
+  font-size: 11px;
+  color: var(--muted);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+}
+
+@media (max-width: 640px) {
+  .user-role {
+    display: none;
+  }
+}
+</style>

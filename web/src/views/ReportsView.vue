@@ -15,7 +15,7 @@
       <el-button class="reset-btn" :icon="RefreshLeft" @click="resetFilters">重置</el-button>
     </section>
 
-    <div v-if="selection.length > 0" class="batch-bar" aria-live="polite">
+    <div v-if="appStore.canRunFlow && selection.length > 0" class="batch-bar" aria-live="polite">
       <span class="batch-count">已选 {{ selection.length }} 条</span>
       <el-button type="danger" size="small" :loading="batchDeleting" @click="handleBatchDelete">
         批量删除
@@ -44,7 +44,7 @@
         row-key="id"
         @selection-change="handleSelectionChange"
       >
-        <el-table-column type="selection" width="48" />
+        <el-table-column v-if="appStore.canRunFlow" type="selection" width="48" />
         <el-table-column label="机器" min-width="150">
           <template #default="{ row }">
             <span class="mono machine-id">{{ row.machine_id }}</span>
@@ -69,10 +69,18 @@
           <template #default="{ row }">
             <div class="row-actions">
               <el-button link type="primary" size="small" @click="openDetail(row)">详情</el-button>
-              <el-button link type="primary" size="small" @click="handleDownload(row)">
+              <el-button
+                link
+                type="primary"
+                size="small"
+                :loading="downloadingId === row.id"
+                :disabled="downloadingId !== null && downloadingId !== row.id"
+                @click="handleDownload(row)"
+              >
                 下载
               </el-button>
               <el-button
+                v-if="appStore.canRunFlow"
                 link
                 type="danger"
                 size="small"
@@ -126,13 +134,16 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { RefreshLeft, Search } from '@element-plus/icons-vue'
 import PageHeader from '@/components/PageHeader.vue'
 import ReportDetailDrawer from '@/components/ReportDetailDrawer.vue'
-import { deleteReport, fetchReports } from '@/api'
+import { deleteReport, downloadReport, fetchReports } from '@/api'
 import { ApiError } from '@/api/request'
+import { useAppStore } from '@/stores/app'
 import type { Report, ReportListParams } from '@/types/api'
 import { formatBytes, formatTime } from '@/utils/format'
 
 const SEARCH_DEBOUNCE_MS = 300
 const DELETE_CONFIRM_TEXT = '确认删除该报告及其归档文件？此操作不可恢复。'
+
+const appStore = useAppStore()
 
 const rows = ref<Report[]>([])
 const total = ref(0)
@@ -148,6 +159,7 @@ const tableRef = ref<{ clearSelection: () => void } | null>(null)
 const selection = ref<Report[]>([])
 const deletingRowId = ref<number | null>(null)
 const batchDeleting = ref(false)
+const downloadingId = ref<number | null>(null)
 
 const detailVisible = ref(false)
 const detailReportId = ref<number | null>(null)
@@ -252,8 +264,17 @@ function openDetail(row: Report): void {
   detailVisible.value = true
 }
 
-function handleDownload(row: Report): void {
-  window.open('/api/v1/reports/' + row.id + '/download', '_blank')
+async function handleDownload(row: Report): Promise<void> {
+  if (downloadingId.value !== null) return
+  downloadingId.value = row.id
+  try {
+    await downloadReport(row.id, row.filename)
+    ElMessage.success('报告下载已开始')
+  } catch (err) {
+    ElMessage.error(errorText(err, '报告下载失败'))
+  } finally {
+    downloadingId.value = null
+  }
 }
 
 function handleDetailChanged(): void {
@@ -261,6 +282,7 @@ function handleDetailChanged(): void {
 }
 
 async function handleDelete(row: Report): Promise<void> {
+  if (!appStore.canRunFlow) return
   if (deletingRowId.value !== null) return
   try {
     await ElMessageBox.confirm(DELETE_CONFIRM_TEXT, '删除报告', {
@@ -287,6 +309,7 @@ async function handleDelete(row: Report): Promise<void> {
 }
 
 async function handleBatchDelete(): Promise<void> {
+  if (!appStore.canRunFlow) return
   if (batchDeleting.value || selection.value.length === 0) return
   const targets = selection.value.map((row) => row.id)
   const count = targets.length

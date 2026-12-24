@@ -40,7 +40,13 @@ func newGPUStressCmd(out io.Writer, in io.Reader, opts *rootOpts, rt *runtime) *
 			"  nccl-test    NCCL all_reduce 性能测试（all_reduce_perf）\n" +
 			"  fieldiag     Hopper HGX 8-GPU 现场诊断（fieldiag）\n\n" +
 			"计划模式:\n" +
-			"  --plan [计划文件]  按 stress-plan.json 顺序执行全部工具（省略路径时取最近一次 run 目录）",
+			"  --plan [计划文件]  按 stress-plan.json 顺序执行全部工具（省略路径时取最近一次 run 目录）\n\n" +
+			"输出约定: --json 时启动单工具返回 Task JSON（--detach 亦同）；--plan 模式在结束时输出一次汇总 JSON（tasks 数组、all_completed、phase 等）。",
+		Example: "  aisuan gpu stress gpuburn 60\n" +
+			"  aisuan gpu stress nvbandwidth --gpu-ids 0,1\n" +
+			"  aisuan gpu stress gpuburn 60 --json\n" +
+			"  aisuan gpu stress --plan\n" +
+			"  aisuan gpu stress --plan state/delivery-xxx/runs/run-001/stress-plan.json --json",
 		PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
 			if opts != nil && opts.mock {
 				return &exitError{code: contract.ExitError, msg: stressMockMessage}
@@ -80,6 +86,10 @@ func newStressGPUBurnCmd(out io.Writer, opts *rootOpts, rt *runtime, so *stressO
 			"时长参数为正整数秒，省略时使用 gpu_burn 默认时长。\n" +
 			"支持 -d/--d（双精度 FP64）与 -tc/--tc（Tensor Core）开关。\n\n" +
 			"支持的 GPU 架构及代表型号（预检不通过将拒绝启动）:\n  " + stress.SupportedModelsText(),
+		Example: "  aisuan gpu stress gpuburn 60\n" +
+			"  aisuan gpu stress gpuburn 300 -d -tc --gpu-ids 0,1\n" +
+			"  aisuan gpu stress gpuburn 60 --detach\n" +
+			"  aisuan gpu stress gpuburn 60 --json",
 		Args: func(cmd *cobra.Command, args []string) error {
 			if len(args) > 1 {
 				return fmt.Errorf("gpuburn 最多接受 1 个时长参数（秒）")
@@ -113,7 +123,9 @@ func newStressNVBandwidthCmd(out io.Writer, opts *rootOpts, rt *runtime, so *str
 		Use:   "nvbandwidth",
 		Short: "GPU 带宽测试（nvbandwidth，H2D/D2H/D2D）",
 		Long:  "运行 nvbandwidth 测试 GPU 带宽：H2D/D2H/D2D 三个方向的 memcpy 与 bidirectional_memcpy 用例。",
-		Args:  stressNoArgs,
+		Example: "  aisuan gpu stress nvbandwidth\n" +
+			"  aisuan gpu stress nvbandwidth --gpu-ids 0,1 --json",
+		Args: stressNoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runGPUStress(cmd, out, opts, rt, so, "nvbandwidth", task.Params{})
 		},
@@ -125,6 +137,8 @@ func newStressDCGMCmd(out io.Writer, opts *rootOpts, rt *runtime, so *stressOpts
 		Use:   "dcgm [级别]",
 		Short: "GPU 诊断（dcgmi diag）",
 		Long:  "运行 dcgmi diag 进行 GPU 诊断。级别为 1-4，默认 4；指定 --gpu-ids 时追加 -i。",
+		Example: "  aisuan gpu stress dcgm\n" +
+			"  aisuan gpu stress dcgm 2 --gpu-ids 0,1",
 		Args: func(cmd *cobra.Command, args []string) error {
 			if len(args) > 1 {
 				return fmt.Errorf("dcgm 最多接受 1 个诊断级别参数（1-4）")
@@ -151,6 +165,8 @@ func newStressNCCLCmd(out io.Writer, opts *rootOpts, rt *runtime, so *stressOpts
 		Short: "NCCL all_reduce 性能测试（all_reduce_perf）",
 		Long: "运行 all_reduce_perf 进行 NCCL 性能测试。\n\n" +
 			"固定参数 -b 256 -e 20G -f 2；GPU 数优先取 --gpu-ids 个数，否则通过 nvidia-smi 探测。",
+		Example: "  aisuan gpu stress nccl-test\n" +
+			"  aisuan gpu stress nccl-test --gpu-ids 0,1,2,3 --detach",
 		Args: stressNoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runGPUStress(cmd, out, opts, rt, so, "nccl-test", task.Params{})
@@ -164,6 +180,8 @@ func newStressFieldDiagCmd(out io.Writer, opts *rootOpts, rt *runtime, so *stres
 		Short: "Hopper HGX 8-GPU 现场诊断（fieldiag）",
 		Long: "运行 NVIDIA Hopper HGX 8-GPU Field Diagnostics 现场诊断（固定 ./fieldiag.sh --level2 --no_bmc）。\n\n" +
 			"仅支持 sm_90×8 平台，作用于整机全部 GPU，不接受 --gpu-ids。",
+		Example: "  aisuan gpu stress fieldiag\n" +
+			"  aisuan gpu stress fieldiag --json",
 		Args: stressNoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runGPUStress(cmd, out, opts, rt, so, "fieldiag", task.Params{})

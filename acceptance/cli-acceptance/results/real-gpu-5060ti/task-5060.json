@@ -1,0 +1,25 @@
+{
+  "id": "task-486afa62-0d02-4a99-ab61-8e3cefdca547",
+  "type": "gpuburn",
+  "params": {
+    "doubles": false,
+    "duration_sec": 60,
+    "gpu_ids": [],
+    "tensor_cores": false,
+    "timeout_min": 0
+  },
+  "status": "running",
+  "started_at": "2026-12-24T18:02:30.774233253+08:00",
+  "finished_at": null,
+  "exit_code": null,
+  "tool": "/opt/aisuan/tools/gpu-burn/gpu_burn",
+  "tool_version": "",
+  "command": [
+    "/opt/aisuan/tools/gpu-burn/gpu_burn",
+    "60"
+  ],
+  "log_path": "/var/lib/aisuan/evidence/task-486afa62-0d02-4a99-ab61-8e3cefdca547/run.log",
+  "evidence_path": "/var/lib/aisuan/evidence/task-486afa62-0d02-4a99-ab61-8e3cefdca547",
+  "error": "",
+  "summary": {}
+}

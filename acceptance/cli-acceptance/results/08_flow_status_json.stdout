@@ -1,0 +1,67 @@
+{
+  "schema_version": "1.0",
+  "machine_id": "cli-accept-demo",
+  "machine_id_source": "flag:--machine-id",
+  "state_path": "/var/lib/aisuan/state/delivery-cli-accept-demo.json",
+  "phases": [
+    {
+      "index": 1,
+      "phase": "z1_precheck",
+      "name": "环境预检",
+      "status": "done",
+      "status_label": "已完成",
+      "started_at": "2026-12-24T17:37:15+08:00",
+      "ended_at": "2026-12-24T17:37:15+08:00",
+      "detail": "必需工具齐全（9 项）"
+    },
+    {
+      "index": 2,
+      "phase": "z2_collect",
+      "name": "硬件采集",
+      "status": "done",
+      "status_label": "已完成",
+      "started_at": "2026-12-24T17:37:15+08:00",
+      "ended_at": "2026-12-24T17:37:15+08:00",
+      "detail": "run=001 模块=9 模式=mock"
+    },
+    {
+      "index": 3,
+      "phase": "z3_stress_prep",
+      "name": "压测准备",
+      "status": "done",
+      "status_label": "已完成",
+      "started_at": "2026-12-24T17:37:15+08:00",
+      "ended_at": "2026-12-24T17:37:15+08:00",
+      "detail": "run=001 预设=demo 工具=[gpuburn 120s] 温度保护=85°C/2s GPU预检=模拟模式：跳过真实 GPU 架构查询"
+    },
+    {
+      "index": 4,
+      "phase": "z4_stress",
+      "name": "压测执行",
+      "status": "pending",
+      "status_label": "未开始"
+    },
+    {
+      "index": 5,
+      "phase": "z5_review",
+      "name": "复核确认",
+      "status": "pending",
+      "status_label": "未开始"
+    },
+    {
+      "index": 6,
+      "phase": "z6_report",
+      "name": "生成报告",
+      "status": "pending",
+      "status_label": "未开始"
+    }
+  ],
+  "next": {
+    "index": 4,
+    "phase": "z4_stress",
+    "name": "压测执行",
+    "status": "pending",
+    "command_hint": "aisuan gpu stress --plan \u003crun\u003e/stress-plan.json"
+  },
+  "all_done": false
+}

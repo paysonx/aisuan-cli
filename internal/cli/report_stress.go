@@ -54,9 +54,12 @@ func reportBuildStressToolReports(runDir string, plan *delivery.StressPlan, stat
 			TempThreshold: threshold,
 		}
 		taskID := ""
+		var matchedRef *delivery.StressTaskRef
 		if ref, ok := refs[i+1]; ok {
 			if strings.TrimSpace(ref.Tool) == "" || reportToolKey(ref.Tool) == reportToolKey(name) {
 				taskID = strings.TrimSpace(ref.TaskID)
+				r := ref
+				matchedRef = &r
 			}
 		}
 		if taskID == "" && !mapPresent {
@@ -88,6 +91,18 @@ func reportBuildStressToolReports(runDir string, plan *delivery.StressPlan, stat
 				tr.ResultNote = fmt.Sprintf("任务状态为 %s（%s），无可用实测摘要，详情见原始日志。", tk.Status.Label(), tk.Status)
 			case len(tr.Metrics) == 0:
 				tr.ResultNote = "任务记录中无可用实测摘要，详情见原始日志。"
+			}
+		} else if taskID == "" && matchedRef != nil && (strings.TrimSpace(matchedRef.Status) != "" || strings.TrimSpace(matchedRef.Error) != "") {
+			statusText := strings.TrimSpace(matchedRef.Status)
+			status := contract.TaskStatus(statusText)
+			if status == "" {
+				status = contract.TaskFailed
+			}
+			tr.Status = fmt.Sprintf("%s（%s）", status.Label(), status)
+			if msg := strings.TrimSpace(matchedRef.Error); msg != "" {
+				tr.ResultNote = "该工具未创建执行任务：" + msg
+			} else {
+				tr.ResultNote = "该工具未创建执行任务。"
 			}
 		} else if taskID == "" {
 			tr.ResultNote = "压测计划已包含该工具，但未找到对应的执行记录（可能尚未执行）。"
@@ -125,6 +140,13 @@ func reportBuildStressToolReports(runDir string, plan *delivery.StressPlan, stat
 		} else {
 			tr.XidSummary = "尚无执行记录，未获取 NVRM Xid 检查结果。"
 			tr.LogNote = "尚无执行记录，未获取原始压测日志。"
+			if matchedRef != nil && (strings.TrimSpace(matchedRef.Status) != "" || strings.TrimSpace(matchedRef.Error) != "") {
+				note := tr.ResultNote
+				if !strings.HasSuffix(note, "。") {
+					note += "。"
+				}
+				tr.LogNote = note + "未获取原始压测日志。"
+			}
 		}
 		out = append(out, tr)
 	}

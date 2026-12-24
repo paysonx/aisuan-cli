@@ -105,7 +105,7 @@
                   {{ statusMeta(table.status).label }}
                 </el-tag>
               </div>
-              <span class="muted">共 {{ table.rows.length }} 行</span>
+              <span class="muted">共 {{ table.rowCount }} 行</span>
             </div>
           </template>
 
@@ -113,29 +113,36 @@
             <li v-for="(warning, index) in table.warnings" :key="index">{{ warning }}</li>
           </ul>
 
-          <el-table
-            v-if="table.rows.length"
-            :data="table.rows"
-            border
-            size="small"
-            class="module-table"
-          >
-            <el-table-column type="expand">
-              <template #default="{ row }">
-                <pre class="raw-json">{{ rowJson(row) }}</pre>
-              </template>
-            </el-table-column>
-            <el-table-column
-              v-for="field in table.fields"
-              :key="field.key"
-              :prop="field.key"
-              :label="field.label || field.key"
-              min-width="140"
-              show-overflow-tooltip
-            >
-              <template #default="{ row }">{{ cellOf(row, field.key) }}</template>
-            </el-table-column>
-          </el-table>
+          <template v-if="table.groups.length">
+            <div v-for="group in table.groups" :key="group.key" class="module-group">
+              <div class="group-head">
+                <span class="group-title">{{ group.title }}</span>
+                <span class="muted">{{ group.rows.length }} 行</span>
+              </div>
+              <el-table
+                :data="group.rows"
+                border
+                size="small"
+                class="module-table"
+                :empty-text="`${group.title} 暂无数据`"
+              >
+                <el-table-column type="expand">
+                  <template #default="{ row }">
+                    <pre class="raw-json">{{ rowJson(row) }}</pre>
+                  </template>
+                </el-table-column>
+                <el-table-column
+                  v-for="field in group.fields"
+                  :key="field.key"
+                  :label="field.label || field.key"
+                  min-width="140"
+                  show-overflow-tooltip
+                >
+                  <template #default="{ row }">{{ cellOf(row, field.key) }}</template>
+                </el-table-column>
+              </el-table>
+            </div>
+          </template>
           <p v-else class="module-empty">该模块暂无数据</p>
         </el-card>
       </section>
@@ -172,12 +179,19 @@ interface ModuleRow {
   [key: string]: unknown
 }
 
+interface ModuleGroup {
+  key: string
+  title: string
+  fields: ModuleField[]
+  rows: ModuleRow[]
+}
+
 interface ModuleTable {
   name: string
   status: string
   warnings: string[]
-  fields: ModuleField[]
-  rows: ModuleRow[]
+  groups: ModuleGroup[]
+  rowCount: number
 }
 
 interface StatusMeta {
@@ -186,9 +200,12 @@ interface StatusMeta {
 }
 
 const EMPTY = '—'
+const SCALAR_GROUP = '__scalar__'
+const SCALAR_GROUP_TITLE = '汇总字段'
 
 const STATUS_META: Record<string, StatusMeta> = {
   ok: { label: '正常', type: 'success' },
+  partial: { label: '部分', type: 'warning' },
   error: { label: '异常', type: 'danger' },
   missing: { label: '缺失', type: 'warning' },
   unsupported: { label: '不支持', type: 'info' },
@@ -198,6 +215,7 @@ const STATUS_RANK: Record<string, number> = {
   error: 0,
   missing: 1,
   unsupported: 1,
+  partial: 2,
   ok: 3,
 }
 
@@ -268,7 +286,8 @@ function formatMeasurement(value: unknown): string {
  * 解析 schema key 的单个片段：
  * - `key`：data 顶层 Measurement；
  * - `array.field`：data[array][rowIndex][field]；
- * - `array.count` 且记录无 count 字段时：用行序号（从 1 开始）作为合成值（如 dimms.count）。
+ * - `array.count`：契约仅约定 `dimms.count` 为合成键（internal/contract/module_schema.go），
+ *   记录无 count 字段时用行序（从 1 开始）；其它 `array.count` 缺失时按未解析显示 —。
  */
 function lookupPart(
   data: Record<string, unknown>,
@@ -283,22 +302,25 @@ function lookupPart(
   if (!Array.isArray(list)) return EMPTY
   const record = list[rowIndex]
   if (!isRecordObject(record)) return EMPTY
-  if (field === 'count' && !(field in record)) return String(rowIndex + 1)
+  if (arrayName === 'dimms' && field === 'count' && !(field in record)) {
+    return String(rowIndex + 1)
+  }
   if (!(field in record)) return EMPTY
   return formatMeasurement(record[field])
 }
 
-/** schema key 可能是 `a.x+b.y` 组合键，各片段解析后以 / 连接；全部未解析时为 —。 */
+/**
+ * schema key 可能是 `a.x+b.y` 组合键：每个片段都保留位置并以 / 连接，
+ * 缺失片段用 — 占位（与 CLI 的 `cap / -` 对齐）；全部缺失时合并为单个 —。
+ */
 function resolveCell(
   data: Record<string, unknown>,
   key: string,
   rowIndex: number,
 ): string {
-  const values = key
-    .split('+')
-    .map((part) => lookupPart(data, part, rowIndex))
-    .filter((value) => value !== EMPTY)
-  return values.length > 0 ? values.join(' / ') : EMPTY
+  const values = key.split('+').map((part) => lookupPart(data, part, rowIndex))
+  if (values.length > 1 && values.every((value) => value === EMPTY)) return EMPTY
+  return values.join(' / ')
 }
 
 /** schema 未覆盖的模块：按 data 结构推导字段（顶层标量 + 数组元素字段并集）。 */
@@ -329,57 +351,70 @@ function deriveFields(data: Record<string, unknown>): ModuleField[] {
   return fields
 }
 
-function arrayNamesForFields(
-  fields: ModuleField[],
-  data: Record<string, unknown>,
-): string[] {
-  const names: string[] = []
-  for (const field of fields) {
-    for (const part of field.key.split('+')) {
-      const dot = part.indexOf('.')
-      if (dot <= 0) continue
-      const name = part.slice(0, dot)
-      if (Array.isArray(data[name]) && !names.includes(name)) names.push(name)
-    }
+/** 字段所属分组：`array.field` 归到各自数组根，顶层标量字段归到汇总组。 */
+function fieldGroupKey(field: ModuleField): string {
+  // schema 组合键的片段来自同一数组根（或都为顶层标量），取首个带根的片段即可。
+  for (const part of field.key.split('+')) {
+    const dot = part.indexOf('.')
+    if (dot > 0) return part.slice(0, dot)
   }
-  return names
+  return SCALAR_GROUP
 }
 
-function buildRowRaw(
+function buildScalarGroup(
+  fields: ModuleField[],
   data: Record<string, unknown>,
-  rowIndex: number,
-): Record<string, unknown> {
+): ModuleGroup {
   const raw: Record<string, unknown> = {}
-  for (const [key, value] of Object.entries(data)) {
-    if (Array.isArray(value)) {
-      if (rowIndex < value.length) raw[key] = value[rowIndex]
-    } else {
-      raw[key] = value
+  const row: ModuleRow = { __raw: raw }
+  for (const field of fields) {
+    row[field.key] = resolveCell(data, field.key, 0)
+    for (const part of field.key.split('+')) {
+      if (!part.includes('.') && part in data) raw[part] = data[part]
     }
   }
-  return raw
+  return { key: SCALAR_GROUP, title: SCALAR_GROUP_TITLE, fields, rows: [row] }
 }
 
-function buildRows(
+function buildArrayGroup(
+  root: string,
   fields: ModuleField[],
   data: Record<string, unknown>,
-): ModuleRow[] {
-  if (fields.length === 0) return []
-  const arrayNames = arrayNamesForFields(fields, data)
-  const maxLen = arrayNames.reduce((max, name) => {
-    const value = data[name]
-    return Array.isArray(value) ? Math.max(max, value.length) : max
-  }, 0)
-  const rowCount = Math.max(maxLen, 1)
-  const rows: ModuleRow[] = []
-  for (let index = 0; index < rowCount; index += 1) {
-    const row: ModuleRow = { __raw: buildRowRaw(data, index) }
-    for (const field of fields) {
-      row[field.key] = resolveCell(data, field.key, index)
-    }
-    rows.push(row)
+): ModuleGroup {
+  const list = Array.isArray(data[root]) ? data[root] : []
+  const rows: ModuleRow[] = list.map((item, index) => {
+    // 展开行只展示该数组在当前索引的记录，不混入其它数组。
+    const row: ModuleRow = { __raw: isRecordObject(item) ? item : {} }
+    for (const field of fields) row[field.key] = resolveCell(data, field.key, index)
+    return row
+  })
+  return { key: root, title: root, fields, rows }
+}
+
+/**
+ * 按数组根分组渲染：每个数组是一张独立子表格，行只与该数组的记录按索引配对；
+ * 顶层标量字段单独汇总为一行。禁止按跨数组 max-length 索引拼行。
+ */
+function buildGroups(
+  fields: ModuleField[],
+  data: Record<string, unknown>,
+): ModuleGroup[] {
+  const grouped = new Map<string, ModuleField[]>()
+  for (const field of fields) {
+    const key = fieldGroupKey(field)
+    const existing = grouped.get(key)
+    if (existing) existing.push(field)
+    else grouped.set(key, [field])
   }
-  return rows
+  const groups: ModuleGroup[] = []
+  for (const [key, groupFields] of grouped) {
+    groups.push(
+      key === SCALAR_GROUP
+        ? buildScalarGroup(groupFields, data)
+        : buildArrayGroup(key, groupFields, data),
+    )
+  }
+  return groups
 }
 
 function buildTable(
@@ -388,14 +423,17 @@ function buildTable(
   schema: Record<string, ModuleField[]>,
 ): ModuleTable {
   const data: Record<string, unknown> = mod && isRecordObject(mod.data) ? mod.data : {}
-  const schemaFields = schema[name] ?? []
-  const fields = schemaFields.length > 0 ? schemaFields : deriveFields(data)
+  // 已知模块严格按后端返回的 schema 渲染（即使为空数组也不再从 data 推导）；
+  // 仅当后端未返回该模块的 schema（未知/新增模块，键不存在）时才回退到 data 推导列。
+  const schemaFields = schema[name]
+  const fields = Array.isArray(schemaFields) ? schemaFields : deriveFields(data)
+  const groups = buildGroups(fields, data)
   return {
     name,
     status: mod?.status ?? 'missing',
     warnings: Array.isArray(mod?.warnings) ? mod.warnings : [],
-    fields,
-    rows: buildRows(fields, data),
+    groups,
+    rowCount: groups.reduce((sum, group) => sum + group.rows.length, 0),
   }
 }
 
@@ -450,7 +488,7 @@ const rawReportJson = computed(() =>
   report.value ? JSON.stringify(report.value, null, 2) : '',
 )
 
-async function load(showSpinner = false): Promise<void> {
+async function load(showSpinner: boolean): Promise<void> {
   const id = machineId.value
   if (!id) {
     report.value = null
@@ -616,6 +654,24 @@ onUnmounted(() => {
   font-size: 13px;
   color: var(--muted);
   text-align: center;
+}
+
+.module-group + .module-group {
+  margin-top: 14px;
+}
+
+.group-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.group-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
 }
 
 .module-table {

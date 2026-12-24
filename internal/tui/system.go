@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
 
 	"aisuan/internal/contract"
 )
@@ -228,16 +229,13 @@ func hardwareStatusLine(st contract.ModuleStatus) string {
 	}
 }
 
-// clipLine 按终端宽度以 rune 为单位截断一行（避免破坏多字节字符）。
+// clipLine 按终端显示宽度截断一行：ANSI 转义序列不占显示宽度且不会被截断，
+// 宽字符（中文等）按两格计算，避免长表头被提前裁掉或超宽溢出。
 func clipLine(s string, width int) string {
 	if width <= 0 {
 		return ""
 	}
-	runes := []rune(s)
-	if len(runes) <= width {
-		return s
-	}
-	return string(runes[:width])
+	return ansi.Truncate(s, width, "")
 }
 
 // renderSystemMenuBody 渲染系统信息二级菜单。

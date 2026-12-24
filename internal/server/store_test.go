@@ -814,3 +814,128 @@ func TestStorePresetsJSONRoundTripAndCRUD(t *testing.T) {
 		t.Fatalf("重复删除档位期望 ErrNotFound，得到 %v", err)
 	}
 }
+
+func TestStorePartialSuccessStatusesPersist(t *testing.T) {
+	st, clock := testStore(t)
+
+	// StepStatus 的 partial_success 经 UpsertStep 持久化往返。
+	if err := st.UpsertStep(DeliveryStepState{
+		MachineID: "m-1", Step: StepCollect, Status: StepPartialSuccess, Detail: "3/4 模块正常",
+	}); err != nil {
+		t.Fatalf("UpsertStep partial_success: %v", err)
+	}
+	step, err := st.GetStep("m-1", StepCollect)
+	if err != nil {
+		t.Fatalf("GetStep partial_success: %v", err)
+	}
+	if step.Status != StepPartialSuccess || step.Detail != "3/4 模块正常" {
+		t.Fatalf("partial_success 步骤状态未持久化: %+v", step)
+	}
+	if !step.UpdatedAt.Equal(clock.Now()) {
+		t.Fatalf("partial_success 步骤 updated_at = %v，期望 %v", step.UpdatedAt, clock.Now())
+	}
+
+	// TaskStatus 的 partial_success 经 CreateTask 持久化，再经 UpdateTask 写入。
+	clock.Advance(time.Second)
+	created, err := st.CreateTask(Task{MachineID: "m-1", Kind: "collect", Status: TaskPartialSuccess})
+	if err != nil {
+		t.Fatalf("CreateTask partial_success: %v", err)
+	}
+	if created.Status != TaskPartialSuccess {
+		t.Fatalf("CreateTask status = %q，期望 %q", created.Status, TaskPartialSuccess)
+	}
+	got, err := st.GetTask(created.ID)
+	if err != nil {
+		t.Fatalf("GetTask partial_success: %v", err)
+	}
+	if got.Status != TaskPartialSuccess {
+		t.Fatalf("GetTask status = %q，期望 %q", got.Status, TaskPartialSuccess)
+	}
+
+	clock.Advance(time.Second)
+	task, err := st.CreateTask(Task{MachineID: "m-2", Kind: "collect", Status: TaskRunning})
+	if err != nil {
+		t.Fatalf("CreateTask running: %v", err)
+	}
+	clock.Advance(time.Second)
+	task.Status = TaskPartialSuccess
+	if err := st.UpdateTask(task); err != nil {
+		t.Fatalf("UpdateTask partial_success: %v", err)
+	}
+	updated, err := st.GetTask(task.ID)
+	if err != nil {
+		t.Fatalf("GetTask updated partial_success: %v", err)
+	}
+	if updated.Status != TaskPartialSuccess {
+		t.Fatalf("UpdateTask 后 status = %q，期望 %q", updated.Status, TaskPartialSuccess)
+	}
+	tasks, err := st.ListTasks("m-2", 10)
+	if err != nil {
+		t.Fatalf("ListTasks partial_success: %v", err)
+	}
+	if len(tasks) != 1 || tasks[0].Status != TaskPartialSuccess {
+		t.Fatalf("ListTasks 未保留 partial_success: %+v", tasks)
+	}
+}
+
+func TestStoreDeliveryReportSaveGet(t *testing.T) {
+	st, clock := testStore(t)
+
+	// 不存在的报告返回 ErrNotFound。
+	if _, err := st.GetDeliveryReport("m-1", "collect"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("缺失报告期望 ErrNotFound，得到 %v", err)
+	}
+	if err := st.SaveDeliveryReport("", "collect", `{}`); err == nil {
+		t.Fatalf("空 machine_id 应报错")
+	}
+	if err := st.SaveDeliveryReport("m-1", "", `{}`); err == nil {
+		t.Fatalf("空 step 应报错")
+	}
+
+	// 首次写入。
+	first := `{"schema_version":1,"modules":[{"name":"gpu","status":"ok"}]}`
+	if err := st.SaveDeliveryReport("m-1", "collect", first); err != nil {
+		t.Fatalf("SaveDeliveryReport first: %v", err)
+	}
+	got, err := st.GetDeliveryReport("m-1", "collect")
+	if err != nil {
+		t.Fatalf("GetDeliveryReport first: %v", err)
+	}
+	if got != first {
+		t.Fatalf("GetDeliveryReport first = %q，期望 %q", got, first)
+	}
+
+	// 同 (machine_id, step) 覆盖写。
+	clock.Advance(time.Minute)
+	second := `{"schema_version":1,"modules":[]}`
+	if err := st.SaveDeliveryReport("m-1", "collect", second); err != nil {
+		t.Fatalf("SaveDeliveryReport overwrite: %v", err)
+	}
+	got, err = st.GetDeliveryReport("m-1", "collect")
+	if err != nil {
+		t.Fatalf("GetDeliveryReport overwrite: %v", err)
+	}
+	if got != second {
+		t.Fatalf("覆盖后 GetDeliveryReport = %q，期望 %q", got, second)
+	}
+
+	// 不同 (machine_id, step) 互不影响；不存在的组合仍返回 ErrNotFound。
+	if err := st.SaveDeliveryReport("m-2", "collect", `{"machine":"m-2"}`); err != nil {
+		t.Fatalf("SaveDeliveryReport m-2 collect: %v", err)
+	}
+	if err := st.SaveDeliveryReport("m-1", "second-collect", `{"step":"second"}`); err != nil {
+		t.Fatalf("SaveDeliveryReport m-1 second-collect: %v", err)
+	}
+	if v, err := st.GetDeliveryReport("m-1", "collect"); err != nil || v != second {
+		t.Fatalf("m-1 collect 被其他键影响: %q, %v", v, err)
+	}
+	if v, err := st.GetDeliveryReport("m-2", "collect"); err != nil || v != `{"machine":"m-2"}` {
+		t.Fatalf("m-2 collect 不对: %q, %v", v, err)
+	}
+	if v, err := st.GetDeliveryReport("m-1", "second-collect"); err != nil || v != `{"step":"second"}` {
+		t.Fatalf("m-1 second-collect 不对: %q, %v", v, err)
+	}
+	if _, err := st.GetDeliveryReport("m-2", "second-collect"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("不同 (machine_id, step) 不应命中，得到 %v", err)
+	}
+}

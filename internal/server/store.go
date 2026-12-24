@@ -209,6 +209,13 @@ func (s *Store) migrate() error {
 			updated_at INTEGER NOT NULL
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_tasks_machine_created ON tasks(machine_id, created_at DESC)`,
+		`CREATE TABLE IF NOT EXISTS delivery_reports (
+			machine_id TEXT NOT NULL,
+			step TEXT NOT NULL,
+			report_json TEXT NOT NULL,
+			updated_at INTEGER NOT NULL,
+			PRIMARY KEY(machine_id, step)
+		)`,
 		`CREATE TABLE IF NOT EXISTS presets (
 			name TEXT PRIMARY KEY,
 			profile TEXT NOT NULL,
@@ -874,10 +881,11 @@ const (
 type StepStatus string
 
 const (
-	StepPending StepStatus = "pending"
-	StepRunning StepStatus = "running"
-	StepSuccess StepStatus = "success"
-	StepFailed  StepStatus = "failed"
+	StepPending        StepStatus = "pending"
+	StepRunning        StepStatus = "running"
+	StepSuccess        StepStatus = "success"
+	StepPartialSuccess StepStatus = "partial_success"
+	StepFailed         StepStatus = "failed"
 	// StepReviewPending 仅用于 review 步：待人工复核。
 	// 契约 §3 中该常量与 DeliveryStep StepReview 同名，Go 不允许同包重名，
 	// 故步骤常量保留 StepReview，状态常量命名为 StepReviewPending（取值仍为 "review"）。
@@ -1017,17 +1025,56 @@ func (s *Store) ListAllSteps() ([]DeliveryStepState, error) {
 	return out, nil
 }
 
+// SaveDeliveryReport 按 (machine_id, step) 写入或覆盖交付报告 JSON 文本。
+// report_json 由调用方序列化（contract.Report），本层只负责存取；updated_at 由 Store 生成。
+// 与证据归档的 SaveReport 区分命名。
+func (s *Store) SaveDeliveryReport(machineID, step string, reportJSON string) error {
+	if strings.TrimSpace(machineID) == "" {
+		return errors.New("machine_id 不能为空")
+	}
+	if strings.TrimSpace(step) == "" {
+		return errors.New("step 不能为空")
+	}
+	updated := s.now().UTC()
+	_, err := s.db.Exec(`INSERT INTO delivery_reports(machine_id, step, report_json, updated_at)
+		VALUES(?, ?, ?, ?)
+		ON CONFLICT(machine_id, step) DO UPDATE SET
+			report_json = excluded.report_json,
+			updated_at = excluded.updated_at`,
+		machineID, step, reportJSON, unixNano(updated))
+	if err != nil {
+		return fmt.Errorf("保存交付报告失败: %w", err)
+	}
+	return nil
+}
+
+// GetDeliveryReport 查询某台机器某一步的交付报告 JSON 文本，不存在时返回 ErrNotFound。
+// 与证据归档的 GetReport 区分命名。
+func (s *Store) GetDeliveryReport(machineID, step string) (string, error) {
+	var reportJSON string
+	err := s.db.QueryRow(`SELECT report_json FROM delivery_reports WHERE machine_id = ? AND step = ?`,
+		machineID, step).Scan(&reportJSON)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	if err != nil {
+		return "", fmt.Errorf("查询交付报告失败: %w", err)
+	}
+	return reportJSON, nil
+}
+
 // ---- 任务 ----
 
 // TaskStatus 是后台任务状态。
 type TaskStatus string
 
 const (
-	TaskPending  TaskStatus = "pending"
-	TaskRunning  TaskStatus = "running"
-	TaskSuccess  TaskStatus = "success"
-	TaskFailed   TaskStatus = "failed"
-	TaskCanceled TaskStatus = "canceled"
+	TaskPending        TaskStatus = "pending"
+	TaskRunning        TaskStatus = "running"
+	TaskSuccess        TaskStatus = "success"
+	TaskPartialSuccess TaskStatus = "partial_success"
+	TaskFailed         TaskStatus = "failed"
+	TaskCanceled       TaskStatus = "canceled"
 )
 
 // Task 是一次下发的后台任务（precheck/collect/stress/second-collect/report 等）。

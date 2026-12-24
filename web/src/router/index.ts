@@ -50,6 +50,12 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '交付流程', roles: ALL_ROLES },
       },
       {
+        path: 'nodes/:id/report',
+        name: 'node-collect-report',
+        component: () => import('@/views/CollectReportView.vue'),
+        meta: { title: '采集结果', roles: ALL_ROLES },
+      },
+      {
         path: 'delivery',
         name: 'delivery',
         component: () => import('@/views/DeliveryNodesView.vue'),

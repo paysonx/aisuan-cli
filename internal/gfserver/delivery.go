@@ -524,6 +524,15 @@ func (s *Server) runSyncCommandTask(parent context.Context, task server.Task, no
 	if logText == "" {
 		logText = "退出码 0"
 	}
+	if task.Kind == "collect" && len(modules) == 0 {
+		// 完整采集（无 --modules 过滤）退出码 0：与部分成功分支一致落盘报告；
+		// 解析或保存失败只记录日志，不回退任务成功状态。
+		if _, perr := parseCollectReport(res.Stdout); perr != nil {
+			s.logf("warning", "delivery", "采集报告解析失败，未保存报告（%s）：%v", task.MachineID, perr)
+		} else if err := s.store.SaveDeliveryReport(task.MachineID, string(step), strings.TrimSpace(res.Stdout)); err != nil {
+			s.logf("error", "delivery", "保存采集报告失败（%s）：%v", task.MachineID, err)
+		}
+	}
 	s.updateTask(task.ID, server.TaskSuccess, "", logText)
 	if hasStep {
 		s.setStep(task.MachineID, step, server.StepSuccess, "命令完成（退出码 0）", nil)

@@ -272,10 +272,24 @@ function formatScalar(value: unknown): string {
   return String(value)
 }
 
-function formatMeasurement(value: unknown): string {
+/** 与 CLI humanBytes 一致的字节格式化：B/K/M/G/T/P/E，非 B 保留 1 位小数。 */
+function humanBytes(value: unknown): string {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return EMPTY
+  const units = ['B', 'K', 'M', 'G', 'T', 'P', 'E']
+  let n = value
+  let i = 0
+  while (n >= 1024 && i < units.length - 1) {
+    n /= 1024
+    i += 1
+  }
+  return i === 0 ? `${Math.round(n)}${units[i]}` : `${n.toFixed(1)}${units[i]}`
+}
+
+function formatMeasurement(value: unknown, format?: string): string {
   if (!isMeasurement(value)) return formatScalar(value)
   if (value.status !== undefined && value.status !== 'ok') return EMPTY
   if (value.value === null || value.value === undefined) return EMPTY
+  if (format === 'human_bytes') return humanBytes(value.value)
   const text = formatScalar(value.value)
   if (text === EMPTY) return EMPTY
   const unit = typeof value.unit === 'string' ? value.unit.trim() : ''
@@ -293,9 +307,10 @@ function lookupPart(
   data: Record<string, unknown>,
   part: string,
   rowIndex: number,
+  format?: string,
 ): string {
   const dot = part.indexOf('.')
-  if (dot === -1) return formatMeasurement(data[part])
+  if (dot === -1) return formatMeasurement(data[part], format)
   const arrayName = part.slice(0, dot)
   const field = part.slice(dot + 1)
   const list = data[arrayName]
@@ -306,7 +321,7 @@ function lookupPart(
     return String(rowIndex + 1)
   }
   if (!(field in record)) return EMPTY
-  return formatMeasurement(record[field])
+  return formatMeasurement(record[field], format)
 }
 
 /**
@@ -317,8 +332,9 @@ function resolveCell(
   data: Record<string, unknown>,
   key: string,
   rowIndex: number,
+  format?: string,
 ): string {
-  const values = key.split('+').map((part) => lookupPart(data, part, rowIndex))
+  const values = key.split('+').map((part) => lookupPart(data, part, rowIndex, format))
   if (values.length > 1 && values.every((value) => value === EMPTY)) return EMPTY
   return values.join(' / ')
 }
@@ -368,7 +384,7 @@ function buildScalarGroup(
   const raw: Record<string, unknown> = {}
   const row: ModuleRow = { __raw: raw }
   for (const field of fields) {
-    row[field.key] = resolveCell(data, field.key, 0)
+    row[field.key] = resolveCell(data, field.key, 0, field.format)
     for (const part of field.key.split('+')) {
       if (!part.includes('.') && part in data) raw[part] = data[part]
     }
@@ -385,7 +401,7 @@ function buildArrayGroup(
   const rows: ModuleRow[] = list.map((item, index) => {
     // 展开行只展示该数组在当前索引的记录，不混入其它数组。
     const row: ModuleRow = { __raw: isRecordObject(item) ? item : {} }
-    for (const field of fields) row[field.key] = resolveCell(data, field.key, index)
+    for (const field of fields) row[field.key] = resolveCell(data, field.key, index, field.format)
     return row
   })
   return { key: root, title: root, fields, rows }

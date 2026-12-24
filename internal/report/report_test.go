@@ -170,6 +170,7 @@ func TestCollectAnomaliesLevelRules(t *testing.T) {
 		"memory":  {Status: contract.ModuleError, Warnings: []string{"dmidecode 失败"}},
 		"disk":    {Status: contract.ModulePartial, Warnings: []string{"部分盘 SMART 不可读"}},
 		"network": {Status: contract.ModuleOK},
+		"raid":    {Status: contract.ModuleUnsupported},
 		"bmc":     nil,
 	}}
 	anomalies := CollectAnomalies(rep)
@@ -177,14 +178,15 @@ func TestCollectAnomaliesLevelRules(t *testing.T) {
 		module, level, message string
 	}
 	wants := []want{
-		{"bmc", "error", "模块结果为空（未采集）"},
+		{"bmc", "warning", "模块结果为空（未采集）"},
 		{"cpu", "warning", "频率读取回退"},
 		{"disk", "warning", "模块状态：部分（partial）"},
 		{"disk", "warning", "部分盘 SMART 不可读"},
-		{"gpu", "error", "模块状态：缺失（missing）"},
+		{"gpu", "warning", "模块状态：缺失（missing）"},
 		{"gpu", "warning", "nvidia-smi 不存在"},
 		{"memory", "error", "模块状态：失败（error）"},
 		{"memory", "warning", "dmidecode 失败"},
+		{"raid", "warning", "模块状态：不支持（unsupported）"},
 	}
 	if len(anomalies) != len(wants) {
 		t.Fatalf("异常数 = %d，期望 %d: %+v", len(anomalies), len(wants), anomalies)

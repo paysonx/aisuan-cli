@@ -292,6 +292,8 @@ export interface CollectReport {
 export interface ModuleField {
   key: string
   label: string
+  /** 可选显示格式提示（如 "human_bytes"）；缺省按纯文本渲染。 */
+  format?: string
 }
 
 export interface ReportResponse {

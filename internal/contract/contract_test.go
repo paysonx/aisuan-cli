@@ -223,6 +223,38 @@ func TestModuleSchemaCoverage(t *testing.T) {
 	}
 }
 
+func TestModuleFieldFormatDiskCapacity(t *testing.T) {
+	modules := []string{"cpu", "memory", "disk", "network", "gpu", "bmc", "raid", "oem", "psu"}
+	formats := map[string]string{}
+	for _, name := range modules {
+		fields, ok := ModuleSchema(name)
+		if !ok {
+			t.Fatalf("ModuleSchema(%q) ok = false", name)
+		}
+		for _, f := range fields {
+			b, err := json.Marshal(f)
+			if err != nil {
+				t.Fatalf("json.Marshal(%+v): %v", f, err)
+			}
+			var raw map[string]any
+			if err := json.Unmarshal(b, &raw); err != nil {
+				t.Fatalf("json.Unmarshal(%s): %v", b, err)
+			}
+			if format, ok := raw["format"]; ok {
+				formats[name+"."+f.Key] = format.(string)
+			}
+		}
+	}
+	if got := formats["disk.disks.capacity"]; got != "human_bytes" {
+		t.Errorf("disks.capacity format = %q, want human_bytes", got)
+	}
+	for key, format := range formats {
+		if key != "disk.disks.capacity" {
+			t.Errorf("%s 不应声明 format，得到 %q", key, format)
+		}
+	}
+}
+
 func TestModuleSchemaReturnsCopy(t *testing.T) {
 	original, ok := ModuleSchema("cpu")
 	if !ok || len(original) == 0 {

@@ -76,6 +76,22 @@ func bmcMissingTool() *contract.Module {
 	}
 }
 
+// isBMCNoDeviceError 判断 ipmitool mc info 失败是否由"本机无 BMC 设备节点"引起。
+// 典型输出："Could not open device at /dev/ipmi0 ...: No such file or directory"；
+// 权限不足、IPMI 会话建立失败等真实故障不算无设备。
+func isBMCNoDeviceError(err error) bool {
+	if err == nil {
+		return false
+	}
+	text := strings.ToLower(err.Error())
+	for _, realFailure := range []string{"permission denied", "operation not permitted", "access denied"} {
+		if strings.Contains(text, realFailure) {
+			return false
+		}
+	}
+	return strings.Contains(text, "could not open device")
+}
+
 // Collect 采集 BMC 信息（mock 模式返回固定样例）。
 func (BMC) Collect(ctx context.Context, mode contract.Mode) (*contract.Module, error) {
 	if mode == contract.ModeMock {
@@ -88,6 +104,10 @@ func (BMC) Collect(ctx context.Context, mode contract.Mode) (*contract.Module, e
 			return bmcMissingTool(), nil
 		}
 		m := parseBMC("", "", "", "")
+		// 仅"无设备节点"归为 missing（缺失）；权限、会话等其他真实失败归为 error。
+		if !isBMCNoDeviceError(err) {
+			m.Status = contract.ModuleError
+		}
 		m.Warnings = append([]string{"ipmitool mc info 失败: " + err.Error()}, m.Warnings...)
 		return m, nil
 	}

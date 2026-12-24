@@ -286,8 +286,8 @@ func TestReportGeneratesArtifactsAndEvidencePackage(t *testing.T) {
 	for _, a := range ev.Anomalies {
 		levels[a.Module] = a.Level
 	}
-	if levels["bmc"] != "error" {
-		t.Errorf("bmc missing 应归集为 error 异常: %+v", ev.Anomalies)
+	if levels["bmc"] != "warning" {
+		t.Errorf("bmc missing 不应归集为 error 异常，应为 warning: %+v", ev.Anomalies)
 	}
 	if levels["disk"] != "warning" {
 		t.Errorf("disk partial 应归集为 warning 异常: %+v", ev.Anomalies)

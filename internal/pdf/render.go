@@ -915,7 +915,7 @@ func (d *pageDoc) renderAnomalies(in ReportInput) {
 		d.line("未归集到异常。", 10.5, colMuted)
 		return
 	}
-	d.line(fmt.Sprintf("共 %d 条异常（missing/error 为 error 级别；partial/警告为 warning 级别）。", len(in.Anomalies)), 10.5, colMuted)
+	d.line(fmt.Sprintf("共 %d 条异常（仅模块失败（error）为 error 级别；缺失/不支持/部分及警告为 warning 级别）。", len(in.Anomalies)), 10.5, colMuted)
 	d.blank(4)
 	for _, a := range in.Anomalies {
 		col := colOrange

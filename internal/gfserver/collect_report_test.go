@@ -630,6 +630,29 @@ func TestRunCollectStepRejectsIllegalModules(t *testing.T) {
 	}
 }
 
+func TestRunSyncCollectExit0SuccessSavesReport(t *testing.T) {
+	raw := `{"schema_version":"1.0","mode":"real","run_dir":"/var/lib/aisuan/delivery/m4/001","modules":{"cpu":{"status":"ok"},"gpu":{"status":"ok"}}}` + "\n"
+	s, base, admin, task, step := runSyncTaskForTest(t, "collect", server.SSHExec{ExitCode: 0, Stdout: raw})
+
+	if task.Status != server.TaskSuccess {
+		t.Fatalf("完整 collect 退出码 0 任务应为 success，得到 %q（log=%q）", task.Status, task.Log)
+	}
+	if step.Status != server.StepSuccess {
+		t.Fatalf("完整 collect 退出码 0 步骤应为 success，得到 %+v", step)
+	}
+	saved, err := s.store.GetDeliveryReport("m4", "collect")
+	if err != nil {
+		t.Fatalf("完整 collect 退出码 0 应落盘报告：%v", err)
+	}
+	if saved != strings.TrimSpace(raw) {
+		t.Fatalf("保存的报告应为原始 stdout（TrimSpace），得到 %q", saved)
+	}
+	status, body := doAs(t, "GET", base+"/api/v1/nodes/m4/report?step=collect", admin, nil)
+	if status != 200 {
+		t.Fatalf("成功采集后报告接口应返回 200，得到 %d %s", status, body)
+	}
+}
+
 func TestRunCollectWithoutModulesUsesFullCommand(t *testing.T) {
 	newStdout := `{"schema_version":"1.0","mode":"real","modules":{"cpu":{"status":"ok"}}}`
 	_, _, task, step, cmds := runCollectStepForTest(t, "", nil, server.SSHExec{ExitCode: 0, Stdout: newStdout})

@@ -169,11 +169,16 @@
 
             <template v-else>
               <div class="step-actions">
+                <el-button
+                  v-if="canViewCollectReport(item.step, item.state.status)"
+                  link
+                  type="primary"
+                  @click="viewCollectReport"
+                >
+                  查看采集结果
+                </el-button>
                 <template v-if="isPartialCollectStep(item.step, item.state.status)">
-                  <el-button link type="primary" @click="viewCollectReport">
-                    查看采集结果
-                  </el-button>
-                  <template v-if="appStore.canRunFlow && item.step === 'collect'">
+                  <template v-if="appStore.canRunFlow">
                     <el-button
                       type="primary"
                       :loading="runningKey === item.step"
@@ -537,8 +542,12 @@ function runActionLabel(step: DeliveryStep, status: StepStatus): string {
   return labels.pending
 }
 
+function canViewCollectReport(step: DeliveryStep, status: StepStatus): boolean {
+  return step === 'collect' && (status === 'success' || status === 'partial_success')
+}
+
 function isPartialCollectStep(step: DeliveryStep, status: StepStatus): boolean {
-  return status === 'partial_success' && (step === 'collect' || step === 'second-collect')
+  return status === 'partial_success' && step === 'collect'
 }
 
 async function loadPresets(): Promise<void> {

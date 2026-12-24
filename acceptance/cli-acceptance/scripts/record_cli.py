@@ -38,7 +38,7 @@ STEPS = [
     ("08-second-collect-json", "08 · second-collect --json", "aisuan second-collect --json --machine-id cli-accept-demo | python3 -m json.tool --no-ensure-ascii | head -25; echo \"exit=${PIPESTATUS[0]}\"", 2.2),
     ("09-review-json", "09 · review 非交互 --verdict/--json", "aisuan review --verdict pass --reason 验收演示 --json --machine-id cli-accept-demo | python3 -m json.tool --no-ensure-ascii", 1.8),
     ("10-report-mock-rejected", "10 · report 拒绝 mock 数据（退出码 1，错误走 stderr）", "aisuan report --json --machine-id cli-accept-demo; echo \"exit=$?\"", 1.8),
-    ("11-error-stderr", "11 · 参数错误写 stderr，退出码 1", "aisuan --cpu --memory; echo \"exit=$?\"", 1.6),
+    ("11-error-stderr", "11 · 参数错误写 stderr，退出码 1", "aisuan --all --cpu; echo \"exit=$?\"", 1.6),
     ("12-machine-id-isolation", "12 · --machine-id 覆盖与状态隔离", "aisuan flow status --json --machine-id node-07 | head -c 420; echo", 1.6),
     ("13-agent-print-unit", "13 · agent --print-unit --json", "aisuan agent --print-unit --json --server http://10.0.0.1:8080 | head -c 720; echo", 1.6),
     ("14-verbose-stderr", "14 · --verbose 诊断写 stderr，不污染 stdout", "aisuan presets list --json --verbose >/dev/null", 1.4),

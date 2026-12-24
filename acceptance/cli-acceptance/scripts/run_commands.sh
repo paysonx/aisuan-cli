@@ -36,7 +36,7 @@ run_case 10_second_collect_json "$BIN" second-collect --json --machine-id "$MID"
 run_case 11_report_mock_rejected_json "$BIN" report --json --machine-id "$MID"
 run_case 12_task_list_json "$BIN" task list --json
 run_case 13_agent_print_unit_json "$BIN" agent --print-unit --json --server http://127.0.0.1:8080
-run_case 14_error_streams "$BIN" --cpu --memory
+run_case 14_error_streams "$BIN" --all --cpu
 run_case 15_machine_id_override "$BIN" flow status --json --machine-id node-07
 run_case 16_output_flag "$BIN" presets list --json --output "$OUT/output-flag.json"
 run_case 17_verbose_diagnostic "$BIN" presets list --json --verbose

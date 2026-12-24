@@ -58,19 +58,20 @@ func parseBMC(mcInfo, sdr, sel, fru string) *contract.Module {
 	}}
 }
 
-// bmcMissingTool 构造 ipmitool 缺失时的模块级 error 结果。
+// bmcMissingTool 构造 ipmitool 缺失时的模块级 missing 结果。
 func bmcMissingTool() *contract.Module {
-	errLeaf := func() contract.Measurement {
-		return contract.NewMeasurement(nil, "", "real", contract.StatusError, "ipmitool 未安装")
+	unknownLeaf := func() contract.Measurement {
+		return contract.NewMeasurement(nil, "", "real", contract.StatusUnknown, "ipmitool 未安装")
 	}
 	return &contract.Module{
-		Status: contract.ModuleError,
+		Status:   contract.ModuleMissing,
+		Warnings: []string{"ipmitool 未安装"},
 		Data: map[string]any{
-			"controller": errLeaf(),
-			"firmware":   errLeaf(),
-			"sensors":    errLeaf(),
-			"sel_log":    errLeaf(),
-			"fru":        errLeaf(),
+			"controller": unknownLeaf(),
+			"firmware":   unknownLeaf(),
+			"sensors":    unknownLeaf(),
+			"sel_log":    unknownLeaf(),
+			"fru":        unknownLeaf(),
 		},
 	}
 }
@@ -86,7 +87,9 @@ func (BMC) Collect(ctx context.Context, mode contract.Mode) (*contract.Module, e
 		if isCommandNotFound(err) {
 			return bmcMissingTool(), nil
 		}
-		return nil, err
+		m := parseBMC("", "", "", "")
+		m.Warnings = append([]string{"ipmitool mc info 失败: " + err.Error()}, m.Warnings...)
+		return m, nil
 	}
 
 	var warnings []string

@@ -2,6 +2,8 @@ package collector
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -91,17 +93,58 @@ func TestBMCMock(t *testing.T) {
 func TestBMCMissingTool(t *testing.T) {
 	mod := bmcMissingTool()
 
-	if mod.Status != contract.ModuleError {
-		t.Fatalf("module status = %q, want error", mod.Status)
+	if mod.Status != contract.ModuleMissing {
+		t.Fatalf("module status = %q, want missing", mod.Status)
+	}
+	if len(mod.Warnings) == 0 {
+		t.Fatalf("module warnings empty, want non-empty warning")
 	}
 	for _, key := range []string{"controller", "firmware", "sensors", "sel_log", "fru"} {
 		m := mod.Data[key].(contract.Measurement)
-		if m.Status != contract.StatusError {
-			t.Errorf("%s.Status = %q, want error", key, m.Status)
+		if m.Status != contract.StatusUnknown {
+			t.Errorf("%s.Status = %q, want unknown", key, m.Status)
 		}
 		if m.Detail != "ipmitool 未安装" {
 			t.Errorf("%s.Detail = %q, want ipmitool 未安装", key, m.Detail)
 		}
+	}
+}
+
+func TestBMCCollectUnopenableDeviceIsMissing(t *testing.T) {
+	dir := t.TempDir()
+	script := "#!/bin/sh\necho 'Could not open device at /dev/ipmi0' >&2\nexit 1\n"
+	if err := os.WriteFile(filepath.Join(dir, "ipmitool"), []byte(script), 0o755); err != nil {
+		t.Fatalf("write fake ipmitool: %v", err)
+	}
+	t.Setenv("PATH", dir)
+
+	mod, err := (BMC{}).Collect(context.Background(), contract.ModeReal)
+	if err != nil {
+		t.Fatalf("Collect(real) err = %v, want nil", err)
+	}
+	if mod.Status != contract.ModuleMissing {
+		t.Fatalf("module status = %q, want missing", mod.Status)
+	}
+	if len(mod.Warnings) == 0 {
+		t.Fatalf("module warnings empty, want warning carrying mc info error")
+	}
+	if !strings.Contains(strings.Join(mod.Warnings, "\n"), "Could not open device") {
+		t.Errorf("warnings = %v, want to mention 'Could not open device'", mod.Warnings)
+	}
+}
+
+func TestBMCCollectMissingIpitoolIsMissing(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+
+	mod, err := (BMC{}).Collect(context.Background(), contract.ModeReal)
+	if err != nil {
+		t.Fatalf("Collect(real) err = %v, want nil", err)
+	}
+	if mod.Status != contract.ModuleMissing {
+		t.Fatalf("module status = %q, want missing", mod.Status)
+	}
+	if len(mod.Warnings) == 0 {
+		t.Fatalf("module warnings empty, want ipmitool missing warning")
 	}
 }
 

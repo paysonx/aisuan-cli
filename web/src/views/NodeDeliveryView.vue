@@ -169,16 +169,50 @@
 
             <template v-else>
               <div class="step-actions">
-                <el-button
-                  v-if="appStore.canRunFlow"
-                  type="primary"
-                  :loading="runningKey === item.step"
-                  :disabled="busy || runningKey !== null"
-                  @click="handleRun(item.step, runActionLabel(item.step, item.state.status))"
-                >
-                  {{ runActionLabel(item.step, item.state.status) }}
-                </el-button>
-                <span v-else class="step-hint">需要管理员或操作员权限执行此步骤。</span>
+                <template v-if="isPartialCollectStep(item.step, item.state.status)">
+                  <el-button link type="primary" @click="viewCollectReport">
+                    查看采集结果
+                  </el-button>
+                  <template v-if="appStore.canRunFlow && item.step === 'collect'">
+                    <el-button
+                      type="primary"
+                      :loading="runningKey === item.step"
+                      :disabled="busy || runningKey !== null"
+                      @click="retryPartialCollect"
+                    >
+                      重试异常模块
+                    </el-button>
+                    <el-button
+                      :loading="runningKey === item.step"
+                      :disabled="busy || runningKey !== null"
+                      @click="handleRun(item.step, '全量重新采集')"
+                    >
+                      全量重新采集
+                    </el-button>
+                  </template>
+                  <el-button
+                    v-else-if="appStore.canRunFlow"
+                    type="primary"
+                    :loading="runningKey === item.step"
+                    :disabled="busy || runningKey !== null"
+                    @click="handleRun(item.step, runActionLabel(item.step, item.state.status))"
+                  >
+                    {{ runActionLabel(item.step, item.state.status) }}
+                  </el-button>
+                  <span v-else class="step-hint">需要管理员或操作员权限执行此步骤。</span>
+                </template>
+                <template v-else>
+                  <el-button
+                    v-if="appStore.canRunFlow"
+                    type="primary"
+                    :loading="runningKey === item.step"
+                    :disabled="busy || runningKey !== null"
+                    @click="handleRun(item.step, runActionLabel(item.step, item.state.status))"
+                  >
+                    {{ runActionLabel(item.step, item.state.status) }}
+                  </el-button>
+                  <span v-else class="step-hint">需要管理员或操作员权限执行此步骤。</span>
+                </template>
               </div>
               <p v-if="item.step === 'stress'" class="step-hint">
                 当前选择档位：{{ presetName || 'burn-30m（默认）' }}
@@ -312,6 +346,7 @@ import {
   downloadReport,
   fetchNode,
   fetchPresets,
+  fetchReport,
   fetchSteps,
   fetchTask,
   fetchTasks,
@@ -349,10 +384,15 @@ const POLL_INTERVAL_MS = 3000
 const TASK_LIMIT = 30
 
 const RUN_LABELS: Partial<
-  Record<DeliveryStep, { pending: string; retry: string; rerun: string }>
+  Record<DeliveryStep, { pending: string; retry: string; rerun: string; partial?: string }>
 > = {
   precheck: { pending: '执行预检查', retry: '重试预检查', rerun: '重新预检查' },
-  collect: { pending: '开始首次采集', retry: '重试首次采集', rerun: '重新首次采集' },
+  collect: {
+    pending: '开始首次采集',
+    retry: '重试首次采集',
+    rerun: '重新首次采集',
+    partial: '重试异常模块',
+  },
   stress: { pending: '开始压力测试', retry: '重试压力测试', rerun: '重新压力测试' },
   'second-collect': {
     pending: '开始二次采集',
@@ -481,6 +521,8 @@ function stepElStatus(status: StepStatus): 'wait' | 'process' | 'finish' | 'erro
       return 'process'
     case 'review':
       return 'process'
+    case 'partial_success':
+      return 'process'
     default:
       return 'wait'
   }
@@ -489,9 +531,14 @@ function stepElStatus(status: StepStatus): 'wait' | 'process' | 'finish' | 'erro
 function runActionLabel(step: DeliveryStep, status: StepStatus): string {
   const labels = RUN_LABELS[step]
   if (!labels) return '执行'
+  if (status === 'partial_success') return labels.partial ?? labels.retry
   if (status === 'success') return labels.rerun
   if (status === 'failed') return labels.retry
   return labels.pending
+}
+
+function isPartialCollectStep(step: DeliveryStep, status: StepStatus): boolean {
+  return status === 'partial_success' && (step === 'collect' || step === 'second-collect')
 }
 
 async function loadPresets(): Promise<void> {
@@ -656,15 +703,23 @@ async function pollTick(): Promise<void> {
   }
 }
 
-async function handleRun(step: DeliveryStep | 'report', label: string): Promise<void> {
+async function handleRun(
+  step: DeliveryStep | 'report',
+  label: string,
+  extra?: { modules?: string[] },
+): Promise<void> {
   if (!appStore.canRunFlow || busy.value || runningKey.value !== null) return
   const id = machineId.value
   const kind = RUN_KIND[step]
   if (!id || !kind) return
   runningKey.value = kind
   try {
-    const body =
-      kind === 'stress' && presetName.value ? { preset: presetName.value } : undefined
+    let body: { preset?: string; modules?: string[] } | undefined
+    if (kind === 'stress' && presetName.value) {
+      body = { preset: presetName.value }
+    } else if (kind === 'collect' && extra?.modules?.length) {
+      body = { modules: extra.modules }
+    }
     const res = await runStep(id, kind, body)
     ElMessage.success(`${label}已提交，任务 #${res.task.id}`)
     taskId.value = res.task.id
@@ -673,6 +728,26 @@ async function handleRun(step: DeliveryStep | 'report', label: string): Promise<
     ElMessage.error(errorText(err, `${label}失败`))
   } finally {
     runningKey.value = null
+  }
+}
+
+async function retryPartialCollect(): Promise<void> {
+  if (!appStore.canRunFlow || busy.value || runningKey.value !== null) return
+  const id = machineId.value
+  if (!id) return
+  try {
+    const res = await fetchReport(id, 'collect')
+    const modules = Object.entries(res.report.modules ?? {})
+      .filter(([, mod]) => mod.status === 'error')
+      .map(([name]) => name)
+    if (modules.length === 0) {
+      ElMessage.warning('未发现异常模块，将执行全量采集')
+      await handleRun('collect', '全量重新采集')
+      return
+    }
+    await handleRun('collect', '重试异常模块', { modules })
+  } catch (err) {
+    ElMessage.error(errorText(err, '读取采集报告失败'))
   }
 }
 
@@ -731,6 +806,10 @@ function handleCredentialChanged(): void {
 
 function goBack(): void {
   void router.push({ path: '/delivery' })
+}
+
+function viewCollectReport(): void {
+  void router.push({ name: 'node-collect-report', params: { id: machineId.value } })
 }
 
 watch(taskId, (id) => {
@@ -851,6 +930,10 @@ onUnmounted(() => {
 }
 
 .step-card.status-review {
+  border-color: var(--warning);
+}
+
+.step-card.status-partial_success {
   border-color: var(--warning);
 }
 

@@ -245,7 +245,7 @@ export function fetchReport(
 export function runStep(
   machineId: string,
   step: RunStepKind,
-  body?: { preset?: string },
+  body?: { preset?: string; modules?: string[] },
 ): Promise<{ task: Task }> {
   return request<{ task: Task }>(
     `/nodes/${encodeURIComponent(machineId)}/steps/${encodeURIComponent(step)}/run`,

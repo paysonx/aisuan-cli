@@ -107,7 +107,7 @@ func newCollectCmd(out io.Writer, opts *rootOpts, rt *runtime) *cobra.Command {
 }
 
 // collectModuleNames 解析 collect 的模块范围：无 flag 或 --all 为全量九模块，
-// 指定单个模块 flag 时仅采集该模块（复用既有互斥校验）。
+// 指定模块 flag 时仅采集这些模块（支持多模块，按固定顺序；--all 与单项互斥）。
 func collectModuleNames(o *rootOpts) ([]string, error) {
 	any := o.cpu || o.memory || o.disk || o.network || o.gpu || o.bmc || o.raid || o.oem || o.psu
 	if !any && !o.all {

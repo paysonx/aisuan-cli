@@ -243,7 +243,7 @@ func newRootCmdWithRuntime(out io.Writer, in io.Reader, rt *runtime) *cobra.Comm
 	root.PersistentFlags().BoolVar(&opts.noPager, "no-pager", false, "关闭终端分页（默认 TTY 下自动分页）")
 	root.PersistentFlags().StringVar(&opts.machineID, "machine-id", "", "交付机器标识（默认自动取硬件序列号/UUID，过滤 O.E.M. 等占位符后回退主机名）")
 
-	// 查询 flag（互斥，恰好一个）。设为持久 flag 以便新子命令与根命令兼容。
+	// 查询 flag（支持多模块；--all 与单项 flag 互斥）。设为持久 flag 以便新子命令与根命令兼容。
 	root.PersistentFlags().BoolVar(&opts.cpu, "cpu", false, "采集 CPU 模块")
 	root.PersistentFlags().BoolVar(&opts.memory, "memory", false, "采集内存模块")
 	root.PersistentFlags().BoolVar(&opts.disk, "disk", false, "采集磁盘模块")
@@ -531,7 +531,7 @@ func renderGPUModuleSection(w io.Writer, m *contract.Module, section string) {
 	writeModuleDiagnostics(w, m.Status, selectGPUSectionData(m.Data, section), gpuSectionWarnings(m.Warnings, section))
 }
 
-// selectedModules 解析互斥的查询 flag，返回要采集的模块名（空切片表示全部）。
+// selectedModules 解析查询 flag（支持多模块），返回要采集的模块名（按固定顺序；空切片表示全部）。
 func (o *rootOpts) selectedModules() ([]string, error) {
 	names := []string{}
 	if o.cpu {
@@ -571,9 +571,7 @@ func (o *rootOpts) selectedModules() ([]string, error) {
 	switch len(names) {
 	case 0:
 		return nil, fmt.Errorf("需指定一个查询模块（--all 或 --<模块>）")
-	case 1:
-		return names, nil
 	default:
-		return nil, fmt.Errorf("查询 flag 互斥，只能指定一个")
+		return names, nil
 	}
 }

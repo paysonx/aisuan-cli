@@ -119,7 +119,7 @@ func TestCollectAllFlagAndSecondRunSequence(t *testing.T) {
 
 func TestCollectRejectsConflictingModuleFlags(t *testing.T) {
 	rt := testRuntime(t)
-	code, _ := runWithRuntime(rt, "collect", "--mock", "--cpu", "--memory", "--machine-id", "node-conflict")
+	code, _ := runWithRuntime(rt, "collect", "--mock", "--all", "--cpu", "--machine-id", "node-conflict")
 	if code != contract.ExitError {
 		t.Errorf("collect 冲突 flag exit = %d, want %d", code, contract.ExitError)
 	}

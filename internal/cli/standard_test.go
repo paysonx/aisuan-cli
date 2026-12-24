@@ -81,7 +81,7 @@ func TestStandardTwelveCommandsHelpHaveExamplesAndJSON(t *testing.T) {
 
 func TestStandardErrorsGoToStderrAndExitCode(t *testing.T) {
 	rt := testRuntime(t)
-	code, stdout, stderr := runStd(t, rt, "--cpu", "--memory")
+	code, stdout, stderr := runStd(t, rt, "--all", "--cpu")
 	if code != contract.ExitError {
 		t.Errorf("exit = %d, want %d", code, contract.ExitError)
 	}

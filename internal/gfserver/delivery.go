@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"path"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -196,6 +197,56 @@ func (s *Server) handleListSteps(r *ghttp.Request) {
 		})
 	}
 	writeJSON(r, http.StatusOK, map[string]any{"steps": out})
+}
+
+// ---- 采集报告查询 ----
+
+// handleCollectReport 处理 GET /api/v1/nodes/:id/report?step=collect（仅 admin/operator）：
+// 读取 delivery_reports 中保存的完整采集报告，并附上各已知模块的字段 schema。
+func (s *Server) handleCollectReport(r *ghttp.Request) {
+	machineID := r.Get("id").String()
+	step := strings.TrimSpace(r.Get("step").String())
+	if step == "" {
+		step = "collect"
+	}
+	if step != "collect" {
+		writeErr(r, http.StatusBadRequest, "不支持的报告步骤："+step+"（仅支持 collect）")
+		return
+	}
+	if _, err := s.store.GetNode(machineID); err != nil {
+		if errors.Is(err, server.ErrNotFound) {
+			writeErr(r, http.StatusNotFound, "节点不存在")
+			return
+		}
+		writeErr(r, http.StatusInternalServerError, "查询节点失败："+err.Error())
+		return
+	}
+	reportJSON, err := s.store.GetDeliveryReport(machineID, step)
+	if errors.Is(err, server.ErrNotFound) {
+		writeErr(r, http.StatusNotFound, "该节点尚无 collect 报告")
+		return
+	}
+	if err != nil {
+		writeErr(r, http.StatusInternalServerError, "查询采集报告失败："+err.Error())
+		return
+	}
+	var report contract.Report
+	if err := json.Unmarshal([]byte(reportJSON), &report); err != nil {
+		writeErr(r, http.StatusInternalServerError, "报告解析失败："+err.Error())
+		return
+	}
+	keys := make([]string, 0, len(report.Modules))
+	for key := range report.Modules {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	schema := make(map[string][]contract.ModuleField, len(keys))
+	for _, key := range keys {
+		if fields, ok := contract.ModuleSchema(key); ok {
+			schema[key] = fields
+		}
+	}
+	writeJSON(r, http.StatusOK, map[string]any{"report": report, "schema": schema})
 }
 
 // ---- 执行流程步骤 ----

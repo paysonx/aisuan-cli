@@ -184,6 +184,7 @@ func (s *Server) routes(srv *ghttp.Server) {
 
 	// 交付流程与任务：读需登录；跑步骤/取消任务限 admin/operator；复核限 admin/reviewer。
 	srv.BindHandler("GET:/api/v1/nodes/:id/steps", s.requireAuth(s.handleListSteps))
+	srv.BindHandler("GET:/api/v1/nodes/:id/report", s.requireRole(rolesAdminOperator, s.handleCollectReport))
 	srv.BindHandler("POST:/api/v1/nodes/:id/steps/:step/run", s.requireRole(rolesAdminOperator, s.handleRunStep))
 	srv.BindHandler("POST:/api/v1/nodes/:id/review", s.requireRole(rolesAdminReviewer, s.handleReview))
 	srv.BindHandler("GET:/api/v1/tasks", s.requireAuth(s.handleListTasks))

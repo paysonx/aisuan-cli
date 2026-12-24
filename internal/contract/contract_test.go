@@ -223,14 +223,45 @@ func TestModuleSchemaCoverage(t *testing.T) {
 	}
 }
 
+func TestModuleSchemaReturnsCopy(t *testing.T) {
+	original, ok := ModuleSchema("cpu")
+	if !ok || len(original) == 0 {
+		t.Fatalf("ModuleSchema(cpu) = (%v, %v), want non-empty ok fields", original, ok)
+	}
+	first := original[0]
+	original[0] = ModuleField{Key: "mutated", Label: "被修改"}
+	again, ok := ModuleSchema("cpu")
+	if !ok || len(again) == 0 {
+		t.Fatalf("ModuleSchema(cpu) second call = (%v, %v), want non-empty ok fields", again, ok)
+	}
+	if again[0] != first {
+		t.Errorf("ModuleSchema(cpu)[0] after mutating returned slice = %+v, want %+v (must return a defensive copy)", again[0], first)
+	}
+}
+
+func mustModuleSchema(t *testing.T, name string) []ModuleField {
+	t.Helper()
+	fields, ok := ModuleSchema(name)
+	if !ok {
+		t.Fatalf("ModuleSchema(%q) ok = false, want true", name)
+	}
+	return fields
+}
+
 func TestModuleSchemaOrder(t *testing.T) {
-	cpu, _ := ModuleSchema("cpu")
+	cpu := mustModuleSchema(t, "cpu")
+	if len(cpu) != 15 {
+		t.Fatalf("ModuleSchema(cpu) len = %d, want 15", len(cpu))
+	}
 	if cpu[12].Key != "sockets" || cpu[12].Label != "插槽数" ||
 		cpu[13].Key != "total_cores" || cpu[13].Label != "总核心数" ||
 		cpu[14].Key != "total_threads" || cpu[14].Label != "总线程数" {
 		t.Errorf("cpu footer fields = %+v, want sockets/total_cores/total_threads in order", cpu[12:])
 	}
-	mem, _ := ModuleSchema("memory")
+	mem := mustModuleSchema(t, "memory")
+	if len(mem) != 11 {
+		t.Fatalf("ModuleSchema(memory) len = %d, want 11", len(mem))
+	}
 	if mem[8].Key != "dimms.count" || mem[8].Label != "计数" {
 		t.Errorf("memory[8] = %+v, want dimms.count/计数", mem[8])
 	}
@@ -238,14 +269,20 @@ func TestModuleSchemaOrder(t *testing.T) {
 		mem[10].Key != "total_capacity" || mem[10].Label != "总容量" {
 		t.Errorf("memory footer fields = %+v", mem[9:])
 	}
-	net, _ := ModuleSchema("network")
+	net := mustModuleSchema(t, "network")
+	if len(net) != 15 {
+		t.Fatalf("ModuleSchema(network) len = %d, want 15", len(net))
+	}
 	if net[5].Key != "pci_nics.pcie_link_cap+pci_nics.pcie_link_sta" || net[5].Label != "PCIe 链路" {
 		t.Errorf("network[5] = %+v", net[5])
 	}
 	if net[6].Key != "cx_cards.pci_address" || net[6].Label != "PCI 地址" {
 		t.Errorf("network[6] = %+v, want CX table starts here", net[6])
 	}
-	gpu, _ := ModuleSchema("gpu")
+	gpu := mustModuleSchema(t, "gpu")
+	if len(gpu) != 39 {
+		t.Fatalf("ModuleSchema(gpu) len = %d, want 39", len(gpu))
+	}
 	if gpu[9].Key != "gpus.pcie_gen_max+gpus.pcie_link_width_max" || gpu[9].Label != "PCIe 最大" {
 		t.Errorf("gpu[9] = %+v", gpu[9])
 	}
@@ -258,7 +295,10 @@ func TestModuleSchemaOrder(t *testing.T) {
 		gpu[38].Key != "p2p_nvlink" || gpu[38].Label != "NVLink P2P 通信矩阵" {
 		t.Errorf("gpu raw section fields = %+v", gpu[35:])
 	}
-	raid, _ := ModuleSchema("raid")
+	raid := mustModuleSchema(t, "raid")
+	if len(raid) != 14 {
+		t.Fatalf("ModuleSchema(raid) len = %d, want 14", len(raid))
+	}
 	if raid[5].Key != "logical_drives.vd_id" || raid[5].Label != "逻辑盘编号" ||
 		raid[10].Key != "physical_drives.slot" || raid[10].Label != "插槽" {
 		t.Errorf("raid section boundaries wrong: [5]=%+v [10]=%+v", raid[5], raid[10])

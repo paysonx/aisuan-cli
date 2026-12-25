@@ -467,7 +467,11 @@ func (d *pageDoc) rule() {
 }
 
 func (d *pageDoc) chapter(title string) {
-	d.ensure(58)
+	// 每章自动从新页开始（若调用方已换到页首则不重复分页），
+	// 让章节标题始终与后续正文同页，避免标题落在页底而正文被挤到下一页。
+	if d.y > 56 {
+		d.newPage()
+	}
 	d.gp.SetFillColor(255, 255, 255)
 	d.blank(10)
 	d.line(title, 18, colTitle)
@@ -475,7 +479,8 @@ func (d *pageDoc) chapter(title string) {
 }
 
 func (d *pageDoc) subHeading(title string) {
-	d.ensure(34)
+	// 标题至少与后续的数行正文/表格首屏同页，避免小标题孤悬页底。
+	d.ensure(78)
 	d.blank(4)
 	d.line(title, 12.5, colAccent)
 }
@@ -484,6 +489,11 @@ func (d *pageDoc) subHeading(title string) {
 // 内容在列内水平居中；行间画浅灰分隔线；行放不下时换页并重画表头。
 // widths 为各列比例（自动归一化到版心宽）。
 func (d *pageDoc) table(cols []string, widths []float64, rows [][]string, size float64) {
+	d.tableWithRowColor(cols, widths, rows, size, nil)
+}
+
+// tableWithRowColor 与 table 相同，另可按行指定文字颜色（用于对比表的差异行标红）。
+func (d *pageDoc) tableWithRowColor(cols []string, widths []float64, rows [][]string, size float64, rowColor func(row int) rgb) {
 	if d.err != nil || len(cols) == 0 {
 		return
 	}
@@ -536,7 +546,7 @@ func (d *pageDoc) table(cols []string, widths []float64, rows [][]string, size f
 	// 表头与首行必须先检查剩余空间，避免表头孤悬页底空白区。
 	d.ensure(headerH + lineH + 10)
 	drawHeader()
-	for _, row := range rows {
+	for ri, row := range rows {
 		cells := make([][]string, len(cols))
 		maxLines := 1
 		for i := range cols {
@@ -562,13 +572,17 @@ func (d *pageDoc) table(cols []string, widths []float64, rows [][]string, size f
 			return
 		}
 		rowTop := d.y + 5
+		cellColor := colBody
+		if rowColor != nil {
+			cellColor = rowColor(ri)
+		}
 		for i := range cols {
 			// 同一行内各单元格按最大行数垂直居中：单行值不会贴在多行行的顶部。
 			cellTop := rowTop + float64(maxLines-len(cells[i]))*lineH/2
 			for j, ln := range cells[i] {
 				d.y = cellTop + float64(j)*lineH
 				tx := centeredTextX(xs[i], colW[i], d.measureWidth(ln, size))
-				d.writeAtX(tx, ln, size, colBody)
+				d.writeAtX(tx, ln, size, cellColor)
 				if d.err != nil {
 					return
 				}
@@ -682,6 +696,10 @@ func (d *pageDoc) renderHardwareSheet(in ReportInput) {
 
 func (d *pageDoc) renderStress(in ReportInput) {
 	d.chapter("第三章 压测结果")
+	if len(in.StressToolReports) > 0 {
+		d.renderStressToolReports(in)
+		return
+	}
 
 	d.subHeading("工具、参数与时长")
 	if len(in.StressTools) == 0 {
@@ -775,27 +793,119 @@ func (d *pageDoc) renderStress(in ReportInput) {
 
 func (d *pageDoc) renderCompare(in ReportInput) {
 	d.chapter("第四章 压测前后对比")
-	d.line("首次采集（collect-1）与二次采集（collect-2，压测后）GPU 字段对比；值不同自动标注“差异”。", 10.5, colMuted)
-	if strings.TrimSpace(in.CompareNote) != "" {
-		d.line(in.CompareNote, 10.5, colBody)
+	d.line("以下分列两张独立的 GPU 硬件快照表，分别对应压测前（首次采集 collect-1）与压测后（二次采集 collect-2）；两表字段与顺序一致，便于人工逐项对照。", 10.5, colMuted)
+	d.renderHardwareSnapshot(in.BeforeSnapshot)
+	d.renderHardwareSnapshot(in.AfterSnapshot)
+}
+
+// snapshotWidths 为 GPU 硬件快照表分配列宽：短列按完整内容保宽，避免总线地址、
+// 功耗单位、中文表头被折断；版面不足时优先压缩最长的可折行文本列（如型号/VBIOS）。
+func (d *pageDoc) snapshotWidths(headers []string, rows [][]string, size float64) []float64 {
+	total := d.pageW - 2*d.margin
+	n := len(headers)
+	if n == 0 {
+		return nil
 	}
-	if len(in.CompareRows) == 0 {
-		d.line("无字段级对比数据。", 10.5, colMuted)
+	const pad = 7.0
+	need := make([]float64, n)
+	floor := make([]float64, n)
+	sumNeed := 0.0
+	for i := range headers {
+		maxW := d.measureWidth(headers[i], size)
+		for _, row := range rows {
+			if i >= len(row) {
+				continue
+			}
+			if w := d.measureWidth(row[i], size); w > maxW {
+				maxW = w
+			}
+		}
+		need[i] = maxW + pad
+		floor[i] = math.Max(d.measureWidth(headers[i], size)+pad, 24)
+		sumNeed += need[i]
+	}
+	widths := append([]float64(nil), need...)
+	if sumNeed > total {
+		excess := sumNeed - total
+		for excess > 1e-9 {
+			idx := -1
+			maxRoom := 0.0
+			for i := range widths {
+				if room := widths[i] - floor[i]; room > maxRoom {
+					idx, maxRoom = i, room
+				}
+			}
+			if idx < 0 {
+				break
+			}
+			cut := math.Min(excess, maxRoom)
+			widths[idx] -= cut
+			excess -= cut
+		}
+	}
+	// 按版心宽度归一化；若极端情况下所有列均已压到表头下限，也按比例缩小防止横向溢出。
+	sum := 0.0
+	for _, w := range widths {
+		sum += w
+	}
+	if sum <= 0 {
+		return widths
+	}
+	for i := range widths {
+		widths[i] /= sum
+	}
+	return widths
+}
+
+// renderHardwareSnapshot 渲染第四章的一张独立 GPU 硬件快照表：
+// 中文字段列 + 每卡一行，不使用原始字段键名、不做差异标记或标红。
+func (d *pageDoc) renderHardwareSnapshot(s HardwareSnapshot) {
+	if d.err != nil {
 		return
 	}
-	d.blank(4)
-	d.line("字段 | 首次采集 | 二次采集 | 标记", 10.5, colAccent)
-	d.rule()
-	for _, row := range in.CompareRows {
-		first := defaultText(row.First, "-")
-		second := defaultText(row.Second, "-")
-		mark := ""
-		col := colBody
-		if row.Diff {
-			mark = "差异"
-			col = colRed
+	d.blank(6)
+	title := strings.TrimSpace(s.Title)
+	if title != "" {
+		// 表题、表头与首行数据至少同页，避免表题孤悬页底。
+		d.ensure(84)
+		d.line(title, 11.5, colAccent)
+		d.blank(2)
+	}
+	note := strings.TrimSpace(s.Note)
+	if len(s.Headers) == 0 || len(s.Rows) == 0 {
+		if note == "" {
+			note = "未采集到 GPU 硬件数据。"
 		}
-		d.line(fmt.Sprintf("%s | %s | %s | %s", row.Field, first, second, mark), 9.5, col)
+		d.line(note, 10.5, colMuted)
+		return
+	}
+	size := 9.0
+	switch {
+	case len(s.Headers) >= 14:
+		size = 7.0
+	case len(s.Headers) >= 12:
+		size = 7.5
+	case len(s.Headers) >= 9:
+		size = 7.5
+	case len(s.Headers) >= 7:
+		size = 8.5
+	}
+	rows := make([][]string, len(s.Rows))
+	for i, row := range s.Rows {
+		cells := make([]string, len(s.Headers))
+		for j := range s.Headers {
+			if j < len(row) && strings.TrimSpace(row[j]) != "" {
+				cells[j] = row[j]
+			} else {
+				cells[j] = "-"
+			}
+		}
+		rows[i] = cells
+	}
+	d.table(s.Headers, d.snapshotWidths(s.Headers, rows, size), rows, size)
+	if note != "" {
+		d.blank(2)
+		d.line(note, 9, colMuted)
 	}
 }
 
@@ -805,7 +915,7 @@ func (d *pageDoc) renderAnomalies(in ReportInput) {
 		d.line("未归集到异常。", 10.5, colMuted)
 		return
 	}
-	d.line(fmt.Sprintf("共 %d 条异常（missing/error 为 error 级别；partial/警告为 warning 级别）。", len(in.Anomalies)), 10.5, colMuted)
+	d.line(fmt.Sprintf("共 %d 条异常（仅模块失败（error）为 error 级别；缺失/不支持/部分及警告为 warning 级别）。", len(in.Anomalies)), 10.5, colMuted)
 	d.blank(4)
 	for _, a := range in.Anomalies {
 		col := colOrange

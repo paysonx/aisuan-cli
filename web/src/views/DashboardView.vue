@@ -14,87 +14,58 @@
       </template>
     </el-result>
 
-    <template v-else-if="data">
-      <el-row :gutter="16" class="dashboard-row">
-        <el-col :xs="24" :sm="12" :lg="6">
-          <StatCard
-            title="被测机器总数"
-            :value="data.nodes.total"
-            suffix="台"
-            :sub="`在线 ${data.nodes.online} / 离线 ${data.nodes.offline}`"
-            tone="brand"
-          />
-        </el-col>
-        <el-col :xs="24" :sm="12" :lg="6">
-          <StatCard
-            title="在线节点率"
-            :value="`${data.nodes.online_rate}%`"
-            :sub="`在线 ${data.nodes.online} 台`"
-            tone="ok"
-          />
-        </el-col>
-        <el-col :xs="24" :sm="12" :lg="6">
-          <StatCard
-            title="执行任务总数"
-            :value="data.execs.total"
-            suffix="条"
-            :sub="`成功率 ${data.execs.success_rate}%`"
-            tone="warning"
-          />
-        </el-col>
-        <el-col :xs="24" :sm="12" :lg="6">
-          <StatCard
-            title="报告归档"
-            :value="data.reports.total"
-            suffix="份"
-            :sub="`合计 ${formatBytes(data.reports.total_size)}`"
-            tone="brand"
-          />
-        </el-col>
-      </el-row>
+    <el-row v-else-if="data" :gutter="16" class="dashboard-row">
+      <el-col :xs="24" :lg="16">
+        <ChartCard :title="`机器清单（${deliveries.length} 台）`">
+          <el-empty v-if="!sortedDeliveries.length" description="暂无被测机器" :image-size="72" />
+          <el-table v-else :data="sortedDeliveries">
+            <el-table-column label="机器名" min-width="150">
+              <template #default="{ row }">
+                <span class="machine-name" :title="row.hostname || row.machine_id">
+                  {{ row.hostname || row.machine_id }}
+                </span>
+              </template>
+            </el-table-column>
+            <el-table-column label="局域网 IP" min-width="130">
+              <template #default="{ row }">
+                <span class="mono">{{ row.ips?.length ? row.ips.join('、') : '—' }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="在线" width="82">
+              <template #default="{ row }">
+                <el-tag :type="row.online ? 'success' : 'info'" effect="light" size="small">
+                  {{ row.online ? '在线' : '离线' }}
+                </el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column label="当前状态" min-width="170">
+              <template #default="{ row }">
+                <span class="status-cell">
+                  <el-tag :type="stageTagType(row.stage)" effect="light" size="small">
+                    {{ row.stage }}
+                  </el-tag>
+                  <el-tag
+                    v-if="row.needs_attention"
+                    :type="row.stage === '失败待重跑' ? 'danger' : 'warning'"
+                    effect="dark"
+                    size="small"
+                  >
+                    该我处理
+                  </el-tag>
+                </span>
+              </template>
+            </el-table-column>
+            <el-table-column label="操作" width="72" fixed="right">
+              <template #default="{ row }">
+                <el-button link type="primary" @click="openDelivery(row)">详情</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+        </ChartCard>
+      </el-col>
 
-      <el-row :gutter="16" class="dashboard-row">
-        <el-col :xs="24" :lg="16">
-          <ChartCard title="交付任务趋势">
-            <TrendChart :trend="data.trend" />
-          </ChartCard>
-        </el-col>
-        <el-col :xs="24" :lg="8">
-          <ChartCard title="操作系统分布">
-            <OsDonut :items="data.os_distribution" :total="data.nodes.total" />
-          </ChartCard>
-        </el-col>
-      </el-row>
-
-      <el-row :gutter="16" class="dashboard-row">
-        <el-col :xs="24" :lg="16">
-          <ChartCard title="最新任务动态">
-            <template #extra>
-              <button type="button" class="text-link" @click="router.push('/exec')">查看全部</button>
-            </template>
-            <ul v-if="recentExecs.length" class="recent-exec-list">
-              <li v-for="exec in recentExecs" :key="exec.id">
-                <button
-                  type="button"
-                  class="recent-exec-item"
-                  :title="exec.cmd"
-                  @click="openExec(exec.id)"
-                >
-                  <span
-                    class="exec-status-dot"
-                    :class="exec.exit_code === 0 ? 'is-ok' : 'is-fail'"
-                    :aria-label="exec.exit_code === 0 ? '成功' : '失败'"
-                  ></span>
-                  <span class="exec-cmd mono">{{ truncate(exec.cmd, 48) }}</span>
-                  <span class="exec-machine mono">{{ exec.machine_id }}</span>
-                  <span class="exec-time">{{ formatRelativeTime(exec.created_at) }}</span>
-                </button>
-              </li>
-            </ul>
-            <el-empty v-else description="暂无任务动态" :image-size="72" />
-          </ChartCard>
-        </el-col>
-        <el-col :xs="24" :lg="8">
+      <el-col :xs="24" :lg="8">
+        <div class="side-cards">
           <ChartCard title="系统状态">
             <dl class="kv-list">
               <div class="kv-row">
@@ -102,14 +73,6 @@
                 <dd class="health-state" :class="`is-${healthStatus}`">
                   <span class="health-state-dot"></span>{{ healthText }}
                 </dd>
-              </div>
-              <div class="kv-row">
-                <dt>在线判定窗口</dt>
-                <dd>{{ config ? `${config.online_window_s} 秒` : '—' }}</dd>
-              </div>
-              <div class="kv-row">
-                <dt>执行超时</dt>
-                <dd>{{ config ? `${config.exec_timeout_s} 秒` : '—' }}</dd>
               </div>
               <div class="kv-row">
                 <dt>服务版本</dt>
@@ -120,52 +83,53 @@
                 <dd>{{ config ? formatUptime(config.uptime_s) : '—' }}</dd>
               </div>
             </dl>
-
-            <div class="recent-reports">
-              <div class="recent-reports-title">最近报告</div>
-              <ul v-if="recentReports.length" class="report-list">
-                <li v-for="report in recentReports" :key="report.id" class="report-item">
-                  <div class="report-main">
-                    <span class="report-name" :title="report.filename">{{ report.filename }}</span>
-                    <span class="report-time">{{ formatTime(report.uploaded_at) }}</span>
-                  </div>
-                  <a
-                    class="text-link report-download"
-                    :href="`/api/v1/reports/${report.id}/download`"
-                    target="_blank"
-                    rel="noopener"
-                  >下载</a>
-                </li>
-              </ul>
-              <el-empty v-else description="暂无报告" :image-size="64" />
-            </div>
           </ChartCard>
-        </el-col>
-      </el-row>
-    </template>
+
+          <ChartCard title="最近报告">
+            <template #extra>
+              <button type="button" class="text-link" @click="router.push('/reports')">
+                查看全部
+              </button>
+            </template>
+            <ul v-if="recentReports.length" class="report-list">
+              <li v-for="report in recentReports" :key="report.id" class="report-item">
+                <div class="report-main">
+                  <span class="report-name" :title="report.filename">{{ report.filename }}</span>
+                  <span class="report-meta">
+                    <span class="mono">{{ report.machine_id }}</span>
+                    <span>{{ formatTime(report.uploaded_at) }}</span>
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  class="text-link report-download"
+                  :disabled="downloadingReportId === report.id"
+                  @click="handleReportDownload(report)"
+                >
+                  {{ downloadingReportId === report.id ? '下载中…' : '下载' }}
+                </button>
+              </li>
+            </ul>
+            <el-empty v-else description="暂无报告" :image-size="64" />
+          </ChartCard>
+        </div>
+      </el-col>
+    </el-row>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
 import PageHeader from '@/components/PageHeader.vue'
-import StatCard from '@/components/StatCard.vue'
 import ChartCard from '@/components/ChartCard.vue'
-import TrendChart from '@/components/TrendChart.vue'
-import OsDonut from '@/components/OsDonut.vue'
-import { fetchDashboard } from '@/api'
+import { fetchDashboard, downloadReport } from '@/api'
 import { ApiError } from '@/api/request'
 import { useAppStore } from '@/stores/app'
-import type { DashboardData } from '@/types/api'
-import {
-  formatBytes,
-  formatRelativeTime,
-  formatTime,
-  formatUptime,
-  truncate,
-} from '@/utils/format'
+import type { DashboardData, DashboardDelivery, Report } from '@/types/api'
+import { formatTime, formatUptime } from '@/utils/format'
 
 const router = useRouter()
 const appStore = useAppStore()
@@ -173,6 +137,7 @@ const appStore = useAppStore()
 const data = ref<DashboardData | null>(null)
 const loading = ref(false)
 const error = ref('')
+const downloadingReportId = ref<number | null>(null)
 
 const config = computed(() => appStore.config)
 const healthStatus = computed(() => appStore.healthStatus)
@@ -181,8 +146,34 @@ const healthText = computed(() => {
   if (healthStatus.value === 'down') return '服务不可用'
   return '检测中'
 })
-const recentExecs = computed(() => (data.value ? data.value.recent_execs.slice(0, 5) : []))
+const deliveries = computed(() => data.value?.deliveries ?? [])
+const sortedDeliveries = computed(() => {
+  return [...deliveries.value].sort((a, b) => {
+    const nameA = (a.hostname || a.machine_id).toLowerCase()
+    const nameB = (b.hostname || b.machine_id).toLowerCase()
+    if (nameA !== nameB) return nameA < nameB ? -1 : 1
+    const ipA = a.ips?.[0] ?? ''
+    const ipB = b.ips?.[0] ?? ''
+    if (ipA !== ipB) return ipA < ipB ? -1 : 1
+    return a.machine_id < b.machine_id ? -1 : a.machine_id > b.machine_id ? 1 : 0
+  })
+})
 const recentReports = computed(() => (data.value ? data.value.recent_reports.slice(0, 5) : []))
+
+function stageTagType(stage: string): 'success' | 'danger' | 'warning' | 'info' | 'primary' {
+  switch (stage) {
+    case '已完成':
+      return 'success'
+    case '失败待重跑':
+      return 'danger'
+    case '待复核':
+      return 'warning'
+    case '未开始':
+      return 'info'
+    default:
+      return 'primary'
+  }
+}
 
 async function load(): Promise<void> {
   loading.value = true
@@ -206,8 +197,21 @@ async function load(): Promise<void> {
   }
 }
 
-function openExec(id: number): void {
-  void router.push({ path: '/exec', query: { detail: String(id) } })
+function openDelivery(delivery: DashboardDelivery): void {
+  void router.push({ name: 'node-delivery', params: { id: delivery.machine_id } })
+}
+
+async function handleReportDownload(report: Report): Promise<void> {
+  if (downloadingReportId.value !== null) return
+  downloadingReportId.value = report.id
+  try {
+    await downloadReport(report.id, report.filename)
+    ElMessage.success('报告下载已开始')
+  } catch (err) {
+    ElMessage.error(err instanceof ApiError ? err.message : '报告下载失败')
+  } finally {
+    downloadingReportId.value = null
+  }
 }
 
 onMounted(() => {
@@ -218,6 +222,38 @@ onMounted(() => {
 <style scoped>
 .dashboard-view {
   min-width: 0;
+}
+
+.dashboard-row {
+  margin-bottom: 16px;
+}
+
+.side-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.side-cards :deep(.chart-card) {
+  height: auto;
+}
+
+.machine-name {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  font-weight: 500;
+  color: var(--text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+
+.status-cell {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
 }
 
 .text-link {
@@ -233,84 +269,6 @@ onMounted(() => {
 .text-link:hover {
   color: var(--brand);
   text-decoration: underline;
-}
-
-.recent-exec-list {
-  display: flex;
-  flex-direction: column;
-}
-
-.recent-exec-item {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  padding: 10px 8px;
-  font: inherit;
-  color: var(--text);
-  text-align: left;
-  cursor: pointer;
-  background: transparent;
-  border: none;
-  border-bottom: 1px solid var(--border);
-  border-radius: var(--radius);
-  transition: background-color 0.15s ease;
-}
-
-.recent-exec-list li:last-child .recent-exec-item {
-  border-bottom: none;
-}
-
-.recent-exec-item:hover {
-  background: var(--bg);
-}
-
-.recent-exec-item:focus-visible {
-  outline: 2px solid var(--brand);
-  outline-offset: -2px;
-}
-
-.exec-status-dot {
-  flex: 0 0 8px;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-}
-
-.exec-status-dot.is-ok {
-  background: var(--ok);
-  box-shadow: 0 0 0 3px rgba(103, 194, 58, 0.15);
-}
-
-.exec-status-dot.is-fail {
-  background: var(--danger);
-  box-shadow: 0 0 0 3px rgba(245, 108, 108, 0.15);
-}
-
-.exec-cmd {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  font-size: 13px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.exec-machine {
-  flex-shrink: 0;
-  max-width: 140px;
-  overflow: hidden;
-  font-size: 12px;
-  color: var(--muted);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.exec-time {
-  flex-shrink: 0;
-  font-size: 12px;
-  color: var(--muted);
-  white-space: nowrap;
 }
 
 .kv-list {
@@ -331,6 +289,10 @@ onMounted(() => {
 
 .kv-row:first-child {
   padding-top: 2px;
+}
+
+.kv-row:last-child {
+  border-bottom: none;
 }
 
 .kv-row dt {
@@ -382,19 +344,6 @@ onMounted(() => {
   color: var(--muted);
 }
 
-.recent-reports {
-  margin-top: 14px;
-  padding-top: 12px;
-  border-top: 1px solid var(--border);
-}
-
-.recent-reports-title {
-  margin-bottom: 4px;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--ink);
-}
-
 .report-list {
   display: flex;
   flex-direction: column;
@@ -410,8 +359,8 @@ onMounted(() => {
 }
 
 .report-item:last-child {
-  border-bottom: none;
   padding-bottom: 0;
+  border-bottom: none;
 }
 
 .report-main {
@@ -429,7 +378,10 @@ onMounted(() => {
   white-space: nowrap;
 }
 
-.report-time {
+.report-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
   font-size: 12px;
   color: var(--muted);
 }
@@ -438,9 +390,8 @@ onMounted(() => {
   flex-shrink: 0;
 }
 
-@media (max-width: 560px) {
-  .exec-machine {
-    display: none;
-  }
+.report-download:disabled {
+  cursor: default;
+  opacity: 0.6;
 }
 </style>

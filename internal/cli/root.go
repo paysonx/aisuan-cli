@@ -8,7 +8,10 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -60,23 +63,119 @@ func executeWithRuntime(args []string, out io.Writer, in io.Reader, rt *runtime)
 }
 
 // RunCommand 执行一个已构建好的命令树，并把 exitError 统一映射成进程退出码。
+// 为兼容既有调用，stdout 与 stderr 使用同一个 out；新入口应使用 RunCommandWithIO。
 func RunCommand(root *cobra.Command, args []string, out io.Writer) int {
+	return RunCommandWithIO(root, args, out, out)
+}
+
+// outputTee 把结果同时写入标准输出与 --output 指定的文件。
+// 命令闭包在构建时捕获该 writer，因此先作为 out 传入，运行时再更新 base/extra。
+type outputTee struct {
+	mu    sync.Mutex
+	base  io.Writer
+	extra io.Writer
+}
+
+func (w *outputTee) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	n, err := w.base.Write(p)
+	if w.extra != nil {
+		if _, e := w.extra.Write(p); e != nil && err == nil {
+			err = e
+		}
+	}
+	return n, err
+}
+
+// outputFlagFromArgs 在执行前预扫描 --output 的值（flag 尚未解析，需要先打开文件）。
+// 支持 `--output path` 与 `--output=path`；最后一个生效，`--` 之后忽略。
+func outputFlagFromArgs(args []string) string {
+	var path string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			break
+		}
+		if a == "--output" {
+			if i+1 < len(args) {
+				path = args[i+1]
+				i++
+			}
+			continue
+		}
+		if strings.HasPrefix(a, "--output=") {
+			path = strings.TrimPrefix(a, "--output=")
+		}
+	}
+	return strings.TrimSpace(path)
+}
+
+// RunCommandWithIO 执行命令树：结果写 out，错误与诊断写 errOut。
+// 全局 --output 把结果同时 tee 到文件；--verbose 在 errOut 输出耗时诊断。
+func RunCommandWithIO(root *cobra.Command, args []string, out, errOut io.Writer) int {
+	if out == nil {
+		out = io.Discard
+	}
+	if errOut == nil {
+		errOut = io.Discard
+	}
 	args = normalizeStressArgs(args)
 	root.SetArgs(args)
-	root.SetOut(out)
-	root.SetErr(out)
 	root.SilenceUsage = true
 	root.SilenceErrors = true
+	root.SetErr(errOut)
 
+	// 命令输出走构建时捕获的 outputTee；更新其 base 为调用方传入的 out。
+	var tee *outputTee
+	if t, ok := root.OutOrStdout().(*outputTee); ok {
+		tee = t
+		tee.base = out
+	} else {
+		root.SetOut(out)
+	}
+
+	var outFile *os.File
+	if path := outputFlagFromArgs(args); path != "" {
+		if dir := filepath.Dir(path); dir != "" && dir != "." {
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				fmt.Fprintf(errOut, "创建输出目录 %s 失败: %v\n", dir, err)
+				return contract.ExitError
+			}
+		}
+		f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+		if err != nil {
+			fmt.Fprintf(errOut, "打开输出文件 %s 失败: %v\n", path, err)
+			return contract.ExitError
+		}
+		outFile = f
+		defer outFile.Close()
+		if tee != nil {
+			tee.extra = f
+		} else {
+			root.SetOut(io.MultiWriter(out, f))
+		}
+	}
+
+	start := time.Now()
+	code := executeRoot(root, errOut)
+	if v, _ := root.PersistentFlags().GetBool("verbose"); v {
+		fmt.Fprintf(errOut, "耗时: %s\n", time.Since(start).Round(time.Millisecond))
+	}
+	return code
+}
+
+// executeRoot 执行命令树，并把 exitError 映射为进程退出码；错误消息写 errOut。
+func executeRoot(root *cobra.Command, errOut io.Writer) int {
 	if err := root.Execute(); err != nil {
 		var ee *exitError
 		if errors.As(err, &ee) {
 			if ee.msg != "" {
-				fmt.Fprintln(out, ee.msg)
+				fmt.Fprintln(errOut, ee.msg)
 			}
 			return ee.code
 		}
-		fmt.Fprintln(out, err.Error())
+		fmt.Fprintln(errOut, err.Error())
 		return contract.ExitError
 	}
 	return contract.ExitOK
@@ -93,29 +192,58 @@ func newRootCmdWithRuntime(out io.Writer, in io.Reader, rt *runtime) *cobra.Comm
 	if rt == nil {
 		rt = defaultRuntime()
 	}
+	// 全局遍历持久钩子：root 的 PersistentPreRunE 与 gpu stress/task 的
+	// PersistentPreRunE 并存（后者负责拒绝 --mock）。
+	cobra.EnableTraverseRunHooks = true
+	tee := &outputTee{base: out}
+	out = tee
 	var opts rootOpts
 
 	root := &cobra.Command{
 		Use:   "aisuan",
 		Short: "Ubuntu Server 服务器交付验收与硬件诊断工具",
+		Long: "aisuan 是 Ubuntu Server 交付验收与硬件诊断命令行工具：按 Z1–Z6 六个分区\n" +
+			"完成环境预检、九模块硬件采集、压测准备与执行、二次采集复核与正式报告生成，\n" +
+			"并支持 TUI（aisuan tui）与节点心跳上报（aisuan agent）。\n\n" +
+			"通用约定\n" +
+			"  - 结果写 stdout；错误、告警与 --verbose 诊断写 stderr。\n" +
+			"  - --json 输出稳定 JSON 结构（供脚本与服务端消费）；\n" +
+			"  - --output <file> 在 stdout 之外把结果同时写入文件；\n" +
+			"  - 退出码：0=成功，1=失败，2=部分成功（异常/缺少工具，见各命令说明）；\n" +
+			"  - --machine-id 指定交付机器标识；省略时自动取硬件唯一标识\n" +
+			"    （系统/主板序列号 → 系统 UUID → 机箱序列号，过滤 O.E.M. 等占位符；\n" +
+			"    都不可用时回退主机名，最后回退 unknown）。",
+		Example: "  aisuan precheck\n" +
+			"  aisuan collect --all --json\n" +
+			"  aisuan flow status --machine-id node-07\n" +
+			"  aisuan report --json --output /tmp/report.json",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) == 0 && cmd.Flags().NFlag() == 0 {
 				return cmd.Help()
 			}
 			return runCollect(&opts, out, in)
 		},
+		PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
+			if cmd.Flags().Changed("machine-id") {
+				opts.machineID = strings.TrimSpace(opts.machineID)
+				if opts.machineID == "" {
+					return &exitError{code: contract.ExitError, msg: "--machine-id 不能为空（省略该参数时自动解析硬件唯一标识）"}
+				}
+			}
+			return nil
+		},
 	}
 
-	// 持久 flag（--output/--config 为 M2 预留，M1 不生效）。
-	root.PersistentFlags().BoolVar(&opts.mock, "mock", false, "使用模拟数据（确定性样例）")
-	root.PersistentFlags().BoolVar(&opts.json, "json", false, "输出 JSON 报告")
-	root.PersistentFlags().BoolVar(&opts.verbose, "verbose", false, "输出详细日志（M1 预留）")
-	root.PersistentFlags().StringVar(&opts.output, "output", "", "报告输出路径（M2 预留）")
-	root.PersistentFlags().StringVar(&opts.config, "config", "", "配置文件路径（M2 预留）")
+	// 持久 flag。--output 把结果 tee 到文件；--verbose 在 stderr 输出耗时诊断。
+	root.PersistentFlags().BoolVar(&opts.mock, "mock", false, "使用模拟数据（确定性样例；gpu stress/task 不支持）")
+	root.PersistentFlags().BoolVar(&opts.json, "json", false, "输出 JSON 结果（错误仍写 stderr）")
+	root.PersistentFlags().BoolVar(&opts.verbose, "verbose", false, "输出诊断信息（在 stderr 输出命令耗时）")
+	root.PersistentFlags().StringVar(&opts.output, "output", "", "把结果同时写入指定文件（stdout 保持输出）")
+	root.PersistentFlags().StringVar(&opts.config, "config", "", "压测配置文件路径（默认 /etc/aisuan/config.json）")
 	root.PersistentFlags().BoolVar(&opts.noPager, "no-pager", false, "关闭终端分页（默认 TTY 下自动分页）")
-	root.PersistentFlags().StringVar(&opts.machineID, "machine-id", "", "交付流程使用的机器标识（默认取主机名）")
+	root.PersistentFlags().StringVar(&opts.machineID, "machine-id", "", "交付机器标识（默认自动取硬件序列号/UUID，过滤 O.E.M. 等占位符后回退主机名）")
 
-	// 查询 flag（互斥，恰好一个）。设为持久 flag 以便新子命令与根命令兼容。
+	// 查询 flag（支持多模块；--all 与单项 flag 互斥）。设为持久 flag 以便新子命令与根命令兼容。
 	root.PersistentFlags().BoolVar(&opts.cpu, "cpu", false, "采集 CPU 模块")
 	root.PersistentFlags().BoolVar(&opts.memory, "memory", false, "采集内存模块")
 	root.PersistentFlags().BoolVar(&opts.disk, "disk", false, "采集磁盘模块")
@@ -128,7 +256,7 @@ func newRootCmdWithRuntime(out io.Writer, in io.Reader, rt *runtime) *cobra.Comm
 	root.PersistentFlags().BoolVar(&opts.all, "all", false, "采集全部模块")
 
 	root.AddCommand(
-		newCheckToolsCmd(out, rt),
+		newCheckToolsCmd(out, rt, &opts),
 		newPrecheckCmd(out, &opts, rt),
 		newCollectCmd(out, &opts, rt),
 		newPresetsCmd(out, in, &opts, rt),
@@ -141,6 +269,7 @@ func newRootCmdWithRuntime(out io.Writer, in io.Reader, rt *runtime) *cobra.Comm
 		newReportCmd(out, &opts, rt),
 		newAgentCmd(out, &opts, rt),
 	)
+	root.SetOut(tee)
 	return root
 }
 
@@ -167,6 +296,10 @@ func newGPUCmd(out io.Writer, in io.Reader, opts *rootOpts, rt *runtime) *cobra.
 			"  p2p     PCIe/NVLink P2P 矩阵（topo -p2p p/n）\n" +
 			"  ecc     ECC 参数树表（nvidia-smi -q -d ECC）\n\n" +
 			"压测与诊断子命令见 `aisuan gpu stress --help`。",
+		Example: "  aisuan gpu info\n" +
+			"  aisuan gpu info --json\n" +
+			"  aisuan gpu topo --output gpu-topo.txt\n" +
+			"  aisuan gpu p2p --no-pager",
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) == 0 {
@@ -184,18 +317,6 @@ func newGPUCmd(out io.Writer, in io.Reader, opts *rootOpts, rt *runtime) *cobra.
 	}
 	cmd.AddCommand(newGPUStressCmd(out, in, opts, rt))
 	return cmd
-}
-
-// newCheckToolsCmd 构建 check-tools 子命令。
-func newCheckToolsCmd(out io.Writer, rt *runtime) *cobra.Command {
-	return &cobra.Command{
-		Use:   "check-tools",
-		Short: "检测依赖工具是否存在",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			_, code := runToolDetection(rt, out)
-			return &exitError{code: code}
-		},
-	}
 }
 
 // runCollect 校验参数、采集、渲染，并映射退出码。
@@ -410,7 +531,7 @@ func renderGPUModuleSection(w io.Writer, m *contract.Module, section string) {
 	writeModuleDiagnostics(w, m.Status, selectGPUSectionData(m.Data, section), gpuSectionWarnings(m.Warnings, section))
 }
 
-// selectedModules 解析互斥的查询 flag，返回要采集的模块名（空切片表示全部）。
+// selectedModules 解析查询 flag（支持多模块），返回要采集的模块名（按固定顺序；空切片表示全部）。
 func (o *rootOpts) selectedModules() ([]string, error) {
 	names := []string{}
 	if o.cpu {
@@ -450,9 +571,7 @@ func (o *rootOpts) selectedModules() ([]string, error) {
 	switch len(names) {
 	case 0:
 		return nil, fmt.Errorf("需指定一个查询模块（--all 或 --<模块>）")
-	case 1:
-		return names, nil
 	default:
-		return nil, fmt.Errorf("查询 flag 互斥，只能指定一个")
+		return names, nil
 	}
 }

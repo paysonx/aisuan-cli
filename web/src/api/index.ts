@@ -1,20 +1,35 @@
 import type {
+  AuditEntry,
+  AuditListParams,
   ConfigView,
+  CreateUserRequest,
   CredentialRequest,
   DashboardData,
+  DeliveryStepState,
   ExecListParams,
   ExecResult,
   Health,
   LogEntry,
   LogListParams,
+  LoginResponse,
+  MeResponse,
   NodeDetail,
   NodeListParams,
   NodeView,
   PageMeta,
+  PresetRequest,
   Report,
   ReportListParams,
+  ReportResponse,
+  ReviewRequest,
+  RunStepKind,
+  StressPreset,
+  Task,
+  TaskListParams,
+  UpdateUserRequest,
+  User,
 } from '@/types/api'
-import { getJSON, request } from './request'
+import { getJSON, request, requestBlob } from './request'
 
 /**
  * 过滤首尾空白与空串，返回 undefined 表示不传该参数。
@@ -99,10 +114,6 @@ export function fetchReports(p: ReportListParams): Promise<{ reports: Report[] }
   })
 }
 
-export function fetchReport(id: number): Promise<Report> {
-  return request<Report>(`/reports/${id}`)
-}
-
 export function deleteReport(id: number): Promise<{ ok: boolean }> {
   return request<{ ok: boolean }>(`/reports/${id}`, { method: 'DELETE' })
 }
@@ -133,4 +144,167 @@ export function updateConfig(body: {
 
 export function fetchHealth(): Promise<Health> {
   return request<Health>('/health')
+}
+
+// ---- 认证 ----
+
+export function login(username: string, password: string): Promise<LoginResponse> {
+  return request<LoginResponse>('/auth/login', {
+    method: 'POST',
+    body: JSON.stringify({ username, password }),
+  })
+}
+
+export function logout(): Promise<{ ok: boolean }> {
+  return request<{ ok: boolean }>('/auth/logout', { method: 'POST' })
+}
+
+export function fetchMe(): Promise<MeResponse> {
+  return request<MeResponse>('/auth/me')
+}
+
+// ---- 账号管理（仅 admin） ----
+
+export function fetchUsers(): Promise<{ users: User[] }> {
+  return request<{ users: User[] }>('/users')
+}
+
+export function createUser(body: CreateUserRequest): Promise<{ user: User }> {
+  return request<{ user: User }>('/users', {
+    method: 'POST',
+    body: JSON.stringify(body),
+  })
+}
+
+export function updateUser(id: number, body: UpdateUserRequest): Promise<{ user: User }> {
+  return request<{ user: User }>(`/users/${id}`, {
+    method: 'PUT',
+    body: JSON.stringify(body),
+  })
+}
+
+export function deleteUser(id: number): Promise<{ ok: boolean }> {
+  return request<{ ok: boolean }>(`/users/${id}`, { method: 'DELETE' })
+}
+
+// ---- 压测档位 ----
+
+export function fetchPresets(): Promise<{ presets: StressPreset[] }> {
+  return request<{ presets: StressPreset[] }>('/presets')
+}
+
+export function createPreset(
+  body: PresetRequest & { name: string },
+): Promise<{ preset: StressPreset }> {
+  return request<{ preset: StressPreset }>('/presets', {
+    method: 'POST',
+    body: JSON.stringify(body),
+  })
+}
+
+export function updatePreset(name: string, body: PresetRequest): Promise<{ preset: StressPreset }> {
+  return request<{ preset: StressPreset }>(`/presets/${encodeURIComponent(name)}`, {
+    method: 'PUT',
+    body: JSON.stringify(body),
+  })
+}
+
+export function deletePreset(name: string): Promise<{ ok: boolean }> {
+  return request<{ ok: boolean }>(`/presets/${encodeURIComponent(name)}`, { method: 'DELETE' })
+}
+
+// ---- 交付流程 ----
+
+export function fetchSteps(machineId: string): Promise<{ steps: DeliveryStepState[] }> {
+  return request<{ steps: DeliveryStepState[] }>(
+    `/nodes/${encodeURIComponent(machineId)}/steps`,
+  )
+}
+
+/**
+ * 兼容两种调用：
+ * - `fetchReport(id)`：按归档报告 id 读取证据包详情（GET /reports/:id）；
+ * - `fetchReport(machineId, step)`：读取节点交付采集报告及模块字段 schema
+ *   （GET /nodes/:id/report?step=...，默认 step='collect'）。
+ */
+export function fetchReport(id: number): Promise<Report>
+export function fetchReport(machineId: string, step?: string): Promise<ReportResponse>
+export function fetchReport(
+  idOrMachineId: number | string,
+  step: string = 'collect',
+): Promise<Report | ReportResponse> {
+  if (typeof idOrMachineId === 'number') {
+    return request<Report>(`/reports/${idOrMachineId}`)
+  }
+  return getJSON<ReportResponse>(
+    `/nodes/${encodeURIComponent(idOrMachineId)}/report`,
+    { step },
+  )
+}
+
+export function runStep(
+  machineId: string,
+  step: RunStepKind,
+  body?: { preset?: string; modules?: string[] },
+): Promise<{ task: Task }> {
+  return request<{ task: Task }>(
+    `/nodes/${encodeURIComponent(machineId)}/steps/${encodeURIComponent(step)}/run`,
+    {
+      method: 'POST',
+      body: body ? JSON.stringify(body) : undefined,
+    },
+  )
+}
+
+export function submitReview(
+  machineId: string,
+  body: ReviewRequest,
+): Promise<{ ok?: boolean }> {
+  return request<{ ok?: boolean }>(`/nodes/${encodeURIComponent(machineId)}/review`, {
+    method: 'POST',
+    body: JSON.stringify(body),
+  })
+}
+
+export function fetchTasks(p: TaskListParams): Promise<{ tasks: Task[] }> {
+  return getJSON<{ tasks: Task[] }>('/tasks', {
+    machine_id: clean(p.machine_id),
+    limit: p.limit,
+  })
+}
+
+export function fetchTask(id: number): Promise<{ task: Task }> {
+  return request<{ task: Task }>(`/tasks/${id}`)
+}
+
+export function cancelTask(id: number): Promise<{ task: Task }> {
+  return request<{ task: Task }>(`/tasks/${id}/cancel`, { method: 'POST' })
+}
+
+// ---- 审计（仅 admin） ----
+
+export function fetchAudit(p: AuditListParams): Promise<{ entries: AuditEntry[] }> {
+  return getJSON<{ entries: AuditEntry[] }>('/audit', {
+    limit: p.limit,
+    actor: clean(p.actor),
+    action: clean(p.action),
+  })
+}
+
+// ---- 报告下载（携带鉴权头） ----
+
+export async function downloadReport(id: number, filename?: string): Promise<void> {
+  const blob = await requestBlob(`/reports/${id}/download`)
+  const url = URL.createObjectURL(blob)
+  try {
+    const link = document.createElement('a')
+    link.href = url
+    link.download = filename || `report-${id}`
+    link.style.display = 'none'
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+  } finally {
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }
 }

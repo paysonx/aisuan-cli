@@ -9,7 +9,7 @@ import (
 )
 
 // CollectAnomalies 归集采集报告中的异常：
-// 模块状态 missing/error → error 级别；partial → warning 级别；
+// 仅模块状态 error → error 级别；missing/unsupported/partial 及 nil 模块 → warning 级别；
 // 模块的每条 Warning 均生成一条 warning 级别异常。
 // 输出按模块名排序，模块内先状态异常后警告，保持确定性。
 func CollectAnomalies(rep *contract.Report) []contract.Anomaly {
@@ -25,13 +25,12 @@ func CollectAnomalies(rep *contract.Report) []contract.Anomaly {
 	for _, name := range names {
 		mod := rep.Modules[name]
 		if mod == nil {
-			out = append(out, contract.Anomaly{Module: name, Level: "error", Message: "模块结果为空（未采集）"})
+			out = append(out, contract.Anomaly{Module: name, Level: "warning", Message: "模块结果为空（未采集）"})
 			continue
 		}
 		if mod.Status != contract.ModuleOK {
 			level := "warning"
-			switch mod.Status {
-			case contract.ModuleMissing, contract.ModuleError:
+			if mod.Status == contract.ModuleError {
 				level = "error"
 			}
 			out = append(out, contract.Anomaly{

@@ -1,0 +1,47 @@
+===== aisuan task =====
+任务 ID: task-486afa62-0d02-4a99-ab61-8e3cefdca547
+工具: gpuburn - GPU 浮点/显存压力测试（gpu_burn）
+原始命令: /opt/aisuan/tools/gpu-burn/gpu_burn 60
+工作目录: /opt/aisuan/tools/gpu-burn
+开始时间: 2026-12-24T18:02:30+08:00
+========================
+$ nvidia-smi -pm 1
+Persistence mode is already Enabled for GPU 00000000:01:00.0.
+All done.
+退出码: 0
+$ nvidia-smi --query-gpu=persistence_mode --format=csv,noheader
+Enabled
+退出码: 0
+GPU 0: NVIDIA GeForce RTX 5060 Ti (UUID: GPU-6f0e485b-1cb6-5c10-fe66-de33dad93874)
+Using compare file: compare.fatbin
+Burning for 60 seconds.
+5.0%  proc'd: 53 (16936 Gflop/s)   errors: 0   temps: 29 C 
+	Summary at:   Thu Dec 24 06:02:42 PM CST 2026
+
+25.0%  proc'd: 212 (17552 Gflop/s)   errors: 0   temps: 58 C 
+	Summary at:   Thu Dec 24 06:02:52 PM CST 2026
+
+50.0%  proc'd: 477 (17467 Gflop/s)   errors: 0   temps: 61 C 
+	Summary at:   Thu Dec 24 06:03:02 PM CST 2026
+
+	Summary at:   Thu Dec 24 06:03:08 PM CST 2026
+
+	Summary at:   Thu Dec 24 06:03:15 PM CST 2026
+
+75.0%  proc'd: 689 (17446 Gflop/s)   errors: 0   temps: 62 C 
+	Summary at:   Thu Dec 24 06:03:22 PM CST 2026
+
+	Summary at:   Thu Dec 24 06:03:28 PM CST 2026
+
+100.0%  proc'd: 901 (17436 Gflop/s)   errors: 0   temps: 62 C 
+Killing processes with SIGTERM (soft kill)
+Using compare file: compare.fatbin
+Burning for 60 seconds.
+Initialized device 0 with 15887 MB of memory (15666 MB available, using 14099 MB of it), using FLOATS
+Results are 268435456 bytes each, thus performing 53 iterations
+Freed memory for dev 0
+Uninitted cublas
+done
+
+Tested 1 GPUs:
+	GPU 0: OK

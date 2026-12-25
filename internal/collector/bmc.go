@@ -58,21 +58,38 @@ func parseBMC(mcInfo, sdr, sel, fru string) *contract.Module {
 	}}
 }
 
-// bmcMissingTool 构造 ipmitool 缺失时的模块级 error 结果。
+// bmcMissingTool 构造 ipmitool 缺失时的模块级 missing 结果。
 func bmcMissingTool() *contract.Module {
-	errLeaf := func() contract.Measurement {
-		return contract.NewMeasurement(nil, "", "real", contract.StatusError, "ipmitool 未安装")
+	unknownLeaf := func() contract.Measurement {
+		return contract.NewMeasurement(nil, "", "real", contract.StatusUnknown, "ipmitool 未安装")
 	}
 	return &contract.Module{
-		Status: contract.ModuleError,
+		Status:   contract.ModuleMissing,
+		Warnings: []string{"ipmitool 未安装"},
 		Data: map[string]any{
-			"controller": errLeaf(),
-			"firmware":   errLeaf(),
-			"sensors":    errLeaf(),
-			"sel_log":    errLeaf(),
-			"fru":        errLeaf(),
+			"controller": unknownLeaf(),
+			"firmware":   unknownLeaf(),
+			"sensors":    unknownLeaf(),
+			"sel_log":    unknownLeaf(),
+			"fru":        unknownLeaf(),
 		},
 	}
+}
+
+// isBMCNoDeviceError 判断 ipmitool mc info 失败是否由"本机无 BMC 设备节点"引起。
+// 典型输出："Could not open device at /dev/ipmi0 ...: No such file or directory"；
+// 权限不足、IPMI 会话建立失败等真实故障不算无设备。
+func isBMCNoDeviceError(err error) bool {
+	if err == nil {
+		return false
+	}
+	text := strings.ToLower(err.Error())
+	for _, realFailure := range []string{"permission denied", "operation not permitted", "access denied"} {
+		if strings.Contains(text, realFailure) {
+			return false
+		}
+	}
+	return strings.Contains(text, "could not open device")
 }
 
 // Collect 采集 BMC 信息（mock 模式返回固定样例）。
@@ -86,7 +103,13 @@ func (BMC) Collect(ctx context.Context, mode contract.Mode) (*contract.Module, e
 		if isCommandNotFound(err) {
 			return bmcMissingTool(), nil
 		}
-		return nil, err
+		m := parseBMC("", "", "", "")
+		// 仅"无设备节点"归为 missing（缺失）；权限、会话等其他真实失败归为 error。
+		if !isBMCNoDeviceError(err) {
+			m.Status = contract.ModuleError
+		}
+		m.Warnings = append([]string{"ipmitool mc info 失败: " + err.Error()}, m.Warnings...)
+		return m, nil
 	}
 
 	var warnings []string

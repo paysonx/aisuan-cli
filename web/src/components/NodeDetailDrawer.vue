@@ -81,7 +81,10 @@
         </el-descriptions>
 
         <div class="credential-bar">
-          <el-button type="primary" plain @click="toggleForm">登记/更新 SSH 凭据</el-button>
+          <el-button type="primary" @click="openDelivery">进入交付流程</el-button>
+          <el-button v-if="appStore.canRunFlow" plain @click="toggleForm">
+            登记/更新 SSH 凭据
+          </el-button>
         </div>
 
         <el-form
@@ -205,7 +208,8 @@
                 type="primary"
                 size="small"
                 class="report-download"
-                @click="downloadReport(report.id)"
+                :loading="downloadingReportId === report.id"
+                @click="handleReportDownload(report)"
               >
                 下载
               </el-button>
@@ -219,6 +223,7 @@
     <template #footer>
       <div class="drawer-footer">
         <el-button
+          v-if="appStore.canRunFlow"
           type="danger"
           plain
           :loading="deleting"
@@ -237,9 +242,10 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
-import { deleteNode, fetchNode, saveNodeCredentials } from '@/api'
+import { deleteNode, downloadReport as apiDownloadReport, fetchNode, saveNodeCredentials } from '@/api'
 import { ApiError } from '@/api/request'
-import type { CredentialRequest, ExecResult, NodeDetail } from '@/types/api'
+import { useAppStore } from '@/stores/app'
+import type { CredentialRequest, ExecResult, NodeDetail, Report } from '@/types/api'
 import {
   formatBytes,
   formatDuration,
@@ -261,7 +267,10 @@ const emit = defineEmits<{
   (e: 'update:modelValue', value: boolean): void
   (e: 'changed'): void
   (e: 'open-exec', id: number): void
+  (e: 'open-delivery', machineId: string): void
 }>()
+
+const appStore = useAppStore()
 
 const detail = ref<NodeDetail | null>(null)
 const loading = ref(false)
@@ -269,6 +278,7 @@ const error = ref('')
 const formOpen = ref(false)
 const saving = ref(false)
 const deleting = ref(false)
+const downloadingReportId = ref<number | null>(null)
 
 const formRef = ref<FormInstance>()
 const form = reactive<{
@@ -356,6 +366,7 @@ function closeForm(): void {
 }
 
 function toggleForm(): void {
+  if (!appStore.canRunFlow) return
   if (formOpen.value) {
     closeForm()
   } else {
@@ -431,6 +442,7 @@ watch(
 
 async function submitCredentials(): Promise<void> {
   const id = props.nodeId
+  if (!appStore.canRunFlow) return
   if (saving.value || !id) return
   const formEl = formRef.value
   if (!formEl) return
@@ -468,6 +480,7 @@ async function submitCredentials(): Promise<void> {
 
 async function handleDelete(): Promise<void> {
   const id = props.nodeId
+  if (!appStore.canRunFlow) return
   if (!id || deleting.value) return
   try {
     await ElMessageBox.confirm(
@@ -496,11 +509,27 @@ async function handleDelete(): Promise<void> {
 }
 
 function handleExecRowClick(row: ExecResult): void {
+  if (!appStore.isAdmin) return
   emit('open-exec', row.id)
 }
 
-function downloadReport(reportId: number): void {
-  window.open(`/api/v1/reports/${reportId}/download`)
+function openDelivery(): void {
+  const id = props.nodeId
+  if (!id) return
+  emit('open-delivery', id)
+}
+
+async function handleReportDownload(report: Report): Promise<void> {
+  if (downloadingReportId.value !== null) return
+  downloadingReportId.value = report.id
+  try {
+    await apiDownloadReport(report.id, report.filename)
+    ElMessage.success('报告下载已开始')
+  } catch (err) {
+    ElMessage.error(errorText(err, '报告下载失败'))
+  } finally {
+    downloadingReportId.value = null
+  }
 }
 
 function closeDrawer(): void {
@@ -600,7 +629,9 @@ function handleModelUpdate(value: boolean): void {
 
 .credential-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  gap: 8px;
 }
 
 .credential-form {

@@ -170,6 +170,59 @@ func (s *Store) migrate() error {
 			value TEXT NOT NULL,
 			updated_at INTEGER NOT NULL
 		)`,
+		`CREATE TABLE IF NOT EXISTS users (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			username TEXT NOT NULL UNIQUE,
+			password_hash TEXT NOT NULL,
+			role TEXT NOT NULL,
+			created_at INTEGER NOT NULL,
+			updated_at INTEGER NOT NULL
+		)`,
+		`CREATE TABLE IF NOT EXISTS audit_log (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			actor TEXT NOT NULL,
+			action TEXT NOT NULL,
+			target TEXT NOT NULL DEFAULT '',
+			machine_id TEXT NOT NULL DEFAULT '',
+			detail TEXT NOT NULL DEFAULT '',
+			result TEXT NOT NULL DEFAULT '',
+			created_at INTEGER NOT NULL
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_log(created_at DESC)`,
+		`CREATE TABLE IF NOT EXISTS delivery_steps (
+			machine_id TEXT NOT NULL,
+			step TEXT NOT NULL,
+			status TEXT NOT NULL,
+			detail TEXT NOT NULL DEFAULT '',
+			started_at INTEGER,
+			updated_at INTEGER NOT NULL,
+			PRIMARY KEY(machine_id, step)
+		)`,
+		`CREATE TABLE IF NOT EXISTS tasks (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			machine_id TEXT NOT NULL,
+			kind TEXT NOT NULL,
+			status TEXT NOT NULL,
+			remote_id TEXT NOT NULL DEFAULT '',
+			log TEXT NOT NULL DEFAULT '',
+			created_at INTEGER NOT NULL,
+			updated_at INTEGER NOT NULL
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_tasks_machine_created ON tasks(machine_id, created_at DESC)`,
+		`CREATE TABLE IF NOT EXISTS delivery_reports (
+			machine_id TEXT NOT NULL,
+			step TEXT NOT NULL,
+			report_json TEXT NOT NULL,
+			updated_at INTEGER NOT NULL,
+			PRIMARY KEY(machine_id, step)
+		)`,
+		`CREATE TABLE IF NOT EXISTS presets (
+			name TEXT PRIMARY KEY,
+			profile TEXT NOT NULL,
+			builtin INTEGER NOT NULL DEFAULT 0,
+			created_at INTEGER NOT NULL,
+			updated_at INTEGER NOT NULL
+		)`,
 	}
 	for _, stmt := range stmts {
 		if _, err := s.db.Exec(stmt); err != nil {
@@ -555,6 +608,720 @@ func (s *Store) SetSetting(key, value string) error {
 		key, value, unixNano(s.now()))
 	if err != nil {
 		return fmt.Errorf("保存设置失败：%w", err)
+	}
+	return nil
+}
+
+// ---- 角色与账号 ----
+
+// Role 是 Web 平台账号角色。
+type Role string
+
+const (
+	RoleAdmin    Role = "admin"
+	RoleOperator Role = "operator"
+	RoleReviewer Role = "reviewer"
+	RoleViewer   Role = "viewer"
+)
+
+// User 是平台账号（PasswordHash 永不随 JSON 返回）。
+type User struct {
+	ID           int64     `json:"id"`
+	Username     string    `json:"username"`
+	PasswordHash string    `json:"-"`
+	Role         Role      `json:"role"`
+	CreatedAt    time.Time `json:"created_at"`
+	UpdatedAt    time.Time `json:"updated_at"`
+}
+
+const userColumns = `id, username, password_hash, role, created_at, updated_at`
+
+func scanUser(row *sql.Row) (User, error) {
+	var u User
+	var role string
+	var created, updated int64
+	if err := row.Scan(&u.ID, &u.Username, &u.PasswordHash, &role, &created, &updated); err != nil {
+		return User{}, err
+	}
+	u.Role = Role(role)
+	u.CreatedAt = fromUnixNano(created)
+	u.UpdatedAt = fromUnixNano(updated)
+	return u, nil
+}
+
+// CreateUser 新建账号，用户名重复时返回错误。
+func (s *Store) CreateUser(username, passwordHash string, role Role) (User, error) {
+	if strings.TrimSpace(username) == "" {
+		return User{}, errors.New("username 不能为空")
+	}
+	if strings.TrimSpace(passwordHash) == "" {
+		return User{}, errors.New("password_hash 不能为空")
+	}
+	if strings.TrimSpace(string(role)) == "" {
+		return User{}, errors.New("role 不能为空")
+	}
+	now := s.now().UTC()
+	res, err := s.db.Exec(`INSERT INTO users(username, password_hash, role, created_at, updated_at)
+		VALUES(?, ?, ?, ?, ?)`,
+		username, passwordHash, string(role), unixNano(now), unixNano(now))
+	if err != nil {
+		return User{}, fmt.Errorf("创建用户失败: %w", err)
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return User{}, fmt.Errorf("创建用户失败: %w", err)
+	}
+	return User{
+		ID: id, Username: username, PasswordHash: passwordHash, Role: role,
+		CreatedAt: now, UpdatedAt: now,
+	}, nil
+}
+
+// ListUsers 返回全部账号，按 id 升序。
+func (s *Store) ListUsers() ([]User, error) {
+	rows, err := s.db.Query(`SELECT ` + userColumns + ` FROM users ORDER BY id ASC`)
+	if err != nil {
+		return nil, fmt.Errorf("查询用户列表失败: %w", err)
+	}
+	defer rows.Close()
+	out := make([]User, 0)
+	for rows.Next() {
+		var u User
+		var role string
+		var created, updated int64
+		if err := rows.Scan(&u.ID, &u.Username, &u.PasswordHash, &role, &created, &updated); err != nil {
+			return nil, fmt.Errorf("扫描用户失败: %w", err)
+		}
+		u.Role = Role(role)
+		u.CreatedAt = fromUnixNano(created)
+		u.UpdatedAt = fromUnixNano(updated)
+		out = append(out, u)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("遍历用户失败: %w", err)
+	}
+	return out, nil
+}
+
+// GetUserByUsername 按用户名查询账号，不存在时返回 ErrNotFound。
+func (s *Store) GetUserByUsername(username string) (User, error) {
+	u, err := scanUser(s.db.QueryRow(`SELECT `+userColumns+` FROM users WHERE username = ?`, username))
+	if errors.Is(err, sql.ErrNoRows) {
+		return User{}, ErrNotFound
+	}
+	if err != nil {
+		return User{}, fmt.Errorf("查询用户失败: %w", err)
+	}
+	return u, nil
+}
+
+// GetUser 按 id 查询账号，不存在时返回 ErrNotFound。
+func (s *Store) GetUser(id int64) (User, error) {
+	u, err := scanUser(s.db.QueryRow(`SELECT `+userColumns+` FROM users WHERE id = ?`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return User{}, ErrNotFound
+	}
+	if err != nil {
+		return User{}, fmt.Errorf("查询用户失败: %w", err)
+	}
+	return u, nil
+}
+
+// UpdateUser 更新密码哈希与/或角色（nil 表示保持不变），不存在时返回 ErrNotFound。
+func (s *Store) UpdateUser(id int64, passwordHash *string, role *Role) (User, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return User{}, fmt.Errorf("开启事务失败: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	u, err := scanUser(tx.QueryRow(`SELECT `+userColumns+` FROM users WHERE id = ?`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return User{}, ErrNotFound
+	}
+	if err != nil {
+		return User{}, fmt.Errorf("查询用户失败: %w", err)
+	}
+	if passwordHash != nil {
+		if strings.TrimSpace(*passwordHash) == "" {
+			return User{}, errors.New("password_hash 不能为空")
+		}
+		u.PasswordHash = *passwordHash
+	}
+	if role != nil {
+		if strings.TrimSpace(string(*role)) == "" {
+			return User{}, errors.New("role 不能为空")
+		}
+		u.Role = *role
+	}
+	now := s.now().UTC()
+	if _, err := tx.Exec(`UPDATE users SET password_hash = ?, role = ?, updated_at = ? WHERE id = ?`,
+		u.PasswordHash, string(u.Role), unixNano(now), id); err != nil {
+		return User{}, fmt.Errorf("更新用户失败: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return User{}, fmt.Errorf("提交更新用户事务失败: %w", err)
+	}
+	u.UpdatedAt = now
+	return u, nil
+}
+
+// DeleteUser 删除账号，不存在时返回 ErrNotFound。
+func (s *Store) DeleteUser(id int64) error {
+	res, err := s.db.Exec(`DELETE FROM users WHERE id = ?`, id)
+	if err != nil {
+		return fmt.Errorf("删除用户失败: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("删除用户失败: %w", err)
+	}
+	if n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// ---- 审计日志（只追加，不提供删改方法） ----
+
+const auditColumns = `id, actor, action, target, machine_id, detail, result, created_at`
+
+// AuditEntry 是一条审计记录（只追加、不可改不可删）。
+type AuditEntry struct {
+	ID        int64     `json:"id"`
+	Actor     string    `json:"actor"`
+	Action    string    `json:"action"`
+	Target    string    `json:"target,omitempty"`
+	MachineID string    `json:"machine_id,omitempty"`
+	Detail    string    `json:"detail,omitempty"`
+	Result    string    `json:"result,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// AppendAudit 追加一条审计记录，时间戳由 Store 生成。
+func (s *Store) AppendAudit(e AuditEntry) (AuditEntry, error) {
+	if strings.TrimSpace(e.Actor) == "" {
+		return AuditEntry{}, errors.New("actor 不能为空")
+	}
+	if strings.TrimSpace(e.Action) == "" {
+		return AuditEntry{}, errors.New("action 不能为空")
+	}
+	now := s.now().UTC()
+	res, err := s.db.Exec(`INSERT INTO audit_log(actor, action, target, machine_id, detail, result, created_at)
+		VALUES(?, ?, ?, ?, ?, ?, ?)`,
+		e.Actor, e.Action, e.Target, e.MachineID, e.Detail, e.Result, unixNano(now))
+	if err != nil {
+		return AuditEntry{}, fmt.Errorf("写入审计日志失败: %w", err)
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return AuditEntry{}, fmt.Errorf("写入审计日志失败: %w", err)
+	}
+	e.ID = id
+	e.CreatedAt = now
+	return e, nil
+}
+
+// ListAudit 按时间倒序返回审计记录；actor/action 非空时精确过滤。
+func (s *Store) ListAudit(limit int, actor, action string) ([]AuditEntry, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	query := `SELECT ` + auditColumns + ` FROM audit_log`
+	conds := make([]string, 0, 2)
+	args := make([]any, 0, 3)
+	if actor != "" {
+		conds = append(conds, "actor = ?")
+		args = append(args, actor)
+	}
+	if action != "" {
+		conds = append(conds, "action = ?")
+		args = append(args, action)
+	}
+	if len(conds) > 0 {
+		query += " WHERE " + strings.Join(conds, " AND ")
+	}
+	query += " ORDER BY created_at DESC, id DESC LIMIT ?"
+	args = append(args, limit)
+	rows, err := s.db.Query(query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("查询审计日志失败: %w", err)
+	}
+	defer rows.Close()
+	out := make([]AuditEntry, 0)
+	for rows.Next() {
+		var e AuditEntry
+		var created int64
+		if err := rows.Scan(&e.ID, &e.Actor, &e.Action, &e.Target, &e.MachineID, &e.Detail, &e.Result, &created); err != nil {
+			return nil, fmt.Errorf("扫描审计日志失败: %w", err)
+		}
+		e.CreatedAt = fromUnixNano(created)
+		out = append(out, e)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("遍历审计日志失败: %w", err)
+	}
+	return out, nil
+}
+
+// ---- 交付六步状态 ----
+
+// DeliveryStep 是交付流程的步骤标识。
+type DeliveryStep string
+
+const (
+	StepPrecheck      DeliveryStep = "precheck"
+	StepCollect       DeliveryStep = "collect"
+	StepStressPlan    DeliveryStep = "stress-plan"
+	StepStress        DeliveryStep = "stress"
+	StepSecondCollect DeliveryStep = "second-collect"
+	StepReview        DeliveryStep = "review"
+)
+
+// StepStatus 是交付步骤状态。
+type StepStatus string
+
+const (
+	StepPending        StepStatus = "pending"
+	StepRunning        StepStatus = "running"
+	StepSuccess        StepStatus = "success"
+	StepPartialSuccess StepStatus = "partial_success"
+	StepFailed         StepStatus = "failed"
+	// StepReviewPending 仅用于 review 步：待人工复核。
+	// 契约 §3 中该常量与 DeliveryStep StepReview 同名，Go 不允许同包重名，
+	// 故步骤常量保留 StepReview，状态常量命名为 StepReviewPending（取值仍为 "review"）。
+	StepReviewPending StepStatus = "review"
+)
+
+// DeliveryStepState 是某台机器某一步的持久化状态。
+type DeliveryStepState struct {
+	MachineID string       `json:"machine_id"`
+	Step      DeliveryStep `json:"step"`
+	Status    StepStatus   `json:"status"`
+	Detail    string       `json:"detail,omitempty"`
+	StartedAt *time.Time   `json:"started_at,omitempty"`
+	UpdatedAt time.Time    `json:"updated_at"`
+}
+
+// UpsertStep 按 (machine_id, step) 写入或覆盖步骤状态。
+// StartedAt 为空时保留已记录的开始时间；UpdatedAt 由 Store 生成。
+func (s *Store) UpsertStep(state DeliveryStepState) error {
+	if strings.TrimSpace(state.MachineID) == "" {
+		return errors.New("machine_id 不能为空")
+	}
+	if strings.TrimSpace(string(state.Step)) == "" {
+		return errors.New("step 不能为空")
+	}
+	status := state.Status
+	if strings.TrimSpace(string(status)) == "" {
+		status = StepPending
+	}
+	var startedAt any
+	if state.StartedAt != nil {
+		startedAt = unixNano(state.StartedAt.UTC())
+	}
+	updated := s.now().UTC()
+	_, err := s.db.Exec(`INSERT INTO delivery_steps(machine_id, step, status, detail, started_at, updated_at)
+		VALUES(?, ?, ?, ?, ?, ?)
+		ON CONFLICT(machine_id, step) DO UPDATE SET
+			status = excluded.status,
+			detail = excluded.detail,
+			started_at = COALESCE(excluded.started_at, delivery_steps.started_at),
+			updated_at = excluded.updated_at`,
+		state.MachineID, string(state.Step), string(status), state.Detail, startedAt, unixNano(updated))
+	if err != nil {
+		return fmt.Errorf("保存交付步骤失败: %w", err)
+	}
+	return nil
+}
+
+func scanStep(scanner interface{ Scan(...any) error }) (DeliveryStepState, error) {
+	var st DeliveryStepState
+	var step, status string
+	var started sql.NullInt64
+	var updated int64
+	if err := scanner.Scan(&st.MachineID, &step, &status, &st.Detail, &started, &updated); err != nil {
+		return DeliveryStepState{}, err
+	}
+	st.Step = DeliveryStep(step)
+	st.Status = StepStatus(status)
+	if started.Valid {
+		t := fromUnixNano(started.Int64)
+		st.StartedAt = &t
+	}
+	st.UpdatedAt = fromUnixNano(updated)
+	return st, nil
+}
+
+// GetStep 查询某台机器的某一步，不存在时返回 ErrNotFound。
+func (s *Store) GetStep(machineID string, step DeliveryStep) (DeliveryStepState, error) {
+	st, err := scanStep(s.db.QueryRow(`SELECT machine_id, step, status, detail, started_at, updated_at
+		FROM delivery_steps WHERE machine_id = ? AND step = ?`, machineID, string(step)))
+	if errors.Is(err, sql.ErrNoRows) {
+		return DeliveryStepState{}, ErrNotFound
+	}
+	if err != nil {
+		return DeliveryStepState{}, fmt.Errorf("查询交付步骤失败: %w", err)
+	}
+	return st, nil
+}
+
+// ListSteps 返回某台机器的全部已记录步骤，按交付流程顺序排列。
+func (s *Store) ListSteps(machineID string) ([]DeliveryStepState, error) {
+	rows, err := s.db.Query(`SELECT machine_id, step, status, detail, started_at, updated_at
+		FROM delivery_steps WHERE machine_id = ?
+		ORDER BY CASE step
+			WHEN 'precheck' THEN 1
+			WHEN 'collect' THEN 2
+			WHEN 'stress-plan' THEN 3
+			WHEN 'stress' THEN 4
+			WHEN 'second-collect' THEN 5
+			WHEN 'review' THEN 6
+			ELSE 7 END, step ASC`, machineID)
+	if err != nil {
+		return nil, fmt.Errorf("查询交付步骤失败: %w", err)
+	}
+	defer rows.Close()
+	out := make([]DeliveryStepState, 0)
+	for rows.Next() {
+		st, err := scanStep(rows)
+		if err != nil {
+			return nil, fmt.Errorf("扫描交付步骤失败: %w", err)
+		}
+		out = append(out, st)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("遍历交付步骤失败: %w", err)
+	}
+	return out, nil
+}
+
+// ListAllSteps 返回所有机器的全部已记录步骤，按机器和交付流程顺序排列。
+func (s *Store) ListAllSteps() ([]DeliveryStepState, error) {
+	rows, err := s.db.Query(`SELECT machine_id, step, status, detail, started_at, updated_at
+		FROM delivery_steps
+		ORDER BY machine_id ASC, CASE step
+			WHEN 'precheck' THEN 1
+			WHEN 'collect' THEN 2
+			WHEN 'stress-plan' THEN 3
+			WHEN 'stress' THEN 4
+			WHEN 'second-collect' THEN 5
+			WHEN 'review' THEN 6
+			ELSE 7 END, step ASC`)
+	if err != nil {
+		return nil, fmt.Errorf("查询交付步骤失败: %w", err)
+	}
+	defer rows.Close()
+	out := make([]DeliveryStepState, 0)
+	for rows.Next() {
+		st, err := scanStep(rows)
+		if err != nil {
+			return nil, fmt.Errorf("扫描交付步骤失败: %w", err)
+		}
+		out = append(out, st)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("遍历交付步骤失败: %w", err)
+	}
+	return out, nil
+}
+
+// SaveDeliveryReport 按 (machine_id, step) 写入或覆盖交付报告 JSON 文本。
+// report_json 由调用方序列化（contract.Report），本层只负责存取；updated_at 由 Store 生成。
+// 与证据归档的 SaveReport 区分命名。
+func (s *Store) SaveDeliveryReport(machineID, step string, reportJSON string) error {
+	if strings.TrimSpace(machineID) == "" {
+		return errors.New("machine_id 不能为空")
+	}
+	if strings.TrimSpace(step) == "" {
+		return errors.New("step 不能为空")
+	}
+	updated := s.now().UTC()
+	_, err := s.db.Exec(`INSERT INTO delivery_reports(machine_id, step, report_json, updated_at)
+		VALUES(?, ?, ?, ?)
+		ON CONFLICT(machine_id, step) DO UPDATE SET
+			report_json = excluded.report_json,
+			updated_at = excluded.updated_at`,
+		machineID, step, reportJSON, unixNano(updated))
+	if err != nil {
+		return fmt.Errorf("保存交付报告失败: %w", err)
+	}
+	return nil
+}
+
+// GetDeliveryReport 查询某台机器某一步的交付报告 JSON 文本，不存在时返回 ErrNotFound。
+// 与证据归档的 GetReport 区分命名。
+func (s *Store) GetDeliveryReport(machineID, step string) (string, error) {
+	var reportJSON string
+	err := s.db.QueryRow(`SELECT report_json FROM delivery_reports WHERE machine_id = ? AND step = ?`,
+		machineID, step).Scan(&reportJSON)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	if err != nil {
+		return "", fmt.Errorf("查询交付报告失败: %w", err)
+	}
+	return reportJSON, nil
+}
+
+// ---- 任务 ----
+
+// TaskStatus 是后台任务状态。
+type TaskStatus string
+
+const (
+	TaskPending        TaskStatus = "pending"
+	TaskRunning        TaskStatus = "running"
+	TaskSuccess        TaskStatus = "success"
+	TaskPartialSuccess TaskStatus = "partial_success"
+	TaskFailed         TaskStatus = "failed"
+	TaskCanceled       TaskStatus = "canceled"
+)
+
+// Task 是一次下发的后台任务（precheck/collect/stress/second-collect/report 等）。
+type Task struct {
+	ID        int64      `json:"id"`
+	MachineID string     `json:"machine_id"`
+	Kind      string     `json:"kind"` // precheck|collect|stress|second-collect|report
+	Status    TaskStatus `json:"status"`
+	RemoteID  string     `json:"remote_id,omitempty"`
+	Log       string     `json:"log,omitempty"`
+	CreatedAt time.Time  `json:"created_at"`
+	UpdatedAt time.Time  `json:"updated_at"`
+}
+
+const taskColumns = `id, machine_id, kind, status, remote_id, log, created_at, updated_at`
+
+func scanTask(scanner interface{ Scan(...any) error }) (Task, error) {
+	var t Task
+	var status string
+	var created, updated int64
+	if err := scanner.Scan(&t.ID, &t.MachineID, &t.Kind, &status, &t.RemoteID, &t.Log, &created, &updated); err != nil {
+		return Task{}, err
+	}
+	t.Status = TaskStatus(status)
+	t.CreatedAt = fromUnixNano(created)
+	t.UpdatedAt = fromUnixNano(updated)
+	return t, nil
+}
+
+// CreateTask 新建后台任务，CreatedAt/UpdatedAt 由 Store 生成。
+func (s *Store) CreateTask(t Task) (Task, error) {
+	if strings.TrimSpace(t.MachineID) == "" {
+		return Task{}, errors.New("machine_id 不能为空")
+	}
+	if strings.TrimSpace(t.Kind) == "" {
+		return Task{}, errors.New("kind 不能为空")
+	}
+	status := t.Status
+	if strings.TrimSpace(string(status)) == "" {
+		status = TaskPending
+	}
+	now := s.now().UTC()
+	res, err := s.db.Exec(`INSERT INTO tasks(machine_id, kind, status, remote_id, log, created_at, updated_at)
+		VALUES(?, ?, ?, ?, ?, ?, ?)`,
+		t.MachineID, t.Kind, string(status), t.RemoteID, t.Log, unixNano(now), unixNano(now))
+	if err != nil {
+		return Task{}, fmt.Errorf("创建任务失败: %w", err)
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return Task{}, fmt.Errorf("创建任务失败: %w", err)
+	}
+	return Task{
+		ID: id, MachineID: t.MachineID, Kind: t.Kind, Status: status,
+		RemoteID: t.RemoteID, Log: t.Log, CreatedAt: now, UpdatedAt: now,
+	}, nil
+}
+
+// GetTask 按 id 查询任务，不存在时返回 ErrNotFound。
+func (s *Store) GetTask(id int64) (Task, error) {
+	t, err := scanTask(s.db.QueryRow(`SELECT `+taskColumns+` FROM tasks WHERE id = ?`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return Task{}, ErrNotFound
+	}
+	if err != nil {
+		return Task{}, fmt.Errorf("查询任务失败: %w", err)
+	}
+	return t, nil
+}
+
+// UpdateTask 覆盖任务可变字段（machine_id/kind/status/remote_id/log），刷新 updated_at。
+// 不存在时返回 ErrNotFound。
+func (s *Store) UpdateTask(t Task) error {
+	if t.ID <= 0 {
+		return ErrNotFound
+	}
+	status := t.Status
+	if strings.TrimSpace(string(status)) == "" {
+		status = TaskPending
+	}
+	updated := s.now().UTC()
+	res, err := s.db.Exec(`UPDATE tasks SET machine_id = ?, kind = ?, status = ?, remote_id = ?, log = ?, updated_at = ?
+		WHERE id = ?`,
+		t.MachineID, t.Kind, string(status), t.RemoteID, t.Log, unixNano(updated), t.ID)
+	if err != nil {
+		return fmt.Errorf("更新任务失败: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("更新任务失败: %w", err)
+	}
+	if n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// ListTasks 返回任务列表（最新在前）；machineID 为空表示不限机器，limit<=0 用默认 50。
+func (s *Store) ListTasks(machineID string, limit int) ([]Task, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	query := `SELECT ` + taskColumns + ` FROM tasks`
+	args := make([]any, 0, 2)
+	if machineID != "" {
+		query += " WHERE machine_id = ?"
+		args = append(args, machineID)
+	}
+	query += " ORDER BY created_at DESC, id DESC LIMIT ?"
+	args = append(args, limit)
+	rows, err := s.db.Query(query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("查询任务列表失败: %w", err)
+	}
+	defer rows.Close()
+	out := make([]Task, 0)
+	for rows.Next() {
+		t, err := scanTask(rows)
+		if err != nil {
+			return nil, fmt.Errorf("扫描任务失败: %w", err)
+		}
+		out = append(out, t)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("遍历任务失败: %w", err)
+	}
+	return out, nil
+}
+
+// HasActiveTask 判断某机器某类型是否已有 running/pending 的任务。
+// 已结束（success/failed/canceled/partial_success）不计入，避免误杀合法重试。
+func (s *Store) HasActiveTask(machineID, kind string) (bool, error) {
+	var one int
+	err := s.db.QueryRow(`SELECT 1 FROM tasks WHERE machine_id = ? AND kind = ? AND status IN ('running','pending') LIMIT 1`,
+		machineID, kind).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("查询进行中任务失败: %w", err)
+	}
+	return true, nil
+}
+
+// ---- 压测档位 ----
+
+// StressPreset 是持久化的压测档位（profile 列存 contract.StressProfile 的 JSON）。
+type StressPreset struct {
+	Name      string                 `json:"name"`
+	Profile   contract.StressProfile `json:"profile"`
+	Builtin   bool                   `json:"builtin"`
+	CreatedAt time.Time              `json:"created_at"`
+	UpdatedAt time.Time              `json:"updated_at"`
+}
+
+const presetColumns = `name, profile, builtin, created_at, updated_at`
+
+func scanPreset(scanner interface{ Scan(...any) error }) (StressPreset, error) {
+	var p StressPreset
+	var profileJSON string
+	var builtin int64
+	var created, updated int64
+	if err := scanner.Scan(&p.Name, &profileJSON, &builtin, &created, &updated); err != nil {
+		return StressPreset{}, err
+	}
+	if err := json.Unmarshal([]byte(profileJSON), &p.Profile); err != nil {
+		return StressPreset{}, fmt.Errorf("解析压测档位失败: %w", err)
+	}
+	p.Builtin = builtin != 0
+	p.CreatedAt = fromUnixNano(created)
+	p.UpdatedAt = fromUnixNano(updated)
+	return p, nil
+}
+
+// UpsertPreset 按 name 写入或覆盖档位；已存在的 builtin 标记不会被清除。
+// CreatedAt/UpdatedAt 由 Store 生成。
+func (s *Store) UpsertPreset(p StressPreset) error {
+	if strings.TrimSpace(p.Name) == "" {
+		return errors.New("档位名称不能为空")
+	}
+	profileJSON, err := json.Marshal(p.Profile)
+	if err != nil {
+		return fmt.Errorf("序列化压测档位失败: %w", err)
+	}
+	builtin := 0
+	if p.Builtin {
+		builtin = 1
+	}
+	now := s.now().UTC()
+	_, err = s.db.Exec(`INSERT INTO presets(name, profile, builtin, created_at, updated_at)
+		VALUES(?, ?, ?, ?, ?)
+		ON CONFLICT(name) DO UPDATE SET
+			profile = excluded.profile,
+			builtin = MAX(presets.builtin, excluded.builtin),
+			updated_at = excluded.updated_at`,
+		p.Name, string(profileJSON), builtin, unixNano(now), unixNano(now))
+	if err != nil {
+		return fmt.Errorf("保存压测档位失败: %w", err)
+	}
+	return nil
+}
+
+// GetPreset 按名称查询档位，不存在时返回 ErrNotFound。
+func (s *Store) GetPreset(name string) (StressPreset, error) {
+	p, err := scanPreset(s.db.QueryRow(`SELECT `+presetColumns+` FROM presets WHERE name = ?`, name))
+	if errors.Is(err, sql.ErrNoRows) {
+		return StressPreset{}, ErrNotFound
+	}
+	if err != nil {
+		return StressPreset{}, fmt.Errorf("查询压测档位失败: %w", err)
+	}
+	return p, nil
+}
+
+// ListPresets 返回全部档位，按创建时间升序。
+func (s *Store) ListPresets() ([]StressPreset, error) {
+	rows, err := s.db.Query(`SELECT ` + presetColumns + ` FROM presets ORDER BY created_at ASC, name ASC`)
+	if err != nil {
+		return nil, fmt.Errorf("查询压测档位列表失败: %w", err)
+	}
+	defer rows.Close()
+	out := make([]StressPreset, 0)
+	for rows.Next() {
+		p, err := scanPreset(rows)
+		if err != nil {
+			return nil, fmt.Errorf("扫描压测档位失败: %w", err)
+		}
+		out = append(out, p)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("遍历压测档位失败: %w", err)
+	}
+	return out, nil
+}
+
+// DeletePreset 删除档位，不存在时返回 ErrNotFound。
+func (s *Store) DeletePreset(name string) error {
+	res, err := s.db.Exec(`DELETE FROM presets WHERE name = ?`, name)
+	if err != nil {
+		return fmt.Errorf("删除压测档位失败: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("删除压测档位失败: %w", err)
+	}
+	if n == 0 {
+		return ErrNotFound
 	}
 	return nil
 }

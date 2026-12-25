@@ -98,11 +98,18 @@ func fullInput() ReportInput {
 		XidLines:         []string{"NVRM: Xid (PCI:0000:01:00): 79, GPU has fallen off the bus"},
 		XidSummary:       "捕获 NVRM Xid 记录 1 条。",
 		LogSummaries:     []string{"温度采样 3 条（stress/temp-task-report-1.csv）", "压测工具 gpuburn，时长 1800 秒"},
-		CompareRows: []CompareRow{
-			{Field: "gpus[0].model", First: "A100", Second: "A100", Diff: false},
-			{Field: "gpus[0].temperature", First: "35 C", Second: "41 C", Diff: true},
+		BeforeSnapshot: HardwareSnapshot{
+			Title:   "表 4-1 压测前硬件快照（首次采集 collect-1）",
+			Headers: []string{"GPU 编号", "型号", "温度（°C）"},
+			Rows:    [][]string{{"0", "NVIDIA H100 80GB", "35"}},
+			Note:    "压测前 GPU 实测摘要。",
 		},
-		CompareNote: "共 1 项字段差异（已标红）。",
+		AfterSnapshot: HardwareSnapshot{
+			Title:   "表 4-2 压测后硬件快照（二次采集 collect-2）",
+			Headers: []string{"GPU 编号", "型号", "温度（°C）"},
+			Rows:    [][]string{{"0", "NVIDIA H100 80GB", "41"}},
+			Note:    "压测后 GPU 实测摘要。",
+		},
 	}
 }
 
@@ -281,5 +288,54 @@ func TestCenteredTextX(t *testing.T) {
 	}
 	if got := centeredTextX(100, 50, 30); got != 110 {
 		t.Errorf("居中坐标 = %.1f，期望 110", got)
+	}
+}
+
+func TestChapterAlwaysStartsAtTopOfFreshPage(t *testing.T) {
+	d, err := newPageDoc()
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.chapter("第一章 封面")
+	d.line("封面正文", 10.5, colBody)
+	if got := d.gp.GetNumberOfPages(); got != 1 {
+		t.Fatalf("封面应留在第 1 页，得到 %d 页", got)
+	}
+	d.chapter("第二章 硬件清单")
+	if got := d.gp.GetNumberOfPages(); got != 2 {
+		t.Fatalf("第二章应另起新页，得到 %d 页", got)
+	}
+	d.line("硬件正文", 10.5, colBody)
+	d.chapter("第三章 压测结果")
+	if got := d.gp.GetNumberOfPages(); got != 3 {
+		t.Fatalf("第三章应另起新页，得到 %d 页", got)
+	}
+}
+
+func TestRenderCompareRendersTwoHardwareSnapshots(t *testing.T) {
+	d, err := newPageDoc()
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := fullInput()
+	in.BeforeSnapshot.Rows = append(in.BeforeSnapshot.Rows, nil)
+	d.renderCompare(in)
+	if d.err != nil {
+		t.Fatalf("renderCompare error = %v", d.err)
+	}
+	if len(in.BeforeSnapshot.Rows) != 2 || len(in.AfterSnapshot.Rows) != 1 {
+		t.Fatalf("测试输入应包含压测前两张 GPU 行和压测后一张 GPU 行")
+	}
+	// 没有快照数据时不应报错，只显示中文说明；说明两张表相互独立。
+	empty := fullInput()
+	empty.BeforeSnapshot = HardwareSnapshot{Title: "压测前硬件快照", Note: "未找到首次采集数据。"}
+	empty.AfterSnapshot = HardwareSnapshot{Title: "压测后硬件快照", Note: "尚未执行二次采集。"}
+	d2, err := newPageDoc()
+	if err != nil {
+		t.Fatal(err)
+	}
+	d2.renderCompare(empty)
+	if d2.err != nil {
+		t.Fatalf("空快照 renderCompare error = %v", d2.err)
 	}
 }

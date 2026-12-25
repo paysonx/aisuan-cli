@@ -33,10 +33,13 @@ func TestNoArgsShowsHelp(t *testing.T) {
 	}
 }
 
-func TestMutuallyExclusiveQueryFlags(t *testing.T) {
-	code, _ := runCLI("--cpu", "--memory")
+func TestNoModuleFlagRequiresSelection(t *testing.T) {
+	code, out := runCLI("--mock", "--json")
 	if code != contract.ExitError {
-		t.Errorf("--cpu --memory exit = %d, want %d", code, contract.ExitError)
+		t.Errorf("--mock --json exit = %d, want %d", code, contract.ExitError)
+	}
+	if !bytes.Contains([]byte(out), []byte("需指定一个查询模块")) {
+		t.Errorf("--mock --json output should mention missing module selection:\n%s", out)
 	}
 }
 

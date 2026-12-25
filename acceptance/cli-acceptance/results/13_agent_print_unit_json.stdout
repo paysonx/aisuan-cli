@@ -1,0 +1,9 @@
+{
+  "schema_version": "1.0",
+  "machine_id": "07E5910_P11B057522",
+  "machine_id_source": "sysfs:board_serial",
+  "executable": "/tmp/aisuan-cli-accept/aisuan",
+  "server": "http://127.0.0.1:8080",
+  "interval": "30s",
+  "unit": "# 保存为 /etc/systemd/system/aisuan-agent.service 后执行：\n#   systemctl daemon-reload \u0026\u0026 systemctl enable --now aisuan-agent\n[Unit]\nDescription=AISUAN 节点心跳上报服务\nAfter=network-online.target\nWants=network-online.target\n\n[Service]\nType=simple\nExecStart=/tmp/aisuan-cli-accept/aisuan agent --server http://127.0.0.1:8080 --interval 30s\nRestart=always\nRestartSec=5\n# 上报失败按 --interval 周期重试，不忙等。\n\n[Install]\nWantedBy=multi-user.target\n"
+}

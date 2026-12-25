@@ -13,6 +13,7 @@ require (
 	github.com/signintech/gopdf v0.40.0
 	github.com/spf13/cobra v1.10.2
 	golang.org/x/crypto v0.62.0
+	golang.org/x/image v0.49.0
 	modernc.org/sqlite v1.64.0
 )
 

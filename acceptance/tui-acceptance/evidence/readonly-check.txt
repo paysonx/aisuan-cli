@@ -1,0 +1,26 @@
+# AISUAN TUI 验收：只读性检查（修复后复验）
+
+- 复验对象：worktree `/root/cli-aisuan/.worktrees/tui-five-entry`，HEAD `3441fd9`
+- 录制程序：`/tmp/aisuan-tui-accept/aisuan tui --root /tmp/aisuan-tui-video/root --machine aisuan --run 001`
+- 快照时间：2026-12-24 11:35:47 → 11:38:45（Asia/Shanghai）
+- 快照字段：类型 权限 大小 mtime 相对路径；内容哈希：sha256。
+- 文件夹范围：隔离 root 共 96 个文件；真实 `/var/lib/aisuan` 共 96 个文件。
+
+## 隔离 root 验收前后对比（结论：完全一致）
+sha256: identical（96 files）
+metadata: identical
+
+## 真实 /var/lib/aisuan 复验期间前后对比（结论：完全一致）
+sha256: identical
+metadata: identical
+
+## 隔离副本与真实目录的关系
+本次复验全程只读隔离副本 `/tmp/aisuan-tui-video/root`，未将 `/var/lib/aisuan` 作为 TUI root，也未向两处写入任何文件。
+首轮验收期间（2026-12-24 10:46:20）真实 `/var/lib/aisuan` 曾出现外部并发更新（Z6 报告产物刷新），因此当前副本与真实目录的 sha256 清单不相等；该差异不是 TUI 产生，也不影响隔离副本前后一致的只读性结论。
+
+## 覆盖的验收操作
+主菜单五入口、交付流程列表、系统信息 CPU + GPU 五个子页、历史运行列表/详情/产物、压测任务列表/详情/run.log 查看、测试工具 GPU Burn 表单编辑与非法输入校验、系统信息九类硬件逐项巡检、Esc 返回层级、按 q 退出（退出码 0）。
+全部流程除表单校验错误提示外无任何写操作；未启动任何压测任务。
+
+## 修复复验说明
+首轮验收（HEAD `11bc09b`）后发现硬件结果页 ANSI 表头被按 rune 截断的问题。`3441fd9` 将 `clipLine` 改为 `ansi.Truncate` 按显示宽度截断并补充回归测试；本次复验重新录制了全部视频/截图并重新采集了前后快照。

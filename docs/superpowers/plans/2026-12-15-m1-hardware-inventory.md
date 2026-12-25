@@ -27,7 +27,7 @@
 1. **多设备模块**：磁盘/网卡/GPU/内存条可能为 0 个或多个。`disks`/`interfaces`/`gpus`/`dimms` 必须用列表承载；0 个设备时模块 `status=missing`、列表为空，而不是报错或给单数占位。→ Task 5/6/7/4 各加一条"空列表 + status=missing"断言。
 2. **工具缺失 vs 读取失败**：`ipmitool`、`storcli` 缺失时，BMC/RAID 采集必须返回模块级 `status=error` 且每个叶子 `status=error`（detail 写明工具缺失），而不是 `no_device`；退出码走 `2`。→ Task 8/9 各加"工具不存在"断言。
 3. **`--ecc` 已移除**：`--gpu` 始终采集完整 ECC 详情，并在输出中新增以 `PCI` 为唯一标识列的 ECC 表格；`aisuan --ecc` 作为未知参数 exit 1。→ Task 7/12。
-4. **互相冲突的查询 flag**：`aisuan --cpu --memory` 必须 exit 1；`--all` 与任一单项同给也必须 exit 1。→ Task 12。
+4. **互相冲突的查询 flag**：`aisuan --all --cpu` 必须 exit 1；`--all` 与任一单项同给也必须 exit 1。→ Task 12。
 5. **mock 数据混入真实输出**：`mode=real` 时绝不出现 `source=="mock"` 的 measurement；`mode=mock` 的报告顶层必须 `"mode":"mock"` 且不能写进正式报告路径。→ Task 12 加"real 模式下无 mock 来源"与"mock 报告 mode 字段"断言。
 
 ---
@@ -240,7 +240,7 @@
 - 命令树：根 `aisuan` 挂持久 flag `--mock --json --output --config --verbose`；查询 flag `--cpu --memory --disk --network --gpu --bmc --raid --motherboard --all`（互斥，恰好一个）；`--gpu` 自动采集并渲染 ECC 详情表（无单独 `--ecc` flag）；子命令 `check-tools`（`checktools.Detect(collector.RequiredTools(), nil)` + 打印 + `checktools.Status`）。`stress/task/review/report/tui/agent` 留到 M2/M3/M4，M1 不注册。默认输出表格，`--json` 输出 `contract.Report` 的 JSON。
 
 - [ ] **Step 1: 写失败测试** `root_test.go`（全部用 `--mock`，不依赖真实硬件）：
-  - `Execute()` 场景：`--cpu --memory` → 返回 `1`；`--ecc`（已移除的未知参数）→ 返回 `1`；`--all` 与 `--cpu` 同给 → 返回 `1`（**Review Focus 3/4**）；
+  - `Execute()` 场景：`--all --cpu` → 返回 `1`；`--ecc`（已移除的未知参数）→ 返回 `1`；`--all` 与 `--cpu` 同给 → 返回 `1`（**Review Focus 3/4**）；
   - `--gpu --json --mock` → 返回 `0`，stdout 可 `json.Unmarshal` 成 `contract.Report` 且 `Mode==ModeMock`；
   - `--all --json --mock` → 返回 `0`，`len(Modules)==8`；
   - 断言 mock 报告的 `Modules["cpu"].Data["model"].(contract.Measurement).Source=="mock"`（**Review Focus 5**）。
@@ -274,7 +274,7 @@
   - `./aisuan --all --json --mock | python3 -c "import sys,json; d=json.load(sys.stdin); assert d['mode']=='mock' and len(d['modules'])==8; print('OK')"` → `OK`，exit 0；
   - `./aisuan --cpu`（真实模式）与 `lscpu` 手工比对 model/sockets 一致；
   - `./aisuan check-tools` 报告 `lscpu/dmidecode/smartctl/lspci/nvidia-smi/lsblk` present、`ipmitool/storcli` missing，exit 2；
-  - `./aisuan --cpu --memory` → exit 1 且报参数冲突。
+  - `./aisuan --all --cpu` → exit 1 且报参数冲突。
 
 - [ ] **Step 4: 全量测试** 运行 `make test`，预期全部 PASS。
 

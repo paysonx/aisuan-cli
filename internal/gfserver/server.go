@@ -71,6 +71,14 @@ type Server struct {
 	now       func() time.Time
 	startedAt time.Time
 
+	// sessions 是内存登录会话（token→会话），重启后失效。
+	sessions *sessionStore
+	// taskMu 保护 taskCancels（任务 ID→取消函数）。
+	taskMu      sync.Mutex
+	taskCancels map[int64]context.CancelFunc
+	// pollInterval 是轮询远端压测任务状态的间隔（默认 2s，测试可缩短）。
+	pollInterval time.Duration
+
 	mu   sync.Mutex
 	logs []LogEntry
 }
@@ -91,10 +99,13 @@ func New(store *server.Store, cfg Config, seed bool) *Server {
 	}
 	cfg.Version = version
 	s := &Server{
-		store:  store,
-		cfg:    cfg,
-		dialer: server.RealDialer{},
-		now:    time.Now,
+		store:        store,
+		cfg:          cfg,
+		dialer:       server.RealDialer{},
+		now:          time.Now,
+		sessions:     newSessionStore(),
+		taskCancels:  make(map[int64]context.CancelFunc),
+		pollInterval: defaultPollInterval,
 	}
 	s.loadSettings()
 	s.startedAt = s.now().UTC()
@@ -102,6 +113,8 @@ func New(store *server.Store, cfg Config, seed bool) *Server {
 	if seed {
 		s.seed()
 	}
+	s.seedDefaults()
+	s.resumeRunningTasks()
 	return s
 }
 
@@ -148,24 +161,56 @@ func (s *Server) Run() error {
 // ---- 路由 ----
 
 func (s *Server) routes(srv *ghttp.Server) {
-	srv.BindHandler("POST:/api/v1/beacon", s.handleBeacon)
-	srv.BindHandler("GET:/api/v1/nodes", s.handleListNodes)
-	srv.BindHandler("GET:/api/v1/nodes/:id", s.handleGetNode)
-	srv.BindHandler("DELETE:/api/v1/nodes/:id", s.handleDeleteNode)
-	srv.BindHandler("POST:/api/v1/nodes/:id/credentials", s.handleSaveCredentials)
-	srv.BindHandler("GET:/api/v1/exec", s.handleListExec)
-	srv.BindHandler("GET:/api/v1/exec/:id", s.handleGetExec)
-	srv.BindHandler("DELETE:/api/v1/exec/:id", s.handleDeleteExec)
-	srv.BindHandler("POST:/api/v1/exec/:id/retry", s.handleRetryExec)
-	srv.BindHandler("GET:/api/v1/reports", s.handleListReports)
-	srv.BindHandler("GET:/api/v1/reports/:id", s.handleGetReport)
-	srv.BindHandler("DELETE:/api/v1/reports/:id", s.handleDeleteReport)
-	srv.BindHandler("GET:/api/v1/reports/:id/download", s.handleDownloadReport)
-	srv.BindHandler("GET:/api/v1/logs", s.handleLogs)
-	srv.BindHandler("GET:/api/v1/config", s.handleConfig)
-	srv.BindHandler("PUT:/api/v1/config", s.handleUpdateConfig)
+	// 公开端点：探活与节点心跳（心跳由节点 CLI 周期上报，无人类会话）。
 	srv.BindHandler("GET:/api/v1/health", s.handleHealth)
-	srv.BindHandler("GET:/api/v1/dashboard", s.handleDashboard)
+	srv.BindHandler("POST:/api/v1/beacon", s.handleBeacon)
+
+	// 认证：登录公开；登出与 me 需要已登录会话。
+	srv.BindHandler("POST:/api/v1/auth/login", s.handleLogin)
+	srv.BindHandler("POST:/api/v1/auth/logout", s.requireAuth(s.handleLogout))
+	srv.BindHandler("GET:/api/v1/auth/me", s.requireAuth(s.handleMe))
+
+	// 账号管理：仅 admin（契约 §1）。
+	srv.BindHandler("GET:/api/v1/users", s.requireRole(rolesAdminOnly, s.handleListUsers))
+	srv.BindHandler("POST:/api/v1/users", s.requireRole(rolesAdminOnly, s.handleCreateUser))
+	srv.BindHandler("PUT:/api/v1/users/:id", s.requireRole(rolesAdminOnly, s.handleUpdateUser))
+	srv.BindHandler("DELETE:/api/v1/users/:id", s.requireRole(rolesAdminOnly, s.handleDeleteUser))
+
+	// 压测档位：读需登录；写限 admin/reviewer。
+	srv.BindHandler("GET:/api/v1/presets", s.requireAuth(s.handleListPresets))
+	srv.BindHandler("POST:/api/v1/presets", s.requireRole(rolesAdminReviewer, s.handleCreatePreset))
+	srv.BindHandler("PUT:/api/v1/presets/:name", s.requireRole(rolesAdminReviewer, s.handleUpdatePreset))
+	srv.BindHandler("DELETE:/api/v1/presets/:name", s.requireRole(rolesAdminReviewer, s.handleDeletePreset))
+
+	// 交付流程与任务：读需登录；跑步骤/取消任务限 admin/operator；复核限 admin/reviewer。
+	srv.BindHandler("GET:/api/v1/nodes/:id/steps", s.requireAuth(s.handleListSteps))
+	srv.BindHandler("GET:/api/v1/nodes/:id/report", s.requireRole(rolesAdminOperator, s.handleCollectReport))
+	srv.BindHandler("POST:/api/v1/nodes/:id/steps/:step/run", s.requireRole(rolesAdminOperator, s.handleRunStep))
+	srv.BindHandler("POST:/api/v1/nodes/:id/review", s.requireRole(rolesAdminReviewer, s.handleReview))
+	srv.BindHandler("GET:/api/v1/tasks", s.requireAuth(s.handleListTasks))
+	srv.BindHandler("GET:/api/v1/tasks/:id", s.requireAuth(s.handleGetTask))
+	srv.BindHandler("POST:/api/v1/tasks/:id/cancel", s.requireRole(rolesAdminOperator, s.handleCancelTask))
+
+	// 审计日志：仅 admin。
+	srv.BindHandler("GET:/api/v1/audit", s.requireRole(rolesAdminOnly, s.handleListAudit))
+
+	// 既有端点：除 /health 与 /beacon 外全部需登录；写操作按 §1 权限矩阵限权。
+	srv.BindHandler("GET:/api/v1/nodes", s.requireAuth(s.handleListNodes))
+	srv.BindHandler("GET:/api/v1/nodes/:id", s.requireAuth(s.handleGetNode))
+	srv.BindHandler("DELETE:/api/v1/nodes/:id", s.requireRole(rolesAdminOperator, s.handleDeleteNode))
+	srv.BindHandler("POST:/api/v1/nodes/:id/credentials", s.requireRole(rolesAdminOperator, s.handleSaveCredentials))
+	srv.BindHandler("GET:/api/v1/exec", s.requireAuth(s.handleListExec))
+	srv.BindHandler("GET:/api/v1/exec/:id", s.requireAuth(s.handleGetExec))
+	srv.BindHandler("DELETE:/api/v1/exec/:id", s.requireRole(rolesAdminOperator, s.handleDeleteExec))
+	srv.BindHandler("POST:/api/v1/exec/:id/retry", s.requireRole(rolesAdminOperator, s.handleRetryExec))
+	srv.BindHandler("GET:/api/v1/reports", s.requireAuth(s.handleListReports))
+	srv.BindHandler("GET:/api/v1/reports/:id", s.requireAuth(s.handleGetReport))
+	srv.BindHandler("DELETE:/api/v1/reports/:id", s.requireRole(rolesAdminOperator, s.handleDeleteReport))
+	srv.BindHandler("GET:/api/v1/reports/:id/download", s.requireAuth(s.handleDownloadReport))
+	srv.BindHandler("GET:/api/v1/logs", s.requireAuth(s.handleLogs))
+	srv.BindHandler("GET:/api/v1/config", s.requireAuth(s.handleConfig))
+	srv.BindHandler("PUT:/api/v1/config", s.requireRole(rolesAdminOnly, s.handleUpdateConfig))
+	srv.BindHandler("GET:/api/v1/dashboard", s.requireAuth(s.handleDashboard))
 	registerStatic(srv)
 }
 
@@ -402,6 +447,7 @@ func (s *Server) handleDeleteNode(r *ghttp.Request) {
 		return
 	}
 	s.logf("success", "nodes", "删除节点：%s", id)
+	s.audit(r, "node.delete", id, id, "删除节点及其 SSH 凭据", "success")
 	writeJSON(r, 200, map[string]any{"ok": true})
 }
 
@@ -460,6 +506,7 @@ func (s *Server) handleSaveCredentials(r *ghttp.Request) {
 		return
 	}
 	s.logf("success", "credentials", "登记 SSH 凭据：%s（%s@%s）", id, username, req.AuthType)
+	s.audit(r, "credentials.save", id, id, "登记 SSH 凭据（"+req.AuthType+"）", "success")
 	writeJSON(r, 200, map[string]any{
 		"ok":         true,
 		"machine_id": id,
@@ -735,6 +782,7 @@ func (s *Server) handleDeleteReport(r *ghttp.Request) {
 		}
 	}
 	s.logf("success", "reports", "删除报告 #%d（%s）", id, report.Filename)
+	s.audit(r, "report.delete", fmt.Sprintf("report#%d", id), report.MachineID, "删除报告："+report.Filename, "success")
 	writeJSON(r, 200, map[string]any{"ok": true})
 }
 
@@ -783,6 +831,21 @@ type dashboardResponse struct {
 	RecentExecs    []server.ExecResult `json:"recent_execs"`
 	RecentReports  []server.Report     `json:"recent_reports"`
 	RecentLogs     []LogEntry          `json:"recent_logs"`
+	Deliveries     []dashboardDelivery `json:"deliveries"`
+}
+
+// dashboardDelivery 是首页机器清单的一行：机器当前交付阶段与查看入口所需信息。
+type dashboardDelivery struct {
+	MachineID      string                     `json:"machine_id"`
+	Hostname       string                     `json:"hostname"`
+	IPs            []string                   `json:"ips"`
+	Online         bool                       `json:"online"`
+	HasCredentials bool                       `json:"has_credentials"`
+	Stage          string                     `json:"stage"`
+	CurrentStep    string                     `json:"current_step"`
+	StepStatus     string                     `json:"step_status"`
+	NeedsAttention bool                       `json:"needs_attention"`
+	Steps          []server.DeliveryStepState `json:"steps"`
 }
 
 type dashboardNodes struct {
@@ -838,6 +901,15 @@ func (s *Server) handleDashboard(r *ghttp.Request) {
 	if err != nil {
 		writeErr(r, 500, "查询节点列表失败："+err.Error())
 		return
+	}
+	allSteps, err := s.store.ListAllSteps()
+	if err != nil {
+		writeErr(r, 500, "查询交付步骤失败："+err.Error())
+		return
+	}
+	stepsByMachine := make(map[string][]server.DeliveryStepState, len(nodes))
+	for _, stepState := range allSteps {
+		stepsByMachine[stepState.MachineID] = append(stepsByMachine[stepState.MachineID], stepState)
 	}
 	execs, err := s.store.ListAllExecResults(1000)
 	if err != nil {
@@ -939,6 +1011,32 @@ func (s *Server) handleDashboard(r *ghttp.Request) {
 	}
 	s.mu.Unlock()
 
+	deliveries := make([]dashboardDelivery, 0, len(nodes))
+	for _, n := range nodes {
+		v := s.viewOf(n)
+		machineSteps := stepsByMachine[n.MachineID]
+		if machineSteps == nil {
+			machineSteps = []server.DeliveryStepState{}
+		}
+		ips := n.IPs
+		if ips == nil {
+			ips = []string{}
+		}
+		stage, curStep, stepStatus := deliveryStage(machineSteps)
+		deliveries = append(deliveries, dashboardDelivery{
+			MachineID:      n.MachineID,
+			Hostname:       n.Hostname,
+			IPs:            ips,
+			Online:         v.Online,
+			HasCredentials: v.HasCredentials,
+			Stage:          stage,
+			CurrentStep:    curStep,
+			StepStatus:     stepStatus,
+			NeedsAttention: stage == "待复核" || stage == "失败待重跑",
+			Steps:          machineSteps,
+		})
+	}
+
 	writeJSON(r, 200, dashboardResponse{
 		GeneratedAt:    now.UTC(),
 		Nodes:          nodeAgg,
@@ -949,7 +1047,72 @@ func (s *Server) handleDashboard(r *ghttp.Request) {
 		RecentExecs:    recentExecs,
 		RecentReports:  recentReports,
 		RecentLogs:     recentLogs,
+		Deliveries:     deliveries,
 	})
+}
+
+var deliveryStepOrder = []server.DeliveryStep{
+	server.StepPrecheck,
+	server.StepCollect,
+	server.StepStressPlan,
+	server.StepStress,
+	server.StepSecondCollect,
+	server.StepReview,
+}
+
+var deliveryStepShortNames = map[server.DeliveryStep]string{
+	server.StepPrecheck:      "预检",
+	server.StepCollect:       "采集",
+	server.StepStressPlan:    "压测计划",
+	server.StepStress:        "压测",
+	server.StepSecondCollect: "二次采集",
+	server.StepReview:        "复核",
+}
+
+// deliveryStage 按六步交付流程计算机器当前阶段、当前步骤与步骤状态。
+func deliveryStage(steps []server.DeliveryStepState) (stage, currentStep, stepStatus string) {
+	if len(steps) == 0 {
+		return "未开始", "", ""
+	}
+	byStep := make(map[server.DeliveryStep]server.DeliveryStepState, len(steps))
+	for _, st := range steps {
+		byStep[st.Step] = st
+	}
+	for _, step := range deliveryStepOrder {
+		if st, ok := byStep[step]; ok && st.Status == server.StepFailed {
+			return "失败待重跑", string(step), string(st.Status)
+		}
+	}
+	// 有步骤正在执行时优先显示"进行中"：重跑早期步骤不会重置下游的 review 状态，
+	// 若不先判断 running，会误显示"待复核"。
+	for _, step := range deliveryStepOrder {
+		if st, ok := byStep[step]; ok && st.Status == server.StepRunning {
+			return deliveryStepShortNames[step] + "中", string(step), string(st.Status)
+		}
+	}
+	if st, ok := byStep[server.StepReview]; ok && st.Status == server.StepReviewPending {
+		return "待复核", string(server.StepReview), string(st.Status)
+	}
+	completed := 0
+	for _, step := range deliveryStepOrder {
+		st, ok := byStep[step]
+		short := deliveryStepShortNames[step]
+		if ok && st.Status == server.StepSuccess {
+			completed++
+			continue
+		}
+		if completed == 0 {
+			if ok {
+				return "未开始", string(step), string(st.Status)
+			}
+			return "未开始", "", ""
+		}
+		if ok {
+			return "待" + short, string(step), string(st.Status)
+		}
+		return "待" + short, string(step), string(server.StepPending)
+	}
+	return "已完成", "", ""
 }
 
 // ---- 采集日志 / 配置 / 健康 ----
@@ -1054,6 +1217,7 @@ func (s *Server) handleUpdateConfig(r *ghttp.Request) {
 	if req.OnlineWindowS != nil {
 		if err := s.store.SetSetting(settingOnlineWindowS, strconv.Itoa(*req.OnlineWindowS)); err != nil {
 			s.cfgMu.Unlock()
+			s.audit(r, "config.update", "config", "", "online_window_s="+strconv.Itoa(*req.OnlineWindowS), "failed")
 			writeErr(r, 500, "保存配置失败："+err.Error())
 			return
 		}
@@ -1062,12 +1226,24 @@ func (s *Server) handleUpdateConfig(r *ghttp.Request) {
 	if req.ExecTimeoutS != nil {
 		if err := s.store.SetSetting(settingExecTimeoutS, strconv.Itoa(*req.ExecTimeoutS)); err != nil {
 			s.cfgMu.Unlock()
+			s.audit(r, "config.update", "config", "", "exec_timeout_s="+strconv.Itoa(*req.ExecTimeoutS), "failed")
 			writeErr(r, 500, "保存配置失败："+err.Error())
 			return
 		}
 		s.cfg.ExecTimeoutS = *req.ExecTimeoutS
 	}
 	s.cfgMu.Unlock()
+	changes := make([]string, 0, 2)
+	if req.OnlineWindowS != nil {
+		changes = append(changes, "online_window_s="+strconv.Itoa(*req.OnlineWindowS))
+	}
+	if req.ExecTimeoutS != nil {
+		changes = append(changes, "exec_timeout_s="+strconv.Itoa(*req.ExecTimeoutS))
+	}
+	if len(changes) > 0 {
+		s.audit(r, "config.update", "config", "", strings.Join(changes, "，"), "success")
+		s.logf("info", "config", "更新系统设置：%s", strings.Join(changes, "，"))
+	}
 	writeJSON(r, 200, s.snapshotConfig())
 }
 

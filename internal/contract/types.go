@@ -61,6 +61,7 @@ type ToolInfo struct {
 type Report struct {
 	SchemaVersion string              `json:"schema_version"`
 	Mode          Mode                `json:"mode"`
+	RunDir        string              `json:"run_dir,omitempty"`
 	Device        DeviceInfo          `json:"device"`
 	Toolchain     map[string]ToolInfo `json:"toolchain"`
 	Modules       map[string]*Module  `json:"modules"`

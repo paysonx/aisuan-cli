@@ -93,11 +93,22 @@
             </el-tooltip>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="120" fixed="right">
+        <el-table-column label="操作" width="176" fixed="right">
           <template #default="{ row }">
             <div class="row-actions">
+              <el-button link type="primary" size="small" @click="handleOpenDelivery(row.machine_id)">
+                交付
+              </el-button>
               <el-button link type="primary" size="small" @click="openDetail(row)">详情</el-button>
-              <el-button link type="danger" size="small" @click="handleDelete(row)">删除</el-button>
+              <el-button
+                v-if="appStore.canRunFlow"
+                link
+                type="danger"
+                size="small"
+                @click="handleDelete(row)"
+              >
+                删除
+              </el-button>
             </div>
           </template>
         </el-table-column>
@@ -133,6 +144,7 @@
       :node-id="detailNodeId"
       @changed="handleDetailChanged"
       @open-exec="handleOpenExec"
+      @open-delivery="handleOpenDelivery"
     />
   </div>
 </template>
@@ -146,6 +158,7 @@ import PageHeader from '@/components/PageHeader.vue'
 import NodeDetailDrawer from '@/components/NodeDetailDrawer.vue'
 import { deleteNode, fetchNodes } from '@/api'
 import { ApiError } from '@/api/request'
+import { useAppStore } from '@/stores/app'
 import type { NodeListParams, NodeView } from '@/types/api'
 import { formatRelativeTime, formatTime } from '@/utils/format'
 
@@ -154,6 +167,7 @@ const SEARCH_DEBOUNCE_MS = 300
 const DELETE_CONFIRM_TEXT = '将同时删除该节点的 SSH 凭据，历史执行记录与报告保留。'
 
 const router = useRouter()
+const appStore = useAppStore()
 
 const rows = ref<NodeView[]>([])
 const total = ref(0)
@@ -270,8 +284,15 @@ function openDetail(row: NodeView): void {
 }
 
 function handleOpenExec(id: number): void {
+  if (!appStore.isAdmin) return
   detailVisible.value = false
   void router.push({ path: '/exec', query: { detail: String(id) } })
+}
+
+function handleOpenDelivery(machineId: string): void {
+  if (!machineId) return
+  detailVisible.value = false
+  void router.push({ name: 'node-delivery', params: { id: machineId } })
 }
 
 function handleDetailChanged(): void {
@@ -279,6 +300,7 @@ function handleDetailChanged(): void {
 }
 
 async function handleDelete(row: NodeView): Promise<void> {
+  if (!appStore.canRunFlow) return
   try {
     await ElMessageBox.confirm(DELETE_CONFIRM_TEXT, '删除节点', {
       type: 'warning',

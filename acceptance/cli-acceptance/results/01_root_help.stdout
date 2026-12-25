@@ -1,0 +1,61 @@
+aisuan 是 Ubuntu Server 交付验收与硬件诊断命令行工具：按 Z1–Z6 六个分区
+完成环境预检、九模块硬件采集、压测准备与执行、二次采集复核与正式报告生成，
+并支持 TUI（aisuan tui）与节点心跳上报（aisuan agent）。
+
+通用约定
+  - 结果写 stdout；错误、告警与 --verbose 诊断写 stderr。
+  - --json 输出稳定 JSON 结构（供脚本与服务端消费）；
+  - --output <file> 在 stdout 之外把结果同时写入文件；
+  - 退出码：0=成功，1=失败，2=部分成功（异常/缺少工具，见各命令说明）；
+  - --machine-id 指定交付机器标识；省略时自动取硬件唯一标识
+    （系统/主板序列号 → 系统 UUID → 机箱序列号，过滤 O.E.M. 等占位符；
+    都不可用时回退主机名，最后回退 unknown）。
+
+Usage:
+  aisuan [flags]
+  aisuan [command]
+
+Examples:
+  aisuan precheck
+  aisuan collect --all --json
+  aisuan flow status --machine-id node-07
+  aisuan report --json --output /tmp/report.json
+
+Available Commands:
+  agent          节点心跳上报（POST /api/v1/beacon）与 systemd unit 模板
+  check-tools    检测依赖工具是否存在
+  collect        九模块全量采集：写 collect-1 报告与原始输出并记录 Z2
+  completion     Generate the autocompletion script for the specified shell
+  flow           查看交付六分区流程状态
+  gpu            仅查看 GPU 的某个数据分区，或运行 GPU 压测
+  help           Help about any command
+  precheck       环境预检：探测必需工具并记录 Z1 分区状态
+  presets        管理压测预设组合（list / add / remove）
+  report         生成正式交付报告：配置单、六章 PDF 与证据包
+  review         人工复核：记录通过/不通过/暂缓结论
+  second-collect GPU 模块二次采集并与首次结果并列对比
+  stress-prep    压测准备：选择预设/增删工具/改时长/配置温度保护并写 stress-plan.json
+  task           查看与管理 GPU 压测任务
+  tui            进入交互式交付流程界面（六分区）
+
+Flags:
+      --all                 采集全部模块
+      --bmc                 采集 BMC 模块
+      --config string       压测配置文件路径（默认 /etc/aisuan/config.json）
+      --cpu                 采集 CPU 模块
+      --disk                采集磁盘模块
+      --gpu                 采集 GPU 模块
+  -h, --help                help for aisuan
+      --json                输出 JSON 结果（错误仍写 stderr）
+      --machine-id string   交付机器标识（默认自动取硬件序列号/UUID，过滤 O.E.M. 等占位符后回退主机名）
+      --memory              采集内存模块
+      --mock                使用模拟数据（确定性样例；gpu stress/task 不支持）
+      --network             采集网卡模块
+      --no-pager            关闭终端分页（默认 TTY 下自动分页）
+      --oem                 采集服务器 OEM 信息模块
+      --output string       把结果同时写入指定文件（stdout 保持输出）
+      --psu                 采集电源（PSU）模块
+      --raid                采集 RAID 模块
+      --verbose             输出诊断信息（在 stderr 输出命令耗时）
+
+Use "aisuan [command] --help" for more information about a command.

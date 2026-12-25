@@ -9,10 +9,11 @@ const (
 )
 
 const (
-	ModuleOK      ModuleStatus = "ok"
-	ModulePartial ModuleStatus = "partial"
-	ModuleMissing ModuleStatus = "missing"
-	ModuleError   ModuleStatus = "error"
+	ModuleOK          ModuleStatus = "ok"
+	ModulePartial     ModuleStatus = "partial"
+	ModuleMissing     ModuleStatus = "missing"
+	ModuleUnsupported ModuleStatus = "unsupported"
+	ModuleError       ModuleStatus = "error"
 )
 
 func (s Status) Label() string {
@@ -40,6 +41,8 @@ func (m ModuleStatus) Label() string {
 		return "部分"
 	case ModuleMissing:
 		return "缺失"
+	case ModuleUnsupported:
+		return "不支持"
 	case ModuleError:
 		return "失败"
 	default:

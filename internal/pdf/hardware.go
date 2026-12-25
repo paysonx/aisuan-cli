@@ -45,7 +45,8 @@ func (d *pageDoc) hardwareTable(tbl HardwareTable) {
 	}
 	if strings.TrimSpace(tbl.Title) != "" {
 		d.blank(2)
-		d.ensure(24)
+		// 预留标题与表头/首行同页的高度，避免表题与表格分离。
+		d.ensure(56)
 		d.line(tbl.Title, 10, colAccent)
 	}
 	if strings.TrimSpace(tbl.Raw) != "" {

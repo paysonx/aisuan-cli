@@ -1,6 +1,6 @@
 <template>
   <div class="execs-view">
-    <PageHeader title="任务管理" />
+    <PageHeader title="执行记录" />
 
     <section class="filter-bar" aria-label="任务筛选">
       <el-input

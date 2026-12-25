@@ -1,0 +1,15 @@
+{
+  "schema_version": "1.0",
+  "machine_id": "cli-accept-demo",
+  "machine_id_source": "flag:--machine-id",
+  "state_path": "/var/lib/aisuan/state/delivery-cli-accept-demo.json",
+  "review": {
+    "verdict": "pass",
+    "reviewer": "交付实施部",
+    "reason": "验收演示",
+    "reviewed_at": "2026-12-24T17:37:15+08:00"
+  },
+  "phase": "z5_review",
+  "phase_status": "done",
+  "next_command": "aisuan report"
+}

@@ -1,0 +1,141 @@
+{
+  "schema_version": "1.0",
+  "tasks": [
+    {
+      "id": "task-61bce9af-1703-4786-832b-3b3865848db5",
+      "type": "gpuburn",
+      "params": {
+        "doubles": false,
+        "duration_sec": 90,
+        "gpu_ids": [],
+        "tensor_cores": false,
+        "timeout_min": 0
+      },
+      "status": "completed",
+      "started_at": "2026-12-22T18:37:19.608918997+08:00",
+      "finished_at": "2026-12-22T18:39:24.445882557+08:00",
+      "exit_code": 0,
+      "tool": "/opt/aisuan/tools/gpu-burn/gpu_burn",
+      "tool_version": "",
+      "command": [
+        "/opt/aisuan/tools/gpu-burn/gpu_burn",
+        "90"
+      ],
+      "log_path": "/var/lib/aisuan/evidence/task-61bce9af-1703-4786-832b-3b3865848db5/run.log",
+      "evidence_path": "/var/lib/aisuan/evidence/task-61bce9af-1703-4786-832b-3b3865848db5",
+      "error": "",
+      "summary": {
+        "faulty_gpus": 0,
+        "ok_gpus": 1
+      }
+    },
+    {
+      "id": "task-bf763c9b-c3eb-47bf-95d4-15f1fe5d43dd",
+      "type": "gpuburn",
+      "params": {
+        "doubles": false,
+        "duration_sec": 120,
+        "gpu_ids": [],
+        "tensor_cores": false,
+        "timeout_min": 0
+      },
+      "status": "completed",
+      "started_at": "2026-12-22T14:32:17.079608919+08:00",
+      "finished_at": "2026-12-22T14:34:52.089194678+08:00",
+      "exit_code": 0,
+      "tool": "/opt/aisuan/tools/gpu-burn/gpu_burn",
+      "tool_version": "",
+      "command": [
+        "/opt/aisuan/tools/gpu-burn/gpu_burn",
+        "120"
+      ],
+      "log_path": "/var/lib/aisuan/evidence/task-bf763c9b-c3eb-47bf-95d4-15f1fe5d43dd/run.log",
+      "evidence_path": "/var/lib/aisuan/evidence/task-bf763c9b-c3eb-47bf-95d4-15f1fe5d43dd",
+      "error": "",
+      "summary": {
+        "faulty_gpus": 0,
+        "ok_gpus": 1
+      }
+    },
+    {
+      "id": "task-8a57cec1-1737-44e8-bf46-31afc93a8a3c",
+      "type": "gpuburn",
+      "params": {
+        "doubles": false,
+        "gpu_ids": [],
+        "tensor_cores": false,
+        "timeout_min": 0
+      },
+      "status": "completed",
+      "started_at": "2026-12-22T14:30:26.681281122+08:00",
+      "finished_at": "2026-12-22T14:31:11.459486942+08:00",
+      "exit_code": 0,
+      "tool": "/opt/aisuan/tools/gpu-burn/gpu_burn",
+      "tool_version": "",
+      "command": [
+        "/opt/aisuan/tools/gpu-burn/gpu_burn"
+      ],
+      "log_path": "/var/lib/aisuan/evidence/task-8a57cec1-1737-44e8-bf46-31afc93a8a3c/run.log",
+      "evidence_path": "/var/lib/aisuan/evidence/task-8a57cec1-1737-44e8-bf46-31afc93a8a3c",
+      "error": "",
+      "summary": {
+        "faulty_gpus": 0,
+        "ok_gpus": 1
+      }
+    },
+    {
+      "id": "task-152bec66-a160-4020-b641-94ac53d62547",
+      "type": "gpuburn",
+      "params": {
+        "doubles": false,
+        "gpu_ids": [],
+        "tensor_cores": false,
+        "timeout_min": 0
+      },
+      "status": "completed",
+      "started_at": "2026-12-22T14:17:28.354958344+08:00",
+      "finished_at": "2026-12-22T14:18:13.141126041+08:00",
+      "exit_code": 0,
+      "tool": "/opt/aisuan/tools/gpu-burn/gpu_burn",
+      "tool_version": "",
+      "command": [
+        "/opt/aisuan/tools/gpu-burn/gpu_burn"
+      ],
+      "log_path": "/var/lib/aisuan/evidence/task-152bec66-a160-4020-b641-94ac53d62547/run.log",
+      "evidence_path": "/var/lib/aisuan/evidence/task-152bec66-a160-4020-b641-94ac53d62547",
+      "error": "",
+      "summary": {
+        "faulty_gpus": 0,
+        "ok_gpus": 1
+      }
+    },
+    {
+      "id": "task-a9173e93-d55e-4cd0-a797-8b4d5a8ec596",
+      "type": "gpuburn",
+      "params": {
+        "doubles": false,
+        "duration_sec": 5,
+        "gpu_ids": [],
+        "tensor_cores": false,
+        "timeout_min": 0
+      },
+      "status": "completed",
+      "started_at": "2026-12-22T14:16:39.854770243+08:00",
+      "finished_at": "2026-12-22T14:17:18.05975081+08:00",
+      "exit_code": 0,
+      "tool": "/opt/aisuan/tools/gpu-burn/gpu_burn",
+      "tool_version": "",
+      "command": [
+        "/opt/aisuan/tools/gpu-burn/gpu_burn",
+        "5"
+      ],
+      "log_path": "/var/lib/aisuan/evidence/task-a9173e93-d55e-4cd0-a797-8b4d5a8ec596/run.log",
+      "evidence_path": "/var/lib/aisuan/evidence/task-a9173e93-d55e-4cd0-a797-8b4d5a8ec596",
+      "error": "",
+      "summary": {
+        "faulty_gpus": 0,
+        "ok_gpus": 1
+      }
+    }
+  ]
+}

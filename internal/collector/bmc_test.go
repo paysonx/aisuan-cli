@@ -2,6 +2,8 @@ package collector
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -91,17 +93,109 @@ func TestBMCMock(t *testing.T) {
 func TestBMCMissingTool(t *testing.T) {
 	mod := bmcMissingTool()
 
-	if mod.Status != contract.ModuleError {
-		t.Fatalf("module status = %q, want error", mod.Status)
+	if mod.Status != contract.ModuleMissing {
+		t.Fatalf("module status = %q, want missing", mod.Status)
+	}
+	if len(mod.Warnings) == 0 {
+		t.Fatalf("module warnings empty, want non-empty warning")
 	}
 	for _, key := range []string{"controller", "firmware", "sensors", "sel_log", "fru"} {
 		m := mod.Data[key].(contract.Measurement)
-		if m.Status != contract.StatusError {
-			t.Errorf("%s.Status = %q, want error", key, m.Status)
+		if m.Status != contract.StatusUnknown {
+			t.Errorf("%s.Status = %q, want unknown", key, m.Status)
 		}
 		if m.Detail != "ipmitool 未安装" {
 			t.Errorf("%s.Detail = %q, want ipmitool 未安装", key, m.Detail)
 		}
+	}
+}
+
+func TestBMCCollectUnopenableDeviceIsMissing(t *testing.T) {
+	dir := t.TempDir()
+	script := "#!/bin/sh\necho 'Could not open device at /dev/ipmi0' >&2\nexit 1\n"
+	if err := os.WriteFile(filepath.Join(dir, "ipmitool"), []byte(script), 0o755); err != nil {
+		t.Fatalf("write fake ipmitool: %v", err)
+	}
+	t.Setenv("PATH", dir)
+
+	mod, err := (BMC{}).Collect(context.Background(), contract.ModeReal)
+	if err != nil {
+		t.Fatalf("Collect(real) err = %v, want nil", err)
+	}
+	if mod.Status != contract.ModuleMissing {
+		t.Fatalf("module status = %q, want missing", mod.Status)
+	}
+	if len(mod.Warnings) == 0 {
+		t.Fatalf("module warnings empty, want warning carrying mc info error")
+	}
+	if !strings.Contains(strings.Join(mod.Warnings, "\n"), "Could not open device") {
+		t.Errorf("warnings = %v, want to mention 'Could not open device'", mod.Warnings)
+	}
+}
+
+func TestBMCCollectNoDeviceWithMissingPathIsMissing(t *testing.T) {
+	dir := t.TempDir()
+	script := "#!/bin/sh\necho 'Could not open device at /dev/ipmi0 or /dev/ipmi/0 or /dev/ipmidev/0: No such file or directory' >&2\nexit 1\n"
+	if err := os.WriteFile(filepath.Join(dir, "ipmitool"), []byte(script), 0o755); err != nil {
+		t.Fatalf("write fake ipmitool: %v", err)
+	}
+	t.Setenv("PATH", dir)
+
+	mod, err := (BMC{}).Collect(context.Background(), contract.ModeReal)
+	if err != nil {
+		t.Fatalf("Collect(real) err = %v, want nil", err)
+	}
+	if mod.Status != contract.ModuleMissing {
+		t.Fatalf("无设备节点应判定 missing，得到 %q", mod.Status)
+	}
+	if !strings.Contains(strings.Join(mod.Warnings, "\n"), "Could not open device") {
+		t.Errorf("warnings = %v, want to mention 'Could not open device'", mod.Warnings)
+	}
+}
+
+func TestBMCCollectRealFailureIsError(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		stderr string
+	}{
+		{"permission denied", "Could not open device at /dev/ipmi0: Permission denied"},
+		{"rmcp session failure", "Error: Unable to establish IPMI v2 / RMCP+ session"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			script := "#!/bin/sh\necho '" + tc.stderr + "' >&2\nexit 1\n"
+			if err := os.WriteFile(filepath.Join(dir, "ipmitool"), []byte(script), 0o755); err != nil {
+				t.Fatalf("write fake ipmitool: %v", err)
+			}
+			t.Setenv("PATH", dir)
+
+			mod, err := (BMC{}).Collect(context.Background(), contract.ModeReal)
+			if err != nil {
+				t.Fatalf("Collect(real) err = %v, want nil", err)
+			}
+			if mod.Status != contract.ModuleError {
+				t.Fatalf("真实 ipmitool 失败应判定 error，得到 %q（warnings=%v）", mod.Status, mod.Warnings)
+			}
+			joined := strings.Join(mod.Warnings, "\n")
+			if !strings.Contains(joined, "ipmitool mc info 失败") || !strings.Contains(joined, tc.stderr) {
+				t.Errorf("warnings = %v, want to carry 'ipmitool mc info 失败' 与 stderr %q", mod.Warnings, tc.stderr)
+			}
+		})
+	}
+}
+
+func TestBMCCollectMissingIpitoolIsMissing(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+
+	mod, err := (BMC{}).Collect(context.Background(), contract.ModeReal)
+	if err != nil {
+		t.Fatalf("Collect(real) err = %v, want nil", err)
+	}
+	if mod.Status != contract.ModuleMissing {
+		t.Fatalf("module status = %q, want missing", mod.Status)
+	}
+	if len(mod.Warnings) == 0 {
+		t.Fatalf("module warnings empty, want ipmitool missing warning")
 	}
 }
 

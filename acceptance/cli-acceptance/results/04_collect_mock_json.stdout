@@ -1,0 +1,1869 @@
+{
+  "schema_version": "1.0",
+  "mode": "mock",
+  "device": {
+    "identity": "aisuan 9d259af7-e00e-d318-a73a-345a606f1530",
+    "hostname": "aisuan",
+    "os": "Ubuntu 24.04.5 LTS",
+    "collected_at": "2026-12-24T17:37:15+08:00"
+  },
+  "toolchain": {
+    "dmidecode": {
+      "present": true,
+      "version": ""
+    },
+    "ip": {
+      "present": true,
+      "version": ""
+    },
+    "ipmitool": {
+      "present": true,
+      "version": ""
+    },
+    "lsblk": {
+      "present": true,
+      "version": ""
+    },
+    "lscpu": {
+      "present": true,
+      "version": ""
+    },
+    "lspci": {
+      "present": true,
+      "version": ""
+    },
+    "nvidia-smi": {
+      "present": true,
+      "version": ""
+    },
+    "smartctl": {
+      "present": true,
+      "version": ""
+    },
+    "storcli64": {
+      "present": true,
+      "version": ""
+    }
+  },
+  "modules": {
+    "bmc": {
+      "status": "ok",
+      "data": {
+        "controller": {
+          "value": "Supermicro X11DPH-T",
+          "unit": "",
+          "source": "mock",
+          "status": "ok",
+          "detail": ""
+        },
+        "firmware": {
+          "value": "1.23",
+          "unit": "",
+          "source": "mock",
+          "status": "ok",
+          "detail": ""
+        },
+        "fru": {
+          "value": "FRU Device Description : Builtin FRU Device (ID 0)\n Board Mfg             : Supermicro\n Board Product         : X11DPH-T\n Board Serial          : MOCK-BOARD-SERIAL\n Product Manufacturer  : Supermicro\n Product Name          : X11DPH-T\n Product Serial        : MOCK-SYSTEM-SERIAL",
+          "unit": "",
+          "source": "mock",
+          "status": "ok",
+          "detail": ""
+        },
+        "sel_log": {
+          "value": "   1 | 12/16/2026 | 00:04:02 | Power Unit #0 | Power off/down | Asserted\n   2 | 12/15/2026 | 19:05:47 | System Event | Undetermined | Asserted",
+          "unit": "",
+          "source": "mock",
+          "status": "ok",
+          "detail": ""
+        },
+        "sensors": {
+          "value": "CPU1 Temp        | 04h | ok  |  3.1 | 42 degrees C\nCPU2 Temp        | 05h | ok  |  3.2 | 38 degrees C\nFAN1             | 41h | ok  | 29.1 | 7000 RPM\nPS1 Input Power  | 2Ch | ok  | 10.1 | 120 Watts",
+          "unit": "",
+          "source": "mock",
+          "status": "ok",
+          "detail": ""
+        }
+      },
+      "warnings": null
+    },
+    "cpu": {
+      "status": "ok",
+      "data": {
+        "cores": {
+          "value": 8,
+          "unit": "",
+          "source": "mock",
+          "status": "ok",
+          "detail": ""
+        },
+        "cpus": [
+          {
+            "core_count": {
+              "value": 8,
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "core_enabled": {
+              "value": 8,
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "cores": {
+              "value": 8,
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "family": {
+              "value": "Mock CPU Family",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "logical_threads": {
+              "value": 16,
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "manufacturer": {
+              "value": "Mock CPU Manufacturer",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "max_clock_mhz": {
+              "value": 4200,
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "min_clock_mhz": {
+              "value": 800,
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "model": {
+              "value": "Mock CPU Model",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "socket": {
+              "value": "CPU0",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "thread_count": {
+              "value": 16,
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "thread_enabled": {
+              "value": 16,
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "threads": {
+              "value": 2,
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            }
+          },
+          {
+            "core_count": {
+              "value": 8,
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "core_enabled": {
+              "value": 8,
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "cores": {
+              "value": 8,
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "family": {
+              "value": "Mock CPU Family",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "logical_threads": {
+              "value": 16,
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "manufacturer": {
+              "value": "Mock CPU Manufacturer",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "max_clock_mhz": {
+              "value": 4200,
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "min_clock_mhz": {
+              "value": 800,
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "model": {
+              "value": "Mock CPU Model",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "socket": {
+              "value": "CPU1",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "thread_count": {
+              "value": 16,
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "thread_enabled": {
+              "value": 16,
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "threads": {
+              "value": 2,
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            }
+          }
+        ],
+        "max_clock_mhz": {
+          "value": 4200,
+          "unit": "",
+          "source": "mock",
+          "status": "ok",
+          "detail": ""
+        },
+        "min_clock_mhz": {
+          "value": 800,
+          "unit": "",
+          "source": "mock",
+          "status": "ok",
+          "detail": ""
+        },
+        "model": {
+          "value": "Mock CPU Model",
+          "unit": "",
+          "source": "mock",
+          "status": "ok",
+          "detail": ""
+        },
+        "sockets": {
+          "value": 2,
+          "unit": "",
+          "source": "mock",
+          "status": "ok",
+          "detail": ""
+        },
+        "threads": {
+          "value": 2,
+          "unit": "",
+          "source": "mock",
+          "status": "ok",
+          "detail": ""
+        },
+        "total_cores": {
+          "value": 16,
+          "unit": "",
+          "source": "mock",
+          "status": "ok",
+          "detail": ""
+        },
+        "total_threads": {
+          "value": 32,
+          "unit": "",
+          "source": "mock",
+          "status": "ok",
+          "detail": ""
+        }
+      },
+      "warnings": null
+    },
+    "disk": {
+      "status": "ok",
+      "data": {
+        "disks": [
+          {
+            "capacity": {
+              "value": 256060514304,
+              "unit": "B",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "firmware": {
+              "value": "01A2",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "interface": {
+              "value": "sata",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "model": {
+              "value": "SSD",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "name": {
+              "value": "sda",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "power_on_hours": {
+              "value": 1198,
+              "unit": "h",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "serial": {
+              "value": "S7HUNJOX10201103737#",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "temperature": {
+              "value": 32,
+              "unit": "C",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            }
+          }
+        ]
+      },
+      "warnings": null
+    },
+    "gpu": {
+      "status": "ok",
+      "data": {
+        "gpus": [
+          {
+            "architecture": {
+              "value": "Blackwell",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "current_power_limit": {
+              "value": "250.00 W",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "ecc_aggregate_dram_correctable": {
+              "value": "0",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "ecc_aggregate_dram_uncorrectable": {
+              "value": "0",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "ecc_aggregate_sram_correctable": {
+              "value": "0",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "ecc_aggregate_sram_sources_l2": {
+              "value": "0",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "ecc_aggregate_sram_sources_microcontroller": {
+              "value": "0",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "ecc_aggregate_sram_sources_other": {
+              "value": "0",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "ecc_aggregate_sram_sources_pcie": {
+              "value": "0",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "ecc_aggregate_sram_sources_sm": {
+              "value": "0",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "ecc_aggregate_sram_threshold_exceeded": {
+              "value": "No",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "ecc_aggregate_sram_uncorrectable_parity": {
+              "value": "0",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "ecc_aggregate_sram_uncorrectable_sec_ded": {
+              "value": "0",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "ecc_channel_repair_pending": {
+              "value": "No",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "ecc_mode_current": {
+              "value": "Enabled",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "ecc_mode_pending": {
+              "value": "Enabled",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "ecc_status": {
+              "value": "Enabled",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "ecc_tpc_repair_pending": {
+              "value": "No",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "ecc_unrepairable_memory": {
+              "value": "No",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "ecc_volatile_dram_correctable": {
+              "value": "0",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "ecc_volatile_dram_uncorrectable": {
+              "value": "0",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "ecc_volatile_sram_correctable": {
+              "value": "0",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "ecc_volatile_sram_uncorrectable_parity": {
+              "value": "0",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "ecc_volatile_sram_uncorrectable_sec_ded": {
+              "value": "0",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "image_version": {
+              "value": "G005.0000.98.01",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "index": {
+              "value": 0,
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "memory": {
+              "value": "16311 MiB",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "model": {
+              "value": "Mock GPU Model",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "pci_bus_id": {
+              "value": "00000000:01:00.0",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "pcie_gen_current": {
+              "value": "4",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "pcie_gen_max": {
+              "value": "4",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "pcie_info": {
+              "value": "Gen 4, Width 16x",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "pcie_link_width_current": {
+              "value": "16x",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "pcie_link_width_max": {
+              "value": "16x",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "power": {
+              "value": "21.81 W",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "serial": {
+              "value": "MOCK-SERIAL-0",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "temperature": {
+              "value": "30.78",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "vbios_version": {
+              "value": "98.06.4E.40.88",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            }
+          }
+        ],
+        "nvlink_status": {
+          "value": "GPU 00000000:01:00.0\n\t Link 0: 26.562 GB/s\n\t Link 1: 26.562 GB/s",
+          "unit": "",
+          "source": "mock",
+          "status": "ok",
+          "detail": ""
+        },
+        "nvlink_topology": {
+          "value": "\tGPU0\tCPU Affinity\tNUMA Affinity\tGPU NUMA ID\nGPU0\t X \t0-31\t0\tN/A\n\nLegend:\n\n  X    = Self\n  SYS  = Connection traversing PCIe as well as the SMP interconnect between NUMA nodes\n  PHB  = Connection traversing PCIe as well as a PCIe Host Bridge (typically the CPU)\n  PIX  = Connection traversing at most a single PCIe bridge\n  NV#  = Connection traversing a bonded set of # NVLinks",
+          "unit": "",
+          "source": "mock",
+          "status": "ok",
+          "detail": ""
+        },
+        "p2p_nvlink": {
+          "value": "\tGPU0\nGPU0\t X \n\nLegend:\n  X    = Self",
+          "unit": "",
+          "source": "mock",
+          "status": "ok",
+          "detail": ""
+        },
+        "p2p_pcie": {
+          "value": "\tGPU0\nGPU0\t X \n\nLegend:\n  X    = Self",
+          "unit": "",
+          "source": "mock",
+          "status": "ok",
+          "detail": ""
+        }
+      },
+      "warnings": null
+    },
+    "memory": {
+      "status": "ok",
+      "data": {
+        "dimms": [
+          {
+            "configured_speed": {
+              "value": "5600 MT/s",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "locator": {
+              "value": "DIMMA2",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "manufacturer": {
+              "value": "Unknown",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "part_number": {
+              "value": "VAM5UH64C32DG-CVARWM",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "serial": {
+              "value": "00000112",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "size": {
+              "value": "48",
+              "unit": "GB",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "speed": {
+              "value": "5600 MT/s",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "type": {
+              "value": "DDR5",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            }
+          },
+          {
+            "configured_speed": {
+              "value": null,
+              "unit": "",
+              "source": "mock",
+              "status": "unknown",
+              "detail": "未安装"
+            },
+            "locator": {
+              "value": "DIMMB1",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "manufacturer": {
+              "value": null,
+              "unit": "",
+              "source": "mock",
+              "status": "unknown",
+              "detail": "未安装"
+            },
+            "part_number": {
+              "value": null,
+              "unit": "",
+              "source": "mock",
+              "status": "unknown",
+              "detail": "未安装"
+            },
+            "serial": {
+              "value": null,
+              "unit": "",
+              "source": "mock",
+              "status": "unknown",
+              "detail": "未安装"
+            },
+            "size": {
+              "value": null,
+              "unit": "",
+              "source": "mock",
+              "status": "unknown",
+              "detail": "未安装"
+            },
+            "speed": {
+              "value": null,
+              "unit": "",
+              "source": "mock",
+              "status": "unknown",
+              "detail": "未安装"
+            },
+            "type": {
+              "value": null,
+              "unit": "",
+              "source": "mock",
+              "status": "unknown",
+              "detail": "未安装"
+            }
+          }
+        ],
+        "total_capacity": {
+          "value": 48,
+          "unit": "GB",
+          "source": "mock",
+          "status": "ok",
+          "detail": ""
+        },
+        "total_modules": {
+          "value": 1,
+          "unit": "",
+          "source": "mock",
+          "status": "ok",
+          "detail": ""
+        }
+      },
+      "warnings": null
+    },
+    "network": {
+      "status": "ok",
+      "data": {
+        "cx_cards": [
+          {
+            "base_guid": {
+              "value": "0c42a10300d7e4b8",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "base_mac": {
+              "value": "0c42a103d7e4",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "description": {
+              "value": "ConnectX-7 adapter card",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "device_type": {
+              "value": "ConnectX-7",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "firmware_version": {
+              "value": "28.42.1000",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "part_number": {
+              "value": "MCX75310AAS-NEAT",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "pci_address": {
+              "value": "0000:01:00.0",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "pci_device_name": {
+              "value": "/dev/mst/mt4129_pciconf0",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "pci_functions": {
+              "value": "0000:01:00.0",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "psid": {
+              "value": "MT_0000000019",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "pxe_version": {
+              "value": "3.6.0600",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "revision": {
+              "value": "R1",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "serial_number": {
+              "value": "SN-CARD1",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "uefi_version": {
+              "value": "14.22.0000",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "vpd_part_number": {
+              "value": "MCX75310AAS-NEAT",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            }
+          }
+        ],
+        "cx_count": {
+          "value": 1,
+          "unit": "",
+          "source": "mock",
+          "status": "ok",
+          "detail": ""
+        },
+        "cx_function_count": {
+          "value": 1,
+          "unit": "",
+          "source": "mock",
+          "status": "ok",
+          "detail": ""
+        },
+        "pci_nics": [
+          {
+            "device_class": {
+              "value": "Ethernet controller",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "device_id": {
+              "value": "1021",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "interface": {
+              "value": "enp6s0",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "model": {
+              "value": "MT2910 Family [ConnectX-7]",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "pci_address": {
+              "value": "0000:01:00.0",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "pcie_link_cap": {
+              "value": "Speed 8GT/s, Width x4",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "pcie_link_sta": {
+              "value": "Speed 8GT/s, Width x1 (downgraded)",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "permanent_mac": {
+              "value": "48:5f:08:4d:1f:0d",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "rdma_device": {
+              "value": "mlx5_0",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "revision": {
+              "value": "R1",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "serial_number": {
+              "value": "SN-CARD1",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "vendor": {
+              "value": "Mellanox Technologies",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "vendor_id": {
+              "value": "15b3",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "vpd_part_number": {
+              "value": "MCX75310AAS-NEAT",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            }
+          },
+          {
+            "device_class": {
+              "value": "Ethernet controller",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "device_id": {
+              "value": "07b1",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "interface": {
+              "value": null,
+              "unit": "",
+              "source": "mock",
+              "status": "unknown",
+              "detail": "mock 无此信息"
+            },
+            "model": {
+              "value": "AQC107 NBase-T/IEEE 802.3bz Ethernet Controller [AQtion]",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "pci_address": {
+              "value": "0000:06:00.0",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "pcie_link_cap": {
+              "value": "Speed 8GT/s, Width x4",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "pcie_link_sta": {
+              "value": "Speed 8GT/s, Width x1",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "permanent_mac": {
+              "value": null,
+              "unit": "",
+              "source": "mock",
+              "status": "unknown",
+              "detail": "mock 无此信息"
+            },
+            "rdma_device": {
+              "value": null,
+              "unit": "",
+              "source": "mock",
+              "status": "unknown",
+              "detail": "mock 无此信息"
+            },
+            "revision": {
+              "value": null,
+              "unit": "",
+              "source": "mock",
+              "status": "unknown",
+              "detail": "mock 无此信息"
+            },
+            "serial_number": {
+              "value": null,
+              "unit": "",
+              "source": "mock",
+              "status": "unknown",
+              "detail": "mock 无此信息"
+            },
+            "vendor": {
+              "value": "Aquantia Corp.",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "vendor_id": {
+              "value": "1d6a",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "vpd_part_number": {
+              "value": null,
+              "unit": "",
+              "source": "mock",
+              "status": "unknown",
+              "detail": "mock 无此信息"
+            }
+          }
+        ],
+        "port_configs": [
+          {
+            "link_type_p1": {
+              "value": "IB(1)",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "link_type_p2": {
+              "value": "ETH(2)",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "pci_address": {
+              "value": "0000:01:00.0",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            }
+          }
+        ],
+        "rdma_devices": [
+          {
+            "node_guid": {
+              "value": "0x0c42a10300d7e4b8",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "port_count": {
+              "value": 2,
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "rdma_device": {
+              "value": "mlx5_0",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            }
+          }
+        ],
+        "rdma_ports": [
+          {
+            "link_layer": {
+              "value": "Ethernet",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "physical_state": {
+              "value": "LinkUp",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "port": {
+              "value": "1",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "port_guid": {
+              "value": "0x0c42a10300d7e4b8",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "rdma_device": {
+              "value": "mlx5_0",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "speed": {
+              "value": "400G",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "state": {
+              "value": "Active",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "width": {
+              "value": "4x",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            }
+          },
+          {
+            "link_layer": {
+              "value": "Ethernet",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "physical_state": {
+              "value": "Polling",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "port": {
+              "value": "2",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "port_guid": {
+              "value": "0x0c42a10300d7e4b9",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "rdma_device": {
+              "value": "mlx5_0",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "speed": {
+              "value": "200G",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "state": {
+              "value": "Down",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "width": {
+              "value": "2x",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            }
+          }
+        ]
+      },
+      "warnings": null
+    },
+    "oem": {
+      "status": "ok",
+      "data": {
+        "bios_release_date": {
+          "value": "2026-01-01",
+          "unit": "",
+          "source": "mock",
+          "status": "ok",
+          "detail": ""
+        },
+        "bios_vendor": {
+          "value": "Mock BIOS Vendor",
+          "unit": "",
+          "source": "mock",
+          "status": "ok",
+          "detail": ""
+        },
+        "bios_version": {
+          "value": "1.0",
+          "unit": "",
+          "source": "mock",
+          "status": "ok",
+          "detail": ""
+        },
+        "board_model": {
+          "value": "MOCK-BOARD",
+          "unit": "",
+          "source": "mock",
+          "status": "ok",
+          "detail": ""
+        },
+        "board_serial": {
+          "value": "MOCK-BOARD-SERIAL",
+          "unit": "",
+          "source": "mock",
+          "status": "ok",
+          "detail": ""
+        },
+        "board_version": {
+          "value": "1.0",
+          "unit": "",
+          "source": "mock",
+          "status": "ok",
+          "detail": ""
+        },
+        "serial": {
+          "value": "MOCK-SERIAL",
+          "unit": "",
+          "source": "mock",
+          "status": "ok",
+          "detail": ""
+        },
+        "server_name": {
+          "value": "MOCK-SERVER",
+          "unit": "",
+          "source": "mock",
+          "status": "ok",
+          "detail": ""
+        },
+        "server_vendor": {
+          "value": "Mock Vendor",
+          "unit": "",
+          "source": "mock",
+          "status": "ok",
+          "detail": ""
+        },
+        "server_version": {
+          "value": "1.0",
+          "unit": "",
+          "source": "mock",
+          "status": "ok",
+          "detail": ""
+        }
+      },
+      "warnings": null
+    },
+    "psu": {
+      "status": "ok",
+      "data": {
+        "psus": [
+          {
+            "hot_replaceable": {
+              "value": "Yes",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "location": {
+              "value": "PSU1",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "manufacturer": {
+              "value": "Great Wall",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "max_power_capacity": {
+              "value": "2700 W",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "name": {
+              "value": "CRPS2700D2",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "plugged": {
+              "value": "Yes",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "revision": {
+              "value": "1",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "serial_number": {
+              "value": "Q0Q84073518",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "status": {
+              "value": "Present, OK",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "type": {
+              "value": "Switching",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            }
+          },
+          {
+            "hot_replaceable": {
+              "value": "Yes",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "location": {
+              "value": "PSU2",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "manufacturer": {
+              "value": "Great Wall",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "max_power_capacity": {
+              "value": "2700 W",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "name": {
+              "value": "CRPS2700D2",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "plugged": {
+              "value": "Yes",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "revision": {
+              "value": "1",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "serial_number": {
+              "value": "Q0Q84073524",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "status": {
+              "value": "Present, OK",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "type": {
+              "value": "Switching",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            }
+          },
+          {
+            "hot_replaceable": {
+              "value": "Yes",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "location": {
+              "value": "PSU3",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "manufacturer": {
+              "value": "Great Wall",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "max_power_capacity": {
+              "value": "2700 W",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "name": {
+              "value": "CRPS2700D2",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "plugged": {
+              "value": "Yes",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "revision": {
+              "value": "1",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "serial_number": {
+              "value": "Q0Q84073523",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "status": {
+              "value": "Present, OK",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "type": {
+              "value": "Switching",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            }
+          },
+          {
+            "hot_replaceable": {
+              "value": "Yes",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "location": {
+              "value": "PSU4",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "manufacturer": {
+              "value": "Great Wall",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "max_power_capacity": {
+              "value": "2700 W",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "name": {
+              "value": "CRPS2700D2",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "plugged": {
+              "value": "Yes",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "revision": {
+              "value": "1",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "serial_number": {
+              "value": "Q0Q84073521",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "status": {
+              "value": "Present, OK",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "type": {
+              "value": "Switching",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            }
+          }
+        ]
+      },
+      "warnings": null
+    },
+    "raid": {
+      "status": "ok",
+      "data": {
+        "controller_model": {
+          "value": "Mock MegaRAID SAS 9361-8i",
+          "unit": "",
+          "source": "mock",
+          "status": "ok",
+          "detail": ""
+        },
+        "controller_status": {
+          "value": "Optimal",
+          "unit": "",
+          "source": "mock",
+          "status": "ok",
+          "detail": ""
+        },
+        "firmware_package_build": {
+          "value": "24.12.0-0017",
+          "unit": "",
+          "source": "mock",
+          "status": "ok",
+          "detail": ""
+        },
+        "firmware_version": {
+          "value": "4.680.00-8446",
+          "unit": "",
+          "source": "mock",
+          "status": "ok",
+          "detail": ""
+        },
+        "logical_drives": [
+          {
+            "name": {
+              "value": "VD0",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "raid_level": {
+              "value": "RAID1",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "size": {
+              "value": "558.912 GB",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "state": {
+              "value": "Optl",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "vd_id": {
+              "value": "0/0",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            }
+          }
+        ],
+        "physical_drives": [
+          {
+            "model": {
+              "value": "WD6003FFBX-68K9LN0",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "size": {
+              "value": "558.912 GB",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "slot": {
+              "value": "8:0",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "state": {
+              "value": "Onln",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            }
+          },
+          {
+            "model": {
+              "value": "WD6003FFBX-68K9LN0",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "size": {
+              "value": "558.912 GB",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "slot": {
+              "value": "8:1",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "state": {
+              "value": "Onln",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            }
+          }
+        ],
+        "raid_level": {
+          "value": "RAID1",
+          "unit": "",
+          "source": "mock",
+          "status": "ok",
+          "detail": ""
+        },
+        "serial_number": {
+          "value": "SK01234567",
+          "unit": "",
+          "source": "mock",
+          "status": "ok",
+          "detail": ""
+        }
+      },
+      "warnings": null
+    }
+  }
+}

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -118,7 +119,7 @@ func TestCollectAllFlagAndSecondRunSequence(t *testing.T) {
 
 func TestCollectRejectsConflictingModuleFlags(t *testing.T) {
 	rt := testRuntime(t)
-	code, _ := runWithRuntime(rt, "collect", "--mock", "--cpu", "--memory", "--machine-id", "node-conflict")
+	code, _ := runWithRuntime(rt, "collect", "--mock", "--all", "--cpu", "--machine-id", "node-conflict")
 	if code != contract.ExitError {
 		t.Errorf("collect 冲突 flag exit = %d, want %d", code, contract.ExitError)
 	}
@@ -137,6 +138,29 @@ func TestCollectJSONOutputsReport(t *testing.T) {
 	}
 	if !strings.Contains(out, `"schema_version"`) || !strings.Contains(out, `"gpu"`) {
 		t.Errorf("collect --json 未输出报告 JSON:\n%s", out)
+	}
+}
+
+func TestCollectRunDir(t *testing.T) {
+	rt := testRuntime(t)
+	code, out := runWithRuntime(rt, "collect", "--mock", "--json", "--gpu", "--machine-id", "node-rundir")
+	if code != contract.ExitOK {
+		t.Fatalf("collect --json exit = %d; output:\n%s", code, out)
+	}
+	var got contract.Report
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatalf("collect --json 输出不是合法 Report JSON: %v\n%s", err, out)
+	}
+	if got.RunDir != "001" {
+		t.Errorf("--json 输出 RunDir = %q, want %q", got.RunDir, "001")
+	}
+	reportPath := filepath.Join(rt.Store.Root(), "delivery", "node-rundir", "001", "collect-1", "report.json")
+	var onDisk contract.Report
+	if err := delivery.ReadJSON(reportPath, &onDisk); err != nil {
+		t.Fatalf("读取 collect-1/report.json 失败: %v", err)
+	}
+	if onDisk.RunDir != "001" {
+		t.Errorf("report.json RunDir = %q, want %q", onDisk.RunDir, "001")
 	}
 }
 

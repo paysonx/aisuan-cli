@@ -23,6 +23,7 @@ import (
 	"aisuan/internal/contract"
 	"aisuan/internal/delivery"
 	"aisuan/internal/flow"
+	"aisuan/internal/machineid"
 )
 
 // DefaultRoot 是状态与交付产物的默认根目录（与 CLI / task.Store 约定一致）。
@@ -43,11 +44,7 @@ func (c Config) normalized() Config {
 		c.Root = DefaultRoot
 	}
 	if c.MachineID == "" {
-		if h, err := os.Hostname(); err == nil && h != "" {
-			c.MachineID = h
-		} else {
-			c.MachineID = "unknown"
-		}
+		c.MachineID = machineid.Resolve().ID
 	}
 	if c.RunID == "" {
 		// 默认跟随最近一次交付运行目录（delivery.LatestRun），保持与 CLI 一致。

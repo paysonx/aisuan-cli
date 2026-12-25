@@ -1,0 +1,18 @@
+?   	aisuan/cmd/aisuan	[no test files]
+?   	aisuan/cmd/aisuan-gf	[no test files]
+?   	aisuan/cmd/aisuan-server	[no test files]
+ok  	aisuan/internal/checktools	0.001s
+ok  	aisuan/internal/cli	3.245s
+ok  	aisuan/internal/collector	0.005s
+ok  	aisuan/internal/contract	0.001s
+ok  	aisuan/internal/delivery	0.021s
+ok  	aisuan/internal/flow	0.015s
+ok  	aisuan/internal/gfserver	10.807s
+ok  	aisuan/internal/machineid	0.002s
+ok  	aisuan/internal/pdf	0.115s
+ok  	aisuan/internal/report	0.002s
+ok  	aisuan/internal/server	2.019s
+ok  	aisuan/internal/stress	0.009s
+ok  	aisuan/internal/task	1.800s
+ok  	aisuan/internal/tui	0.726s
+ok  	aisuan/internal/webui	0.004s

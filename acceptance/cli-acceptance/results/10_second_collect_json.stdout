@@ -1,0 +1,267 @@
+{
+  "schema_version": "1.0",
+  "machine_id": "cli-accept-demo",
+  "machine_id_source": "flag:--machine-id",
+  "run_dir": "/var/lib/aisuan/delivery/cli-accept-demo/001",
+  "collect1_report": "/var/lib/aisuan/delivery/cli-accept-demo/001/collect-1/report.json",
+  "collect2_report": "/var/lib/aisuan/delivery/cli-accept-demo/001/collect-2/report.json",
+  "mode": "real",
+  "mock": false,
+  "rows": [
+    {
+      "field": "gpus[0].architecture",
+      "first": "Blackwell",
+      "second": "Blackwell",
+      "diff": false
+    },
+    {
+      "field": "gpus[0].current_power_limit",
+      "first": "250.00 W",
+      "second": "180.00 W",
+      "diff": true
+    },
+    {
+      "field": "gpus[0].ecc_aggregate_dram_correctable",
+      "first": "0",
+      "second": "N/A",
+      "diff": true
+    },
+    {
+      "field": "gpus[0].ecc_aggregate_dram_uncorrectable",
+      "first": "0",
+      "second": "N/A",
+      "diff": true
+    },
+    {
+      "field": "gpus[0].ecc_aggregate_sram_correctable",
+      "first": "0",
+      "second": "N/A",
+      "diff": true
+    },
+    {
+      "field": "gpus[0].ecc_aggregate_sram_sources_l2",
+      "first": "0",
+      "second": "N/A",
+      "diff": true
+    },
+    {
+      "field": "gpus[0].ecc_aggregate_sram_sources_microcontroller",
+      "first": "0",
+      "second": "N/A",
+      "diff": true
+    },
+    {
+      "field": "gpus[0].ecc_aggregate_sram_sources_other",
+      "first": "0",
+      "second": "N/A",
+      "diff": true
+    },
+    {
+      "field": "gpus[0].ecc_aggregate_sram_sources_pcie",
+      "first": "0",
+      "second": "N/A",
+      "diff": true
+    },
+    {
+      "field": "gpus[0].ecc_aggregate_sram_sources_sm",
+      "first": "0",
+      "second": "N/A",
+      "diff": true
+    },
+    {
+      "field": "gpus[0].ecc_aggregate_sram_threshold_exceeded",
+      "first": "No",
+      "second": "N/A",
+      "diff": true
+    },
+    {
+      "field": "gpus[0].ecc_aggregate_sram_uncorrectable_parity",
+      "first": "0",
+      "second": "N/A",
+      "diff": true
+    },
+    {
+      "field": "gpus[0].ecc_aggregate_sram_uncorrectable_sec_ded",
+      "first": "0",
+      "second": "N/A",
+      "diff": true
+    },
+    {
+      "field": "gpus[0].ecc_channel_repair_pending",
+      "first": "No",
+      "second": "No",
+      "diff": false
+    },
+    {
+      "field": "gpus[0].ecc_mode_current",
+      "first": "Enabled",
+      "second": "N/A",
+      "diff": true
+    },
+    {
+      "field": "gpus[0].ecc_mode_pending",
+      "first": "Enabled",
+      "second": "N/A",
+      "diff": true
+    },
+    {
+      "field": "gpus[0].ecc_status",
+      "first": "Enabled",
+      "second": "N/A",
+      "diff": true
+    },
+    {
+      "field": "gpus[0].ecc_tpc_repair_pending",
+      "first": "No",
+      "second": "No",
+      "diff": false
+    },
+    {
+      "field": "gpus[0].ecc_unrepairable_memory",
+      "first": "No",
+      "second": "N/A",
+      "diff": true
+    },
+    {
+      "field": "gpus[0].ecc_volatile_dram_correctable",
+      "first": "0",
+      "second": "N/A",
+      "diff": true
+    },
+    {
+      "field": "gpus[0].ecc_volatile_dram_uncorrectable",
+      "first": "0",
+      "second": "N/A",
+      "diff": true
+    },
+    {
+      "field": "gpus[0].ecc_volatile_sram_correctable",
+      "first": "0",
+      "second": "N/A",
+      "diff": true
+    },
+    {
+      "field": "gpus[0].ecc_volatile_sram_uncorrectable_parity",
+      "first": "0",
+      "second": "N/A",
+      "diff": true
+    },
+    {
+      "field": "gpus[0].ecc_volatile_sram_uncorrectable_sec_ded",
+      "first": "0",
+      "second": "N/A",
+      "diff": true
+    },
+    {
+      "field": "gpus[0].image_version",
+      "first": "G005.0000.98.01",
+      "second": "G005.0000.98.01",
+      "diff": false
+    },
+    {
+      "field": "gpus[0].index",
+      "first": "0",
+      "second": "0",
+      "diff": false
+    },
+    {
+      "field": "gpus[0].memory",
+      "first": "16311 MiB",
+      "second": "16311 MiB",
+      "diff": false
+    },
+    {
+      "field": "gpus[0].model",
+      "first": "Mock GPU Model",
+      "second": "NVIDIA GeForce RTX 5060 Ti",
+      "diff": true
+    },
+    {
+      "field": "gpus[0].pci_bus_id",
+      "first": "00000000:01:00.0",
+      "second": "00000000:01:00.0",
+      "diff": false
+    },
+    {
+      "field": "gpus[0].pcie_gen_current",
+      "first": "4",
+      "second": "1",
+      "diff": true
+    },
+    {
+      "field": "gpus[0].pcie_gen_max",
+      "first": "4",
+      "second": "5",
+      "diff": true
+    },
+    {
+      "field": "gpus[0].pcie_info",
+      "first": "Gen 4, Width 16x",
+      "second": "Gen 1, Width 8x",
+      "diff": true
+    },
+    {
+      "field": "gpus[0].pcie_link_width_current",
+      "first": "16x",
+      "second": "8x",
+      "diff": true
+    },
+    {
+      "field": "gpus[0].pcie_link_width_max",
+      "first": "16x",
+      "second": "8x",
+      "diff": true
+    },
+    {
+      "field": "gpus[0].power",
+      "first": "21.81 W",
+      "second": "8.19 W",
+      "diff": true
+    },
+    {
+      "field": "gpus[0].serial",
+      "first": "MOCK-SERIAL-0",
+      "second": "0",
+      "diff": true
+    },
+    {
+      "field": "gpus[0].temperature",
+      "first": "30.78",
+      "second": "29.02",
+      "diff": true
+    },
+    {
+      "field": "gpus[0].vbios_version",
+      "first": "98.06.4E.40.88",
+      "second": "98.06.4E.40.88",
+      "diff": false
+    },
+    {
+      "field": "nvlink_status",
+      "first": "GPU 00000000:01:00.0\n\t Link 0: 26.562 GB/s\n\t Link 1: 26.562 GB/s",
+      "second": "(unsupported)",
+      "diff": true
+    },
+    {
+      "field": "nvlink_topology",
+      "first": "\tGPU0\tCPU Affinity\tNUMA Affinity\tGPU NUMA ID\nGPU0\t X \t0-31\t0\tN/A\n\nLegend:\n\n  X    = Self\n  SYS  = Connection traversing PCIe as well as the SMP interconnect between NUMA nodes\n  PHB  = Connection traversing PCIe as well as a PCIe Host Bridge (typically the CPU)\n  PIX  = Connection traversing at most a single PCIe bridge\n  NV#  = Connection traversing a bonded set of # NVLinks",
+      "second": "\u001b[4mGPU0\tCPU Affinity\tNUMA Affinity\tGPU NUMA ID\u001b[0m\nGPU0\t X \t0-31\t0\t\tN/A\n\nLegend:\n\n  X    = Self\n  SYS  = Connection traversing PCIe as well as the SMP interconnect between NUMA nodes (e.g., QPI/UPI)\n  NODE = Connection traversing PCIe as well as the interconnect between PCIe Host Bridges within a NUMA node\n  PHB  = Connection traversing PCIe as well as a PCIe Host Bridge (typically the CPU)\n  PXB  = Connection traversing multiple PCIe bridges (without traversing the PCIe Host Bridge)\n  PIX  = Connection traversing at most a single PCIe bridge\n  NV#  = Connection traversing a bonded set of # NVLinks",
+      "diff": true
+    },
+    {
+      "field": "p2p_nvlink",
+      "first": "\tGPU0\nGPU0\t X \n\nLegend:\n  X    = Self",
+      "second": "\u001b[4mGPU0\t\u001b[0m\n GPU0\tX\t\n\nLegend:\n\n  X    = Self\n  OK   = Status Ok\n  CNS  = Chipset not supported\n  GNS  = GPU not supported\n  TNS  = Topology not supported\n  NS   = Not supported\n  DR   = Disabled by regkey\n  U    = Unknown",
+      "diff": true
+    },
+    {
+      "field": "p2p_pcie",
+      "first": "\tGPU0\nGPU0\t X \n\nLegend:\n  X    = Self",
+      "second": "\u001b[4mGPU0\t\u001b[0m\n GPU0\tX\t\n\nLegend:\n\n  X    = Self\n  OK   = Status Ok\n  CNS  = Chipset not supported\n  GNS  = GPU not supported\n  TNS  = Topology not supported\n  NS   = Not supported\n  DR   = Disabled by regkey\n  U    = Unknown",
+      "diff": true
+    }
+  ],
+  "phase": "z2_collect",
+  "phase_status": "done",
+  "next_command": "aisuan second-collect 后再运行 aisuan review"
+}

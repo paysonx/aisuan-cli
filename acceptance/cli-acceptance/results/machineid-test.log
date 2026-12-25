@@ -1,0 +1,17 @@
+=== RUN   TestResolvePrefersProductSerial
+--- PASS: TestResolvePrefersProductSerial (0.00s)
+=== RUN   TestResolveSkipsPlaceholderProductSerial
+--- PASS: TestResolveSkipsPlaceholderProductSerial (0.00s)
+=== RUN   TestResolveFallsBackToDmidecodeWhenSysfsMissing
+--- PASS: TestResolveFallsBackToDmidecodeWhenSysfsMissing (0.00s)
+=== RUN   TestResolveUsesProductUUIDAfterSerials
+--- PASS: TestResolveUsesProductUUIDAfterSerials (0.00s)
+=== RUN   TestResolveFallsBackToHostnameThenUnknown
+--- PASS: TestResolveFallsBackToHostnameThenUnknown (0.00s)
+=== RUN   TestNormalizeFiltersPlaceholders
+--- PASS: TestNormalizeFiltersPlaceholders (0.00s)
+=== RUN   TestResolveReturnsNonEmptyOnCurrentHost
+    machineid_test.go:146: host machine-id="07E5910_P11B057522" source="sysfs:board_serial" product_serial="To be filled by O.E.M.\n"
+--- PASS: TestResolveReturnsNonEmptyOnCurrentHost (0.00s)
+PASS
+ok  	aisuan/internal/machineid	0.001s

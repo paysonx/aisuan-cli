@@ -1,0 +1,179 @@
+{
+  "schema_version": "1.0",
+  "mode": "mock",
+  "device": {
+    "identity": "aisuan 9d259af7-e00e-d318-a73a-345a606f1530",
+    "hostname": "aisuan",
+    "os": "Ubuntu 24.04.5 LTS",
+    "collected_at": "2026-12-24T17:37:15+08:00"
+  },
+  "toolchain": {
+    "dmidecode": {
+      "present": true,
+      "version": ""
+    },
+    "ip": {
+      "present": true,
+      "version": ""
+    },
+    "ipmitool": {
+      "present": true,
+      "version": ""
+    },
+    "lsblk": {
+      "present": true,
+      "version": ""
+    },
+    "lscpu": {
+      "present": true,
+      "version": ""
+    },
+    "lspci": {
+      "present": true,
+      "version": ""
+    },
+    "nvidia-smi": {
+      "present": true,
+      "version": ""
+    },
+    "smartctl": {
+      "present": true,
+      "version": ""
+    },
+    "storcli64": {
+      "present": true,
+      "version": ""
+    }
+  },
+  "modules": {
+    "gpu": {
+      "status": "ok",
+      "data": {
+        "gpus": [
+          {
+            "architecture": {
+              "value": "Blackwell",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "current_power_limit": {
+              "value": "250.00 W",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "ecc_status": {
+              "value": "Enabled",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "image_version": {
+              "value": "G005.0000.98.01",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "index": {
+              "value": 0,
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "memory": {
+              "value": "16311 MiB",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "model": {
+              "value": "Mock GPU Model",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "pci_bus_id": {
+              "value": "00000000:01:00.0",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "pcie_gen_current": {
+              "value": "4",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "pcie_gen_max": {
+              "value": "4",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "pcie_info": {
+              "value": "Gen 4, Width 16x",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "pcie_link_width_current": {
+              "value": "16x",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "pcie_link_width_max": {
+              "value": "16x",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "power": {
+              "value": "21.81 W",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "serial": {
+              "value": "MOCK-SERIAL-0",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "temperature": {
+              "value": "30.78",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            },
+            "vbios_version": {
+              "value": "98.06.4E.40.88",
+              "unit": "",
+              "source": "mock",
+              "status": "ok",
+              "detail": ""
+            }
+          }
+        ]
+      },
+      "warnings": null
+    }
+  }
+}

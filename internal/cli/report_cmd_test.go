@@ -15,6 +15,7 @@ import (
 	"aisuan/internal/contract"
 	"aisuan/internal/delivery"
 	"aisuan/internal/flow"
+	"aisuan/internal/pdf"
 )
 
 // reportSampleReport 构造一份包含真实模式、多模块与异常状态的采集报告。
@@ -205,7 +206,7 @@ func TestReportGeneratesArtifactsAndEvidencePackage(t *testing.T) {
 		t.Fatalf("SaveState error = %v", err)
 	}
 
-	// collect-2：real 模式且 GPU 温度变化，应产生差异标注。
+	// collect-2：real 模式且 GPU 温度变化，应展示压测后硬件快照。
 	second := reportSampleReport()
 	gpu := second.Modules["gpu"]
 	gpu.Data["gpus"] = []contract.Record{
@@ -285,8 +286,8 @@ func TestReportGeneratesArtifactsAndEvidencePackage(t *testing.T) {
 	for _, a := range ev.Anomalies {
 		levels[a.Module] = a.Level
 	}
-	if levels["bmc"] != "error" {
-		t.Errorf("bmc missing 应归集为 error 异常: %+v", ev.Anomalies)
+	if levels["bmc"] != "warning" {
+		t.Errorf("bmc missing 不应归集为 error 异常，应为 warning: %+v", ev.Anomalies)
 	}
 	if levels["disk"] != "warning" {
 		t.Errorf("disk partial 应归集为 warning 异常: %+v", ev.Anomalies)
@@ -364,12 +365,15 @@ func TestReportHandlesOptionalArtifactsAndMockSecondCollect(t *testing.T) {
 		t.Fatalf("写 collect-2 mock 失败: %v", err)
 	}
 
-	rows, note, err := reportCompareRuns(run, reportSampleReport())
+	before, after, err := reportCompareRuns(run, reportSampleReport())
 	if err != nil {
 		t.Fatalf("reportCompareRuns error = %v", err)
 	}
-	if len(rows) != 0 || !strings.Contains(note, "mock") || !strings.Contains(note, "忽略") {
-		t.Fatalf("mock 的 collect-2 不应参与对比: rows=%v note=%q", rows, note)
+	if len(before.Rows) != 1 || !strings.Contains(before.Headers[0], "GPU") {
+		t.Fatalf("压测前快照应有 1 行 GPU 数据: %+v", before)
+	}
+	if len(after.Rows) != 0 || !strings.Contains(after.Note, "mock") || !strings.Contains(after.Note, "忽略") {
+		t.Fatalf("mock 的 collect-2 不应生成压测后快照: rows=%v note=%q", after.Rows, after.Note)
 	}
 
 	code, out := runWithRuntime(rt, "--machine-id", id, "report")
@@ -551,7 +555,7 @@ func TestBuildReportInputFormatsTimesAndReviewer(t *testing.T) {
 		},
 	}
 	now := time.Date(2026, 12, 22, 19, 0, 0, 0, time.UTC)
-	in := buildReportInput(rep, state, &contract.ConfigSheet{}, nil, nil, reportStressArtifacts{}, nil, "", now)
+	in := buildReportInput(rep, state, &contract.ConfigSheet{}, nil, nil, reportStressArtifacts{}, pdf.HardwareSnapshot{}, pdf.HardwareSnapshot{}, now)
 	if in.Device.CollectedAt != "2026年12月22日 10:00:00" {
 		t.Errorf("CollectedAt = %q", in.Device.CollectedAt)
 	}
@@ -628,5 +632,94 @@ func TestReportRunFlagSelectsHistoricalRun(t *testing.T) {
 	}
 	if !strings.Contains(out, "定位指定运行目录失败") || !strings.Contains(out, "999") {
 		t.Errorf("错误信息应包含定位失败与编号:\n%s", out)
+	}
+}
+
+func TestReportCompareRunsBuildsTwoChineseSnapshotTables(t *testing.T) {
+	rt := testRuntime(t)
+	id := "node-report-snapshots"
+	run, err := delivery.NewRunDir(rt.Store.Root(), id)
+	if err != nil {
+		t.Fatalf("NewRunDir error = %v", err)
+	}
+	newReport := func(temp, power string) *contract.Report {
+		rep := reportSampleReport()
+		gpu := rep.Modules["gpu"]
+		// 拓扑/互联原始多行字段不属于第四章主要 GPU 硬件快照。
+		gpu.Data["nvlink_topology"] = contract.NewMeasurement("\x1b[4mGPU0\tX\x1b[0m", "", "nvidia-smi", contract.StatusOK, "")
+		gpu.Data["p2p_pcie"] = contract.NewMeasurement("\x1b[4mGPU0\tX\x1b[0m", "", "nvidia-smi", contract.StatusOK, "")
+		gpu.Data["gpus"] = []contract.Record{
+			{
+				"index":                   contract.NewMeasurement(0, "", "nvidia-smi", contract.StatusOK, ""),
+				"pci_bus_id":              contract.NewMeasurement("00000000:01:00.0", "", "nvidia-smi", contract.StatusOK, ""),
+				"model":                   contract.NewMeasurement("\x1b[1mNVIDIA H100 80GB\x1b[0m", "", "nvidia-smi", contract.StatusOK, ""),
+				"architecture":            contract.NewMeasurement("Hopper", "", "nvidia-smi", contract.StatusOK, ""),
+				"memory":                  contract.NewMeasurement("81559 MiB", "", "nvidia-smi", contract.StatusOK, ""),
+				"serial":                  contract.NewMeasurement("GPU-SN-1", "", "nvidia-smi", contract.StatusOK, ""),
+				"pcie_gen_current":        contract.NewMeasurement(5, "", "nvidia-smi", contract.StatusOK, ""),
+				"pcie_link_width_current": contract.NewMeasurement("16x", "", "nvidia-smi", contract.StatusOK, ""),
+				"temperature":             contract.NewMeasurement(temp, "C", "nvidia-smi", contract.StatusOK, ""),
+				"power":                   contract.NewMeasurement(power, "W", "nvidia-smi", contract.StatusOK, ""),
+				"current_power_limit":     contract.NewMeasurement("700", "W", "nvidia-smi", contract.StatusOK, ""),
+				"vbios_version":           contract.NewMeasurement("96.00.61.00.01", "", "nvidia-smi", contract.StatusOK, ""),
+				"ecc_mode_current":        contract.NewMeasurement("N/A", "", "nvidia-smi", contract.StatusOK, ""),
+			},
+		}
+		return rep
+	}
+	first := newReport("35", "120.5")
+	second := newReport("41", "9.2")
+	if err := delivery.WriteJSON(filepath.Join(delivery.CollectDir(run, delivery.StageCollect2), "report.json"), second); err != nil {
+		t.Fatalf("写 collect-2/report.json 失败: %v", err)
+	}
+
+	before, after, err := reportCompareRuns(run, first)
+	if err != nil {
+		t.Fatalf("reportCompareRuns error = %v", err)
+	}
+	if before.Title != "表 4-1 压测前硬件快照（首次采集 collect-1）" || after.Title != "表 4-2 压测后硬件快照（二次采集 collect-2）" {
+		t.Fatalf("快照表题异常: before=%q after=%q", before.Title, after.Title)
+	}
+	wantHeaders := []string{"GPU", "总线地址", "型号", "架构", "显存", "序列号", "PCIe 链路", "温度 摄氏度", "功耗", "功耗上限", "VBIOS 版本"}
+	for _, snap := range []pdf.HardwareSnapshot{before, after} {
+		if len(snap.Headers) != len(wantHeaders) {
+			t.Fatalf("快照表头数量 = %d，期望 %d: %v", len(snap.Headers), len(wantHeaders), snap.Headers)
+		}
+		for i := range wantHeaders {
+			if snap.Headers[i] != wantHeaders[i] {
+				t.Fatalf("快照表头[%d] = %q，期望 %q", i, snap.Headers[i], wantHeaders[i])
+			}
+		}
+		if len(snap.Rows) != 1 || len(snap.Rows[0]) != len(wantHeaders) {
+			t.Fatalf("快照应有一行 GPU 且列数与表头一致: %+v", snap.Rows)
+		}
+		joined := strings.Join(snap.Headers, "|") + "|" + strings.Join(snap.Rows[0], "|") + "|" + snap.Note
+		for _, forbidden := range []string{"gpus[0]", "temperature", "current_power_limit", "nvlink_topology", "p2p_pcie", "\x1b"} {
+			if strings.Contains(joined, forbidden) {
+				t.Errorf("快照不应含原始键名/拓扑原始输出/ANSI %q: %q", forbidden, joined)
+			}
+		}
+	}
+	wantBeforeRow := []string{"0", "01:00.0", "NVIDIA H100 80GB", "Hopper", "81559 MiB", "GPU-SN-1", "Gen 5 x16", "35", "120.5 W", "700 W", "96.00.61.00.01"}
+	wantAfterRow := []string{"0", "01:00.0", "NVIDIA H100 80GB", "Hopper", "81559 MiB", "GPU-SN-1", "Gen 5 x16", "41", "9.2 W", "700 W", "96.00.61.00.01"}
+	for i := range wantBeforeRow {
+		if before.Rows[0][i] != wantBeforeRow[i] {
+			t.Errorf("压测前快照[%d] = %q，期望 %q", i, before.Rows[0][i], wantBeforeRow[i])
+		}
+		if after.Rows[0][i] != wantAfterRow[i] {
+			t.Errorf("压测后快照[%d] = %q，期望 %q", i, after.Rows[0][i], wantAfterRow[i])
+		}
+	}
+	if strings.Contains(before.Note, "差异") || strings.Contains(after.Note, "差异") {
+		t.Errorf("快照说明不应再包含差异对照: before=%q after=%q", before.Note, after.Note)
+	}
+
+	// 二次采集尚未执行时：压测前快照照常展示，压测后只给中文说明。
+	noSecondBefore, noSecondAfter, err := reportCompareRuns(t.TempDir(), first)
+	if err != nil {
+		t.Fatalf("无 collect-2 时 reportCompareRuns error = %v", err)
+	}
+	if len(noSecondBefore.Rows) != 1 || len(noSecondAfter.Rows) != 0 || !strings.Contains(noSecondAfter.Note, "未找到 collect-2/report.json") {
+		t.Errorf("无 collect-2 时应仅展示压测前快照: beforeRows=%d after=%+v", len(noSecondBefore.Rows), noSecondAfter)
 	}
 }

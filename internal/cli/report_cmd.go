@@ -19,6 +19,7 @@ import (
 	"aisuan/internal/flow"
 	"aisuan/internal/pdf"
 	"aisuan/internal/report"
+	"aisuan/internal/task"
 )
 
 // newReportCmd 构建 `aisuan report` 子命令：Z6 生成实测配置单、六章 PDF、证据包清单并打包。
@@ -29,7 +30,11 @@ func newReportCmd(out io.Writer, opts *rootOpts, rt *runtime) *cobra.Command {
 		Short: "生成正式交付报告：配置单、六章 PDF 与证据包",
 		Long: "读取指定运行目录（--run，默认最近一次运行）的 collect-1/report.json（仅接受 real 模式采集报告，拒绝 mock），\n" +
 			"按规则表提取实测配置单 config-sheet.json，归集异常与未实机验证声明，渲染六章中文 PDF（report.pdf），\n" +
-			"写出 evidence-package.json 并打包 evidence-package.tar.gz，最后把 Z6 生成报告分区标记为已完成。",
+			"写出 evidence-package.json 并打包 evidence-package.tar.gz，最后把 Z6 生成报告分区标记为已完成。\n" +
+			"使用 --json 时输出结构化结果（产物路径、条目计数与状态）。",
+		Example: "  aisuan report\n" +
+			"  aisuan report --json\n" +
+			"  aisuan report --run 2 --json",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			opts.run = runSpec
@@ -38,6 +43,25 @@ func newReportCmd(out io.Writer, opts *rootOpts, rt *runtime) *cobra.Command {
 	}
 	cmd.Flags().StringVar(&runSpec, "run", "", "指定运行编号或运行目录绝对路径（如 2、002 或 /路径/002；默认最近一次运行）")
 	return cmd
+}
+
+// reportJSON 是 `aisuan report --json` 的输出结构。
+type reportJSON struct {
+	SchemaVersion    string               `json:"schema_version"`
+	MachineID        string               `json:"machine_id"`
+	MachineIDSource  string               `json:"machine_id_source"`
+	RunDir           string               `json:"run_dir"`
+	Mode             contract.Mode        `json:"mode"`
+	ConfigSheetPath  string               `json:"config_sheet_path"`
+	PDFPath          string               `json:"pdf_path"`
+	EvidencePath     string               `json:"evidence_path"`
+	EvidenceArchive  string               `json:"evidence_archive"`
+	ConfigSheetItems int                  `json:"config_sheet_items"`
+	AnomalyCount     int                  `json:"anomaly_count"`
+	UnverifiedCount  int                  `json:"unverified_count"`
+	Phase            contract.Phase       `json:"phase"`
+	PhaseStatus      contract.PhaseStatus `json:"phase_status"`
+	NextCommand      string               `json:"next_command"`
 }
 
 // reportStressArtifacts 汇总压测计划与压测产物（plan、温度 CSV、Xid、日志摘要）。
@@ -50,6 +74,7 @@ type reportStressArtifacts struct {
 	XidLines     []string
 	XidSummary   string
 	LogSummaries []string
+	ToolReports  []pdf.StressToolReport
 }
 
 func runReport(out io.Writer, opts *rootOpts, rt *runtime) error {
@@ -116,16 +141,16 @@ func runReport(out io.Writer, opts *rootOpts, rt *runtime) error {
 		plan = &p
 	}
 
-	stress, err := reportLoadStress(runDir, state, plan)
+	stress, err := reportLoadStressWithStore(runDir, state, plan, rt.Store)
 	if err != nil {
 		return &exitError{code: contract.ExitError, msg: err.Error()}
 	}
-	compareRows, compareNote, err := reportCompareRuns(runDir, rep)
+	beforeSnapshot, afterSnapshot, err := reportCompareRuns(runDir, rep)
 	if err != nil {
 		return &exitError{code: contract.ExitError, msg: err.Error()}
 	}
 
-	input := buildReportInput(rep, state, sheet, anomalies, unverified, stress, compareRows, compareNote, now)
+	input := buildReportInput(rep, state, sheet, anomalies, unverified, stress, beforeSnapshot, afterSnapshot, now)
 
 	sheetPath := filepath.Join(runDir, "config-sheet.json")
 	pdfPath := filepath.Join(runDir, "report.pdf")
@@ -160,6 +185,26 @@ func runReport(out io.Writer, opts *rootOpts, rt *runtime) error {
 		return &exitError{code: contract.ExitError, msg: fmt.Sprintf("保存交付状态失败: %v", err)}
 	}
 
+	if opts.json {
+		id := machineIDResult(opts)
+		return writeJSONResult(out, reportJSON{
+			SchemaVersion:    jsonSchemaVersion,
+			MachineID:        id.ID,
+			MachineIDSource:  id.Source,
+			RunDir:           runDir,
+			Mode:             rep.Mode,
+			ConfigSheetPath:  sheetPath,
+			PDFPath:          pdfPath,
+			EvidencePath:     evidencePath,
+			EvidenceArchive:  archive,
+			ConfigSheetItems: len(sheet.Items),
+			AnomalyCount:     len(anomalies),
+			UnverifiedCount:  len(unverified),
+			Phase:            contract.PhaseReport,
+			PhaseStatus:      contract.PhaseDone,
+			NextCommand:      "aisuan agent --server <url>",
+		})
+	}
 	fmt.Fprintln(out, "正式报告已生成（仅使用 real 模式实测数据）")
 	fmt.Fprintf(out, "运行目录: %s\n", runDir)
 	fmt.Fprintf(out, "实测配置单: %s（%d 项）\n", sheetPath, len(sheet.Items))
@@ -171,7 +216,7 @@ func runReport(out io.Writer, opts *rootOpts, rt *runtime) error {
 }
 
 // buildReportInput 构造 PDF 渲染输入：展示层时间统一为中文格式、落款统一为交付实施部。
-func buildReportInput(rep *contract.Report, state *contract.DeliveryState, sheet *contract.ConfigSheet, anomalies []contract.Anomaly, unverified []string, stress reportStressArtifacts, compareRows []pdf.CompareRow, compareNote string, now time.Time) pdf.ReportInput {
+func buildReportInput(rep *contract.Report, state *contract.DeliveryState, sheet *contract.ConfigSheet, anomalies []contract.Anomaly, unverified []string, stress reportStressArtifacts, beforeSnapshot, afterSnapshot pdf.HardwareSnapshot, now time.Time) pdf.ReportInput {
 	device := rep.Device
 	device.CollectedAt = report.FormatTimeCN(rep.Device.CollectedAt)
 	verdict, reason, reviewedAt := "未复核", "", ""
@@ -181,27 +226,28 @@ func buildReportInput(rep *contract.Report, state *contract.DeliveryState, sheet
 		reviewedAt = report.FormatTimeCN(state.Review.ReviewedAt)
 	}
 	return pdf.ReportInput{
-		Device:           device,
-		ModuleStatuses:   reportModuleStatuses(rep),
-		Sheet:            sheet,
-		Hardware:         buildHardwareSections(rep),
-		Anomalies:        anomalies,
-		Unverified:       unverified,
-		Verdict:          verdict,
-		Reviewer:         "交付实施部",
-		ReviewReason:     reason,
-		ReviewedAt:       reviewedAt,
-		GeneratedAt:      report.FormatTimeCN(now.Format(time.RFC3339)),
-		StressTools:      stress.Tools,
-		StressTaskID:     stress.TaskID,
-		StressTaskDetail: stress.TaskDetail,
-		TempSamples:      stress.Samples,
-		TempThreshold:    stress.Threshold,
-		XidLines:         stress.XidLines,
-		XidSummary:       stress.XidSummary,
-		LogSummaries:     stress.LogSummaries,
-		CompareRows:      compareRows,
-		CompareNote:      compareNote,
+		Device:            device,
+		ModuleStatuses:    reportModuleStatuses(rep),
+		Sheet:             sheet,
+		Hardware:          buildHardwareSections(rep),
+		Anomalies:         anomalies,
+		Unverified:        unverified,
+		Verdict:           verdict,
+		Reviewer:          "交付实施部",
+		ReviewReason:      reason,
+		ReviewedAt:        reviewedAt,
+		GeneratedAt:       report.FormatTimeCN(now.Format(time.RFC3339)),
+		StressTools:       stress.Tools,
+		StressToolReports: stress.ToolReports,
+		StressTaskID:      stress.TaskID,
+		StressTaskDetail:  stress.TaskDetail,
+		TempSamples:       stress.Samples,
+		TempThreshold:     stress.Threshold,
+		XidLines:          stress.XidLines,
+		XidSummary:        stress.XidSummary,
+		LogSummaries:      stress.LogSummaries,
+		BeforeSnapshot:    beforeSnapshot,
+		AfterSnapshot:     afterSnapshot,
 	}
 }
 
@@ -221,7 +267,15 @@ func reportModuleStatuses(rep *contract.Report) map[string]contract.ModuleStatus
 }
 
 // reportLoadStress 汇总 stress-plan.json、温度采样 CSV 与 Xid 文件，构建压测章节输入。
+// 兼容旧调用方：任务日志/摘要使用默认任务存储读取；正式流程使用 reportLoadStressWithStore(rt.Store)。
 func reportLoadStress(runDir string, state *contract.DeliveryState, plan *delivery.StressPlan) (reportStressArtifacts, error) {
+	return reportLoadStressWithStore(runDir, state, plan, task.DefaultStore())
+}
+
+func reportLoadStressWithStore(runDir string, state *contract.DeliveryState, plan *delivery.StressPlan, store *task.Store) (reportStressArtifacts, error) {
+	if store == nil {
+		store = task.DefaultStore()
+	}
 	var art reportStressArtifacts
 	art.Threshold = 85
 	art.TaskDetail = "尚未执行压测任务"
@@ -327,6 +381,13 @@ func reportLoadStress(runDir string, state *contract.DeliveryState, plan *delive
 	} else {
 		art.XidSummary = "未找到 Xid 记录文件（压测可能尚未执行）。"
 		art.LogSummaries = append(art.LogSummaries, "未找到 Xid 记录文件")
+	}
+	if plan != nil && len(plan.Profile.Tools) > 0 {
+		reports, err := reportBuildStressToolReports(runDir, plan, state, store, art.TaskID, art.Threshold)
+		if err != nil {
+			return art, err
+		}
+		art.ToolReports = reports
 	}
 	return art, nil
 }
@@ -443,42 +504,120 @@ func reportTaskIDFromName(name, prefix, suffix string) string {
 	return id
 }
 
-// reportCompareRuns 读取 collect-2/report.json 生成 GPU 前后对比行；mock 的二次采集不进入正式报告。
-func reportCompareRuns(runDir string, first *contract.Report) ([]pdf.CompareRow, string, error) {
+const (
+	gpuSnapshotTitleBefore = "表 4-1 压测前硬件快照（首次采集 collect-1）"
+	gpuSnapshotTitleAfter  = "表 4-2 压测后硬件快照（二次采集 collect-2）"
+)
+
+// gpuSnapshotHeaders 是第四章两张快照表共用的中文展示字段。
+// 这些字段面向人工阅读，不使用 collect-2 对比时的原始字段键名。
+var gpuSnapshotHeaders = []string{
+	"GPU",
+	"总线地址",
+	"型号",
+	"架构",
+	"显存",
+	"序列号",
+	"PCIe 链路",
+	"温度 摄氏度",
+	"功耗",
+	"功耗上限",
+	"VBIOS 版本",
+}
+
+// reportCompareRuns 为第四章构建压测前（collect-1）与压测后（collect-2）两张 GPU 硬件快照表。
+// 二次采集缺失、为 mock 或非 real 模式时不生成压测后表，仅返回说明文字。
+func reportCompareRuns(runDir string, first *contract.Report) (pdf.HardwareSnapshot, pdf.HardwareSnapshot, error) {
+	before := reportGPUSnapshot(first, gpuSnapshotTitleBefore)
+	after := pdf.HardwareSnapshot{Title: gpuSnapshotTitleAfter}
 	secondPath := filepath.Join(delivery.CollectDir(runDir, delivery.StageCollect2), "report.json")
 	if _, err := os.Stat(secondPath); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return nil, "未找到 collect-2/report.json（尚未执行二次采集）。", nil
+			after.Note = "未找到 collect-2/report.json（尚未执行二次采集），暂无法展示压测后硬件快照。"
+			return before, after, nil
 		}
-		return nil, "", fmt.Errorf("检查二次采集报告失败: %w", err)
+		return pdf.HardwareSnapshot{}, pdf.HardwareSnapshot{}, fmt.Errorf("检查二次采集报告失败: %w", err)
 	}
 	second := &contract.Report{}
 	if err := delivery.ReadJSON(secondPath, second); err != nil {
-		return nil, "", fmt.Errorf("读取二次采集报告失败: %w", err)
+		return pdf.HardwareSnapshot{}, pdf.HardwareSnapshot{}, fmt.Errorf("读取二次采集报告失败: %w", err)
 	}
 	if second.Mode == contract.ModeMock {
-		return nil, "collect-2 为模拟数据（mode=mock），已忽略，不纳入正式报告对比。", nil
+		after.Note = "collect-2 为模拟数据（mode=mock），已忽略，不纳入正式报告，不展示压测后硬件快照。"
+		return before, after, nil
 	}
 	if second.Mode != contract.ModeReal {
-		return nil, fmt.Sprintf("collect-2 模式为 %q，非 real，已忽略对比。", second.Mode), nil
+		after.Note = fmt.Sprintf("collect-2 模式为 %q，非 real，已忽略，不展示压测后硬件快照。", second.Mode)
+		return before, after, nil
 	}
-	var firstMod, secondMod *contract.Module
-	if first != nil {
-		firstMod = first.Modules["gpu"]
+	after = reportGPUSnapshot(second, gpuSnapshotTitleAfter)
+	return before, after, nil
+}
+
+// reportGPUSnapshot 从采集报告整理一张 GPU 硬件快照表：每张 GPU 一行、中文字段一列。
+func reportGPUSnapshot(rep *contract.Report, title string) pdf.HardwareSnapshot {
+	snap := pdf.HardwareSnapshot{Title: title}
+	if rep == nil {
+		snap.Note = "未提供采集报告，无法展示 GPU 硬件快照。"
+		return snap
 	}
-	secondMod = second.Modules["gpu"]
-	gpuRows := CompareGPUModules(firstMod, secondMod)
-	rows := make([]pdf.CompareRow, 0, len(gpuRows))
-	diffs := 0
-	for _, r := range gpuRows {
-		if r.Diff {
-			diffs++
+	mod := rep.Modules["gpu"]
+	if mod == nil {
+		snap.Note = "本次采集未返回 GPU 模块数据。"
+		return snap
+	}
+	gpus := dataRecordSlice(hardwareNormalizeData(mod.Data), "gpus")
+	if len(gpus) == 0 {
+		if mod.Status != "" && mod.Status != contract.ModuleOK {
+			snap.Note = fmt.Sprintf("GPU 模块状态为 %s（%s），未采集到可用硬件数据。", mod.Status.Label(), mod.Status)
+		} else {
+			snap.Note = "本次采集未包含 GPU 硬件数据。"
 		}
-		rows = append(rows, pdf.CompareRow{Field: r.Field, First: r.First, Second: r.Second, Diff: r.Diff})
+		return snap
 	}
-	note := "二次采集 GPU 数据与首次一致，无差异标记。"
-	if diffs > 0 {
-		note = fmt.Sprintf("共 %d 项字段差异（已标红标注“差异”）。", diffs)
+	snap.Headers = append([]string(nil), gpuSnapshotHeaders...)
+	snap.Rows = make([][]string, 0, len(gpus))
+	for _, g := range gpus {
+		snap.Rows = append(snap.Rows, []string{
+			reportSnapshotCell(recordCell(g, "index")),
+			reportSnapshotCell(shortPCIBusID(recordCell(g, "pci_bus_id"))),
+			reportSnapshotCell(recordCell(g, "model")),
+			reportSnapshotCell(recordCell(g, "architecture")),
+			reportSnapshotCell(recordCell(g, "memory")),
+			reportSnapshotCell(recordCell(g, "serial")),
+			reportSnapshotCell(pcieLinkCell(g, "pcie_gen_current", "pcie_link_width_current")),
+			reportSnapshotCell(reportSnapshotTemperature(g)),
+			reportSnapshotCell(recordUnitCell(g, "power")),
+			reportSnapshotCell(recordUnitCell(g, "current_power_limit")),
+			reportSnapshotCell(recordCell(g, "vbios_version")),
+		})
 	}
-	return rows, note, nil
+	return snap
+}
+
+// reportSnapshotCell 清理快照单元格展示值：去 ANSI/多余空白，无有效实测值时统一显示 "-"。
+func reportSnapshotCell(s string) string {
+	s = strings.TrimSpace(stripANSI(s))
+	if s == "" {
+		return "-"
+	}
+	switch strings.ToLower(s) {
+	case "n/a", "na", "[n/a]", "-", "unsupported", "(unsupported)", "(unknown)", "(missing)", "(error)", "(no_device)", "（无可信值）":
+		return "-"
+	}
+	return strings.Join(strings.Fields(s), " ")
+}
+
+// reportSnapshotTemperature 返回不带单位的温度值；单位统一体现在表头“温度 摄氏度”中。
+func reportSnapshotTemperature(g contract.Record) string {
+	s := strings.TrimSpace(recordUnitCell(g, "temperature"))
+	if s == "" || s == "-" {
+		return "-"
+	}
+	for _, suffix := range []string{"°C", "℃", " C"} {
+		if strings.HasSuffix(s, suffix) {
+			return strings.TrimSpace(strings.TrimSuffix(s, suffix))
+		}
+	}
+	return s
 }

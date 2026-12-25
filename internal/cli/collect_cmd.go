@@ -22,7 +22,14 @@ func newCollectCmd(out io.Writer, opts *rootOpts, rt *runtime) *cobra.Command {
 	return &cobra.Command{
 		Use:   "collect",
 		Short: "九模块全量采集：写 collect-1 报告与原始输出并记录 Z2",
-		Args:  cobra.NoArgs,
+		Long: "对九个硬件模块执行全量采集，写入新运行目录的 collect-1/report.json 与 raw/ 原始输出，并记录 Z2 采集分区。\n\n" +
+			"使用 --json 时向 stdout 输出完整 Report JSON（与 collect-1/report.json 一致），并同样落盘与更新分区状态；" +
+			"存在采集异常模块时退出码为 2（partial）。",
+		Example: "  aisuan collect\n" +
+			"  aisuan collect --json\n" +
+			"  aisuan collect --machine-id node-07 --output collect.json\n" +
+			"  aisuan collect --mock",
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			names, err := collectModuleNames(opts)
 			if err != nil {
@@ -43,6 +50,7 @@ func newCollectCmd(out io.Writer, opts *rootOpts, rt *runtime) *cobra.Command {
 			if err != nil {
 				return &exitError{code: contract.ExitError, msg: err.Error()}
 			}
+			report.RunDir = filepath.Base(run)
 			collect1 := delivery.CollectDir(run, delivery.StageCollect1)
 			if err := delivery.WriteJSON(filepath.Join(collect1, "report.json"), report); err != nil {
 				return &exitError{code: contract.ExitError, msg: err.Error()}
@@ -99,7 +107,7 @@ func newCollectCmd(out io.Writer, opts *rootOpts, rt *runtime) *cobra.Command {
 }
 
 // collectModuleNames 解析 collect 的模块范围：无 flag 或 --all 为全量九模块，
-// 指定单个模块 flag 时仅采集该模块（复用既有互斥校验）。
+// 指定模块 flag 时仅采集这些模块（支持多模块，按固定顺序；--all 与单项互斥）。
 func collectModuleNames(o *rootOpts) ([]string, error) {
 	any := o.cpu || o.memory || o.disk || o.network || o.gpu || o.bmc || o.raid || o.oem || o.psu
 	if !any && !o.all {

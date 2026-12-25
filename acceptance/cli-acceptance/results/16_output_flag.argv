@@ -1,0 +1,1 @@
+/tmp/aisuan-cli-accept/aisuan presets list --json --output /root/cli-aisuan/acceptance/cli-acceptance/results/output-flag.json

@@ -151,28 +151,75 @@ func newPresetsCmd(out io.Writer, in io.Reader, opts *rootOpts, rt *runtime) *co
 	cmd := &cobra.Command{
 		Use:   "presets",
 		Short: "管理压测预设组合（list / add / remove）",
-		Args:  cobra.NoArgs,
+		Long:  "管理 GPU 压测预设组合：内置默认预设不可删除，用户预设保存在状态目录。",
+		Example: "  aisuan presets list\n" +
+			"  aisuan presets list --json\n" +
+			"  aisuan presets add '{\"name\":\"quick\",\"tools\":[{\"name\":\"gpuburn\",\"duration\":600}]}'\n" +
+			"  aisuan presets remove quick",
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return cmd.Help()
 		},
 	}
 	cmd.AddCommand(
-		newPresetsListCmd(out, rt),
-		newPresetsAddCmd(out, in, rt),
-		newPresetsRemoveCmd(out, rt),
+		newPresetsListCmd(out, rt, opts),
+		newPresetsAddCmd(out, in, rt, opts),
+		newPresetsRemoveCmd(out, rt, opts),
 	)
 	return cmd
 }
 
-func newPresetsListCmd(out io.Writer, rt *runtime) *cobra.Command {
+// presetListEntryJSON 是 presets list --json 的单个预设条目。
+type presetListEntryJSON struct {
+	contract.StressProfile
+	Source        string `json:"source"`
+	TotalDuration int    `json:"total_duration,omitempty"`
+}
+
+// presetsListJSON 是 presets list --json 的输出结构。
+type presetsListJSON struct {
+	SchemaVersion string                `json:"schema_version"`
+	PresetsFile   string                `json:"presets_file"`
+	Presets       []presetListEntryJSON `json:"presets"`
+}
+
+// buildPresetsListJSON 组装 preset list JSON（默认预设在前，用户预设在后）。
+func buildPresetsListJSON(root string, user []contract.StressProfile) presetsListJSON {
+	out := presetsListJSON{
+		SchemaVersion: jsonSchemaVersion,
+		PresetsFile:   presetsFilePath(root),
+		Presets:       make([]presetListEntryJSON, 0, len(user)+1),
+	}
+	defEntry := presetListEntryJSON{StressProfile: contract.DefaultStressProfile(), Source: "default"}
+	if secs, ok := profileTotalDuration(defEntry.StressProfile); ok {
+		defEntry.TotalDuration = secs
+	}
+	out.Presets = append(out.Presets, defEntry)
+	for _, p := range user {
+		entry := presetListEntryJSON{StressProfile: p, Source: "user"}
+		if secs, ok := profileTotalDuration(p); ok {
+			entry.TotalDuration = secs
+		}
+		out.Presets = append(out.Presets, entry)
+	}
+	return out
+}
+
+func newPresetsListCmd(out io.Writer, rt *runtime, opts *rootOpts) *cobra.Command {
 	return &cobra.Command{
-		Use:   "list",
-		Short: "列出内置默认预设与用户预设",
-		Args:  cobra.NoArgs,
+		Use:     "list",
+		Short:   "列出内置默认预设与用户预设",
+		Long:    "列出内置默认预设与用户预设（含工具组合与总时长）。使用 --json 输出含 schema_version/presets 的结构化结果。",
+		Example: "  aisuan presets list\n  aisuan presets list --json",
+		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			user, err := loadUserPresets(rt.Store.Root())
+			root := rt.Store.Root()
+			user, err := loadUserPresets(root)
 			if err != nil {
 				return &exitError{code: contract.ExitError, msg: err.Error()}
+			}
+			if opts != nil && opts.json {
+				return writeJSONResult(out, buildPresetsListJSON(root, user))
 			}
 			renderPresetList(out, user)
 			return nil
@@ -180,7 +227,17 @@ func newPresetsListCmd(out io.Writer, rt *runtime) *cobra.Command {
 	}
 }
 
-func newPresetsAddCmd(out io.Writer, in io.Reader, rt *runtime) *cobra.Command {
+// presetsMutationJSON 是 presets add/remove --json 的输出结构。
+type presetsMutationJSON struct {
+	SchemaVersion string                   `json:"schema_version"`
+	PresetsFile   string                   `json:"presets_file"`
+	Added         []contract.StressProfile `json:"added,omitempty"`
+	Removed       string                   `json:"removed,omitempty"`
+	UserPresets   []contract.StressProfile `json:"user_presets"`
+	Count         int                      `json:"count"`
+}
+
+func newPresetsAddCmd(out io.Writer, in io.Reader, rt *runtime, opts *rootOpts) *cobra.Command {
 	var data string
 	cmd := &cobra.Command{
 		Use:   "add [JSON 预设]",
@@ -189,7 +246,10 @@ func newPresetsAddCmd(out io.Writer, in io.Reader, rt *runtime) *cobra.Command {
 			"两种方式：\n" +
 			"  1. JSON 参数：作为位置参数或 --data 传入 StressProfile（或数组），如\n" +
 			"     aisuan presets add '{\"name\":\"quick\",\"tools\":[{\"name\":\"gpuburn\",\"duration\":600}]}'\n" +
-			"  2. 交互式问询：不带参数运行，按提示输入预设名称并编辑工具组合。",
+			"  2. 交互式问询：不带参数运行，按提示输入预设名称并编辑工具组合。\n\n" +
+			"使用 --json 时必须以位置参数或 --data 提供 JSON，并输出机器可读结果（不进行交互）。",
+		Example: "  aisuan presets add '{\"name\":\"quick\",\"tools\":[{\"name\":\"gpuburn\",\"duration\":600}]}'\n" +
+			"  aisuan presets add --data '{\"name\":\"quick\",\"tools\":[{\"name\":\"gpuburn\",\"duration\":600}]}' --json",
 		Args: func(cmd *cobra.Command, args []string) error {
 			if len(args) > 1 {
 				return fmt.Errorf("最多接受 1 个 JSON 参数（也可用 --data 传入）")
@@ -209,6 +269,10 @@ func newPresetsAddCmd(out io.Writer, in io.Reader, rt *runtime) *cobra.Command {
 			if raw == "" && len(args) == 1 {
 				raw = strings.TrimSpace(args[0])
 			}
+			asJSON := opts != nil && opts.json
+			if raw == "" && asJSON {
+				return &exitError{code: contract.ExitError, msg: "presets add --json 需要提供 JSON 参数或 --data（--json 不进行交互）"}
+			}
 			if raw != "" {
 				profiles, err := parsePresetJSON(raw)
 				if err != nil {
@@ -223,6 +287,15 @@ func newPresetsAddCmd(out io.Writer, in io.Reader, rt *runtime) *cobra.Command {
 				}
 				if err := saveUserPresets(root, combined); err != nil {
 					return &exitError{code: contract.ExitError, msg: err.Error()}
+				}
+				if asJSON {
+					return writeJSONResult(out, presetsMutationJSON{
+						SchemaVersion: jsonSchemaVersion,
+						PresetsFile:   presetsFilePath(root),
+						Added:         profiles,
+						UserPresets:   combined,
+						Count:         len(combined),
+					})
 				}
 				for _, p := range profiles {
 					fmt.Fprintf(out, "已添加预设 %q（工具 %d 个）：%s\n", p.Name, len(p.Tools), profileToolsSummary(p))
@@ -274,11 +347,13 @@ func parsePresetJSON(raw string) ([]contract.StressProfile, error) {
 	return []contract.StressProfile{p}, nil
 }
 
-func newPresetsRemoveCmd(out io.Writer, rt *runtime) *cobra.Command {
+func newPresetsRemoveCmd(out io.Writer, rt *runtime, opts *rootOpts) *cobra.Command {
 	return &cobra.Command{
-		Use:   "remove <预设名>",
-		Short: "删除用户预设（内置默认预设不可删除）",
-		Args:  cobra.ExactArgs(1),
+		Use:     "remove <预设名>",
+		Short:   "删除用户预设（内置默认预设不可删除）",
+		Long:    "按名称删除一个用户自定义压测预设。内置默认预设与「默认」不可删除；使用 --json 输出删除结果与剩余用户预设。",
+		Example: "  aisuan presets remove quick\n  aisuan presets remove quick --json",
+		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			name := strings.TrimSpace(args[0])
 			if name == contract.DefaultStressProfile().Name || name == "默认" {
@@ -303,6 +378,15 @@ func newPresetsRemoveCmd(out io.Writer, rt *runtime) *cobra.Command {
 			}
 			if err := saveUserPresets(root, outPresets); err != nil {
 				return &exitError{code: contract.ExitError, msg: err.Error()}
+			}
+			if opts != nil && opts.json {
+				return writeJSONResult(out, presetsMutationJSON{
+					SchemaVersion: jsonSchemaVersion,
+					PresetsFile:   presetsFilePath(root),
+					Removed:       name,
+					UserPresets:   outPresets,
+					Count:         len(outPresets),
+				})
 			}
 			fmt.Fprintf(out, "已删除预设 %q，剩余用户预设 %d 个。\n", name, len(outPresets))
 			return nil

@@ -372,6 +372,16 @@ func TestStressStepUploadsPlanAndPollsRemoteTask(t *testing.T) {
 	if task.RemoteID != testTaskID {
 		t.Fatalf("任务应记录远端 ID %s，得到 %q", testTaskID, task.RemoteID)
 	}
+	if len(task.Result) == 0 {
+		t.Fatalf("stress 任务结束应写入结构化 result")
+	}
+	var stressResult struct {
+		Kind    string `json:"kind"`
+		Summary string `json:"summary"`
+	}
+	if err := json.Unmarshal(task.Result, &stressResult); err != nil || stressResult.Kind != "stress" || stressResult.Summary != "压测完成" {
+		t.Fatalf("stress result 不符: %s", task.Result)
+	}
 
 	// 上传的 stress-plan.json 校验
 	fs.mu.Lock()
@@ -424,8 +434,8 @@ func TestStressStepUploadsPlanAndPollsRemoteTask(t *testing.T) {
 	for _, st := range steps {
 		byStep[st.Step] = st
 	}
-	if byStep[server.StepStressPlan].Status != server.StepSuccess {
-		t.Fatalf("stress-plan 步骤应 success: %+v", byStep[server.StepStressPlan])
+	if _, exists := byStep[server.StepStressPlan]; exists {
+		t.Fatalf("合并后不应返回 stress-plan 步骤: %+v", byStep)
 	}
 	if byStep[server.StepStress].Status != server.StepSuccess {
 		t.Fatalf("stress 步骤应 success: %+v", byStep[server.StepStress])

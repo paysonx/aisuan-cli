@@ -281,6 +281,28 @@ export function cancelTask(id: number): Promise<{ task: Task }> {
   return request<{ task: Task }>(`/tasks/${id}/cancel`, { method: 'POST' })
 }
 
+/** 立即同步运行中压测任务的远端完整日志，返回最新 Task。 */
+export function refreshTaskLog(id: number): Promise<{ task: Task }> {
+  return request<{ task: Task }>(`/tasks/${id}/log/refresh`, { method: 'POST' })
+}
+
+/** 下载服务端归档的完整任务日志（比页面日志字段更可靠）。 */
+export async function downloadTaskLog(id: number, filename?: string): Promise<void> {
+  const blob = await requestBlob(`/tasks/${id}/log/download`)
+  const url = URL.createObjectURL(blob)
+  try {
+    const link = document.createElement('a')
+    link.href = url
+    link.download = filename || `task-${id}.log`
+    link.style.display = 'none'
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+  } finally {
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }
+}
+
 // ---- 审计（仅 admin） ----
 
 export function fetchAudit(p: AuditListParams): Promise<{ entries: AuditEntry[] }> {

@@ -78,6 +78,10 @@ type Server struct {
 	taskCancels map[int64]context.CancelFunc
 	// pollInterval 是轮询远端压测任务状态的间隔（默认 2s，测试可缩短）。
 	pollInterval time.Duration
+	// logPollInterval 是运行中压测任务同步完整日志的间隔（默认 30s，测试可缩短）。
+	logPollInterval time.Duration
+	// taskRefreshers 是运行中压测任务的手动日志刷新函数（任务 ID→读取远端 run.log）。
+	taskRefreshers map[int64]func(context.Context) string
 
 	mu   sync.Mutex
 	logs []LogEntry
@@ -99,13 +103,15 @@ func New(store *server.Store, cfg Config, seed bool) *Server {
 	}
 	cfg.Version = version
 	s := &Server{
-		store:        store,
-		cfg:          cfg,
-		dialer:       server.RealDialer{},
-		now:          time.Now,
-		sessions:     newSessionStore(),
-		taskCancels:  make(map[int64]context.CancelFunc),
-		pollInterval: defaultPollInterval,
+		store:           store,
+		cfg:             cfg,
+		dialer:          server.RealDialer{},
+		now:             time.Now,
+		sessions:        newSessionStore(),
+		taskCancels:     make(map[int64]context.CancelFunc),
+		taskRefreshers:  make(map[int64]func(context.Context) string),
+		pollInterval:    defaultPollInterval,
+		logPollInterval: defaultStressLogPollInterval,
 	}
 	s.loadSettings()
 	s.startedAt = s.now().UTC()
@@ -189,6 +195,8 @@ func (s *Server) routes(srv *ghttp.Server) {
 	srv.BindHandler("POST:/api/v1/nodes/:id/review", s.requireRole(rolesAdminReviewer, s.handleReview))
 	srv.BindHandler("GET:/api/v1/tasks", s.requireAuth(s.handleListTasks))
 	srv.BindHandler("GET:/api/v1/tasks/:id", s.requireAuth(s.handleGetTask))
+	srv.BindHandler("GET:/api/v1/tasks/:id/log/download", s.requireAuth(s.handleDownloadTaskLog))
+	srv.BindHandler("POST:/api/v1/tasks/:id/log/refresh", s.requireAuth(s.handleRefreshTaskLog))
 	srv.BindHandler("POST:/api/v1/tasks/:id/cancel", s.requireRole(rolesAdminOperator, s.handleCancelTask))
 
 	// 审计日志：仅 admin。
@@ -911,6 +919,9 @@ func (s *Server) handleDashboard(r *ghttp.Request) {
 	for _, stepState := range allSteps {
 		stepsByMachine[stepState.MachineID] = append(stepsByMachine[stepState.MachineID], stepState)
 	}
+	for machineID, states := range stepsByMachine {
+		stepsByMachine[machineID] = mergeLegacySteps(states)
+	}
 	execs, err := s.store.ListAllExecResults(1000)
 	if err != nil {
 		writeErr(r, 500, "查询执行历史失败："+err.Error())
@@ -1054,7 +1065,6 @@ func (s *Server) handleDashboard(r *ghttp.Request) {
 var deliveryStepOrder = []server.DeliveryStep{
 	server.StepPrecheck,
 	server.StepCollect,
-	server.StepStressPlan,
 	server.StepStress,
 	server.StepSecondCollect,
 	server.StepReview,
@@ -1063,13 +1073,12 @@ var deliveryStepOrder = []server.DeliveryStep{
 var deliveryStepShortNames = map[server.DeliveryStep]string{
 	server.StepPrecheck:      "预检",
 	server.StepCollect:       "采集",
-	server.StepStressPlan:    "压测计划",
 	server.StepStress:        "压测",
 	server.StepSecondCollect: "二次采集",
 	server.StepReview:        "复核",
 }
 
-// deliveryStage 按六步交付流程计算机器当前阶段、当前步骤与步骤状态。
+// deliveryStage 按五步交付流程计算机器当前阶段、当前步骤与步骤状态。
 func deliveryStage(steps []server.DeliveryStepState) (stage, currentStep, stepStatus string) {
 	if len(steps) == 0 {
 		return "未开始", "", ""

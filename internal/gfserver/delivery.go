@@ -37,24 +37,59 @@ const (
 	stepDetailMaxBytes = 500
 )
 
-// deliverySteps 是交付流程的六步（展示顺序）。
+// deliverySteps 是交付流程的五步（展示顺序）：压测计划与压力测试合并为 GPU 压测。
 var deliverySteps = []server.DeliveryStep{
 	server.StepPrecheck,
 	server.StepCollect,
-	server.StepStressPlan,
 	server.StepStress,
 	server.StepSecondCollect,
 	server.StepReview,
 }
 
+// mergeLegacySteps 合并历史六步记录：旧 stress-plan 与 stress 合并为单个 stress 状态。
+// 优先保留已写过的 stress 记录；仅存在 stress-plan 时映射为 stress。
+func mergeLegacySteps(states []server.DeliveryStepState) []server.DeliveryStepState {
+	out := make([]server.DeliveryStepState, 0, len(states))
+	stressIdx := -1
+	legacyPlanIdx := -1
+	for _, st := range states {
+		switch st.Step {
+		case server.StepStressPlan:
+			if legacyPlanIdx < 0 {
+				legacyPlanIdx = len(out)
+				legacy := st
+				legacy.Step = server.StepStress
+				out = append(out, legacy)
+			}
+			continue
+		case server.StepStress:
+			stressIdx = len(out)
+		}
+		out = append(out, st)
+	}
+	if stressIdx < 0 || legacyPlanIdx < 0 || stressIdx == legacyPlanIdx {
+		return out
+	}
+	// 旧 stress-plan 与 stress 都存在：保留 stress 记录，丢弃映射的 legacy 项。
+	merged := out[:0]
+	for i, st := range out {
+		if i == legacyPlanIdx {
+			continue
+		}
+		merged = append(merged, st)
+	}
+	return merged
+}
+
 // stepForRunParam 把 POST /nodes/:id/steps/:step/run 的步骤参数映射为任务类型与交付步骤。
+// stress-plan 作为旧前端别名仍映射到合并后的 stress 步骤。
 func stepForRunParam(raw string) (kind string, step server.DeliveryStep, hasStep bool, ok bool) {
 	switch strings.TrimSpace(raw) {
 	case "precheck":
 		return "precheck", server.StepPrecheck, true, true
 	case "collect":
 		return "collect", server.StepCollect, true, true
-	case "stress":
+	case "stress", "stress-plan":
 		return "stress", server.StepStress, true, true
 	case "second-collect":
 		return "second-collect", server.StepSecondCollect, true, true
@@ -114,7 +149,7 @@ func truncateTail(text string, max int) string {
 	return "…(截断)…\n" + text[start:]
 }
 
-// combinedOutput 合并 stdout/stderr 并限制长度，作为任务 log 字段内容。
+// combinedOutput 合并 stdout/stderr 作为任务 log 字段内容（保留完整输出，不再截断）。
 func combinedOutput(stdout, stderr string) string {
 	out := strings.TrimSpace(stdout)
 	errOut := strings.TrimSpace(stderr)
@@ -124,7 +159,7 @@ func combinedOutput(stdout, stderr string) string {
 		}
 		out += errOut
 	}
-	return truncateTail(out, maxTaskLogBytes)
+	return out
 }
 
 // setStep 写入步骤状态；startedAt 为空时保留已有开始时间。
@@ -165,7 +200,7 @@ func sanitizeMachineID(id string) string {
 
 // ---- 步骤列表 ----
 
-// handleListSteps 处理 GET /api/v1/nodes/:id/steps：返回六步状态，缺步按 pending 补齐。
+// handleListSteps 处理 GET /api/v1/nodes/:id/steps：返回五步状态，缺步按 pending 补齐。
 func (s *Server) handleListSteps(r *ghttp.Request) {
 	machineID := r.Get("id").String()
 	if _, err := s.store.GetNode(machineID); err != nil {
@@ -182,7 +217,7 @@ func (s *Server) handleListSteps(r *ghttp.Request) {
 		return
 	}
 	byStep := make(map[server.DeliveryStep]server.DeliveryStepState, len(states))
-	for _, st := range states {
+	for _, st := range mergeLegacySteps(states) {
 		byStep[st.Step] = st
 	}
 	now := s.now().UTC()
@@ -397,7 +432,7 @@ func (s *Server) runSyncCommandTask(parent context.Context, task server.Task, no
 	s.logf("info", "tasks", "开始任务 #%d（%s %s）：%s", task.ID, task.Kind, task.MachineID, cmd)
 
 	fail := func(detail, logText string) {
-		s.updateTask(task.ID, server.TaskFailed, "", logText)
+		s.updateTaskWithResult(task.ID, server.TaskFailed, "", logText, genericTaskResult(task.Kind, server.TaskFailed, detail))
 		if hasStep {
 			s.setStep(task.MachineID, step, server.StepFailed, detail, nil)
 		}
@@ -476,14 +511,14 @@ func (s *Server) runSyncCommandTask(parent context.Context, task server.Task, no
 		}
 		if summary := collectPartialSummary(merged); len(summary) > 0 {
 			detail := "部分成功：异常模块 " + strings.Join(summary, "、")
-			s.updateTask(task.ID, server.TaskPartialSuccess, "", logText)
+			s.updateTaskWithResult(task.ID, server.TaskPartialSuccess, "", logText, buildTaskResult(task.Kind, server.TaskPartialSuccess, detail, string(mergedJSON), res.Stderr))
 			if hasStep {
 				s.setStep(task.MachineID, step, server.StepPartialSuccess, detail, nil)
 			}
 			s.logf("warning", "tasks", "任务 #%d（%s %s）部分成功：%s", task.ID, task.Kind, task.MachineID, detail)
 			return
 		}
-		s.updateTask(task.ID, server.TaskSuccess, "", logText)
+		s.updateTaskWithResult(task.ID, server.TaskSuccess, "", logText, buildTaskResult(task.Kind, server.TaskSuccess, "命令完成（退出码 0）", string(mergedJSON), res.Stderr))
 		if hasStep {
 			s.setStep(task.MachineID, step, server.StepSuccess, "命令完成（退出码 0）", nil)
 		}
@@ -507,7 +542,7 @@ func (s *Server) runSyncCommandTask(parent context.Context, task server.Task, no
 				s.logf("error", "delivery", "保存采集报告失败（%s）：%v", task.MachineID, err)
 			}
 		}
-		s.updateTask(task.ID, server.TaskPartialSuccess, "", output)
+		s.updateTaskWithResult(task.ID, server.TaskPartialSuccess, "", output, buildTaskResult(task.Kind, server.TaskPartialSuccess, detail, res.Stdout, res.Stderr))
 		if hasStep {
 			s.setStep(task.MachineID, step, server.StepPartialSuccess, detail, nil)
 		}
@@ -542,7 +577,7 @@ func (s *Server) runSyncCommandTask(parent context.Context, task server.Task, no
 		// 归档失败只记日志，不改变任务成功状态。
 		s.archiveAcceptanceReport(conn, task.MachineID, res.Stdout)
 	}
-	s.updateTask(task.ID, server.TaskSuccess, "", logText)
+	s.updateTaskWithResult(task.ID, server.TaskSuccess, "", logText, buildTaskResult(task.Kind, server.TaskSuccess, "命令完成（退出码 0）", res.Stdout, res.Stderr))
 	if hasStep {
 		s.setStep(task.MachineID, step, server.StepSuccess, "命令完成（退出码 0）", nil)
 	}
@@ -724,20 +759,22 @@ func (s *Server) prepareRemotePlan(ctx context.Context, conn server.SSHConn, mac
 	return runDir, planPath, nil
 }
 
-// runStressTask 执行压测步骤：准备计划（写 stress-plan.json）→ --detach 启动 → 轮询远端任务状态。
+// runStressTask 执行合并后的 GPU 压测步骤：准备计划（写 stress-plan.json）→
+// --detach 启动并轮询（不支持时回退为同步 --plan）；运行期间每 30s 从节点 run.log 同步完整日志。
 func (s *Server) runStressTask(parent context.Context, task server.Task, node server.Node, creds server.Credentials, presetName string, profile contract.StressProfile) {
 	defer s.unregisterCancel(task.ID)
+	defer s.unregisterTaskRefresher(task.ID)
 	started := s.now().UTC()
-	s.setStep(task.MachineID, server.StepStressPlan, server.StepRunning, "准备压测计划："+presetName, &started)
+	s.setStep(task.MachineID, server.StepStress, server.StepRunning, "准备压测计划："+presetName, &started)
 	s.logf("info", "tasks", "开始压测任务 #%d（%s 档位 %s）", task.ID, task.MachineID, presetName)
 
 	failPlan := func(detail string) {
-		s.setStep(task.MachineID, server.StepStressPlan, server.StepFailed, detail, nil)
-		s.updateTask(task.ID, server.TaskFailed, "", detail)
+		s.updateTaskWithResult(task.ID, server.TaskFailed, "", detail, genericTaskResult("stress", server.TaskFailed, detail))
+		s.setStep(task.MachineID, server.StepStress, server.StepFailed, detail, nil)
 		s.logf("error", "tasks", "压测任务 #%d 准备失败：%s", task.ID, detail)
 	}
 	failStress := func(detail, logText string) {
-		s.updateTask(task.ID, server.TaskFailed, "", logText)
+		s.updateTaskWithResult(task.ID, server.TaskFailed, "", logText, genericTaskResult("stress", server.TaskFailed, detail))
 		s.setStep(task.MachineID, server.StepStress, server.StepFailed, detail, nil)
 		s.logf("error", "tasks", "压测任务 #%d 失败：%s", task.ID, detail)
 	}
@@ -747,29 +784,38 @@ func (s *Server) runStressTask(parent context.Context, task server.Task, node se
 	conn, err := s.dialer.Dial(ctx, sshTarget(node, creds))
 	if err != nil {
 		if parent.Err() != nil {
-			s.setStep(task.MachineID, server.StepStressPlan, server.StepFailed, "任务已取消", nil)
-			s.markTaskCanceled(task, "", false)
+			s.markTaskCanceled(task, server.StepStress, true)
 			return
 		}
 		failPlan("连接节点失败：" + err.Error())
 		return
 	}
 	defer conn.Close()
+	runDir := ""
+	defer func() {
+		if runDir != "" {
+			s.finalizeStressTaskLog(task.ID, conn, runDir)
+		}
+	}()
 
-	runDir, planPath, err := s.prepareRemotePlan(ctx, conn, task.MachineID, profile)
+	var planPath string
+	runDir, planPath, err = s.prepareRemotePlan(ctx, conn, task.MachineID, profile)
 	if err != nil {
 		if parent.Err() != nil {
-			s.setStep(task.MachineID, server.StepStressPlan, server.StepFailed, "任务已取消", nil)
-			s.markTaskCanceled(task, "", false)
+			s.markTaskCanceled(task, server.StepStress, true)
 			return
 		}
 		failPlan("准备压测计划失败：" + err.Error())
 		return
 	}
-	s.setStep(task.MachineID, server.StepStressPlan, server.StepSuccess, "档位 "+presetName+"，运行目录 "+runDir, nil)
+	s.registerTaskRefresher(task.ID, func(refreshCtx context.Context) string {
+		logText, _ := s.readStressRunLogFromRemote(refreshCtx, node, creds, runDir)
+		return logText
+	})
+	s.startStressLogPoller(ctx, task.ID, node, creds, runDir)
 
 	stressStarted := s.now().UTC()
-	s.setStep(task.MachineID, server.StepStress, server.StepRunning, "启动压测计划："+presetName, &stressStarted)
+	s.setStep(task.MachineID, server.StepStress, server.StepRunning, "启动压测计划："+presetName+"（目录 "+runDir+"）", &stressStarted)
 	cmd, err := stressCommand(planPath)
 	if err != nil {
 		failStress("压测命令校验失败："+err.Error(), err.Error())
@@ -815,12 +861,12 @@ func (s *Server) runStressTask(parent context.Context, task server.Task, node se
 		if logText == "" {
 			logText = detail
 		} else {
-			logText = truncateTail(logText+"\n"+detail, maxTaskLogBytes)
+			logText = logText + "\n" + detail
 		}
 		failStress(detail, logText)
 		return
 	}
-	task = s.updateTask(task.ID, "", remoteID, output)
+	task = s.updateTaskWithResult(task.ID, "", remoteID, output, nil)
 	s.setStep(task.MachineID, server.StepStress, server.StepRunning, "压测中：远端任务 "+remoteID, nil)
 	s.logf("info", "tasks", "压测任务 #%d 已启动：远端任务 %s", task.ID, remoteID)
 	s.pollRemoteTask(ctx, task, node, creds, conn, server.StepStress, true)
@@ -831,7 +877,7 @@ func (s *Server) runStressTask(parent context.Context, task server.Task, node se
 func (s *Server) runStressPlanFallback(parent context.Context, task server.Task, conn server.SSHConn, planPath, firstOutput string) {
 	fallbackCmd, err := stressSyncCommand(planPath)
 	if err != nil {
-		s.updateTask(task.ID, server.TaskFailed, "", firstOutput+"\n"+err.Error())
+		s.updateTaskWithResult(task.ID, server.TaskFailed, "", firstOutput+"\n"+err.Error(), genericTaskResult("stress", server.TaskFailed, "压测命令校验失败："+err.Error()))
 		s.setStep(task.MachineID, server.StepStress, server.StepFailed, "压测命令校验失败："+err.Error(), nil)
 		return
 	}
@@ -858,9 +904,9 @@ func (s *Server) runStressPlanFallback(parent context.Context, task server.Task,
 		if logText == "" {
 			logText = detail
 		} else {
-			logText = truncateTail(logText+"\n"+detail, maxTaskLogBytes)
+			logText = logText + "\n" + detail
 		}
-		s.updateTask(task.ID, server.TaskFailed, "", logText)
+		s.updateTaskWithResult(task.ID, server.TaskFailed, "", logText, genericTaskResult("stress", server.TaskFailed, detail))
 		s.setStep(task.MachineID, server.StepStress, server.StepFailed, detail, nil)
 		s.logf("error", "tasks", "压测任务 #%d 失败：%s", task.ID, detail)
 		return
@@ -871,7 +917,7 @@ func (s *Server) runStressPlanFallback(parent context.Context, task server.Task,
 		if logText == "" {
 			logText = detail
 		}
-		s.updateTask(task.ID, server.TaskFailed, "", logText)
+		s.updateTaskWithResult(task.ID, server.TaskFailed, "", logText, genericTaskResult("stress", server.TaskFailed, detail))
 		s.setStep(task.MachineID, server.StepStress, server.StepFailed, detail, nil)
 		s.logf("error", "tasks", "压测任务 #%d 失败：%s", task.ID, detail)
 		return
@@ -880,7 +926,7 @@ func (s *Server) runStressPlanFallback(parent context.Context, task server.Task,
 	if logText == "" {
 		logText = "压测完成（同步计划模式）"
 	}
-	s.updateTask(task.ID, server.TaskSuccess, "", logText)
+	s.updateTaskWithResult(task.ID, server.TaskSuccess, "", logText, genericTaskResult("stress", server.TaskSuccess, "压测完成（同步计划模式）"))
 	s.setStep(task.MachineID, server.StepStress, server.StepSuccess, "压测完成（同步计划模式）", nil)
 	s.logf("success", "tasks", "压测任务 #%d 完成（同步计划模式）", task.ID)
 }

@@ -434,8 +434,8 @@ func TestStepsRunSyncCommandAndReview(t *testing.T) {
 		return decodeBody[stepsResp](t, body).Steps
 	}
 	steps := getSteps()
-	if len(steps) != 6 {
-		t.Fatalf("应有 6 个步骤，得到 %d", len(steps))
+	if len(steps) != 5 {
+		t.Fatalf("应有 5 个步骤，得到 %d", len(steps))
 	}
 	for _, st := range steps {
 		if st.Status != server.StepPending {

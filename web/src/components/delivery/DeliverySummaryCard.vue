@@ -27,7 +27,7 @@
         <div class="metric">
           <span class="metric-label">进度</span>
           <div class="metric-progress-row">
-            <span class="metric-value">{{ progress.done }}/6</span>
+            <span class="metric-value">{{ progress.done }}/{{ progress.total }}</span>
             <el-progress
               class="metric-progress"
               :percentage="progress.percent"

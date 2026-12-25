@@ -15,6 +15,7 @@
           <span>创建 {{ formatTime(task.created_at) }}</span>
           <span>更新 {{ formatTime(task.updated_at) }}</span>
         </div>
+        <DeliveryTaskResult v-if="task.result" :task="task" />
         <DeliveryTaskLog
           :task="task"
           :loading="loading"
@@ -47,6 +48,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import DeliveryTaskLog from '@/components/delivery/DeliveryTaskLog.vue'
+import DeliveryTaskResult from '@/components/delivery/DeliveryTaskResult.vue'
 import type { Task } from '@/types/api'
 import { taskKindLabel, taskStatusLabel, taskStatusTagType } from '@/utils/delivery'
 import { formatTime } from '@/utils/format'

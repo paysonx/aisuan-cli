@@ -11,7 +11,6 @@ import type {
 export const DELIVERY_STEPS: DeliveryStep[] = [
   'precheck',
   'collect',
-  'stress-plan',
   'stress',
   'second-collect',
   'review',
@@ -20,8 +19,7 @@ export const DELIVERY_STEPS: DeliveryStep[] = [
 export const STEP_LABELS: Record<DeliveryStep, string> = {
   precheck: '预检查',
   collect: '首次采集',
-  'stress-plan': '压测计划',
-  stress: '压力测试',
+  stress: 'GPU 压测',
   'second-collect': '二次采集',
   review: '人工复核',
 }
@@ -57,8 +55,7 @@ export function stepStatusTagType(
 export const TASK_KIND_LABELS: Record<string, string> = {
   precheck: '预检查',
   collect: '首次采集',
-  'stress-plan': '压测计划',
-  stress: '压力测试',
+  stress: 'GPU 压测',
   'second-collect': '二次采集',
   report: '生成报告',
 }
@@ -177,7 +174,6 @@ export interface StepExplanation {
 export const STEP_RUN_KINDS: Record<DeliveryStep, RunStepKind> = {
   precheck: 'precheck',
   collect: 'collect',
-  'stress-plan': 'stress',
   stress: 'stress',
   'second-collect': 'second-collect',
   review: 'report',
@@ -193,8 +189,7 @@ const STEP_RUN_LABELS: Record<DeliveryStep, RunLabelSet> = {
     rerun: '重新首次采集',
     partial: '重试异常模块',
   },
-  'stress-plan': { pending: '开始压力测试', retry: '重试压力测试', rerun: '重新压力测试' },
-  stress: { pending: '开始压力测试', retry: '重试压力测试', rerun: '重新压力测试' },
+  stress: { pending: '开始 GPU 压测', retry: '重试 GPU 压测', rerun: '重新 GPU 压测' },
   'second-collect': {
     pending: '开始二次采集',
     retry: '重试二次采集',
@@ -206,10 +201,9 @@ const STEP_RUN_LABELS: Record<DeliveryStep, RunLabelSet> = {
 const STEP_TASK_KINDS: Record<DeliveryStep, string[]> = {
   precheck: ['precheck'],
   collect: ['collect'],
-  'stress-plan': ['stress'],
   stress: ['stress'],
   'second-collect': ['second-collect'],
-  review: [],
+  review: ['report'],
 }
 
 function parseTimestamp(value?: string): number | null {
@@ -224,8 +218,20 @@ function emptyState(step: DeliveryStep): DeliveryStepState {
 
 function orderedDeliveryStates(steps: DeliveryStepState[]): DeliveryStepState[] {
   const byStep = new Map<DeliveryStep, DeliveryStepState>()
+  let legacyStressPlan: DeliveryStepState | null = null
   for (const state of steps) {
+    const rawStep = String(state.step)
+    if (rawStep === 'stress-plan') {
+      legacyStressPlan = state
+      continue
+    }
     if (DELIVERY_STEPS.includes(state.step)) byStep.set(state.step, state)
+  }
+  if (legacyStressPlan) {
+    const stress = byStep.get('stress')
+    if (!stress || stress.status === 'pending') {
+      byStep.set('stress', { ...legacyStressPlan, step: 'stress' })
+    }
   }
   return DELIVERY_STEPS.map((step) => byStep.get(step) ?? emptyState(step))
 }
@@ -239,17 +245,12 @@ function lastPathSegment(path: string): string {
 }
 
 export function normalizeSteps(steps: DeliveryStepState[], machineId: string): DeliveryStepState[] {
-  const byStep = new Map<DeliveryStep, DeliveryStepState>()
-  for (const state of steps) {
-    if (DELIVERY_STEPS.includes(state.step)) byStep.set(state.step, state)
-  }
-  return DELIVERY_STEPS.map((step) => {
-    const state = byStep.get(step)
-    if (!state) return { machine_id: machineId, step, status: 'pending', updated_at: '' }
-    if (state.status === 'pending') {
-      return { ...state, machine_id: state.machine_id || machineId, started_at: undefined, updated_at: '' }
+  return orderedDeliveryStates(steps).map((state) => {
+    const normalized = { ...state, machine_id: state.machine_id || machineId }
+    if (normalized.status === 'pending') {
+      return { ...normalized, started_at: undefined, updated_at: '' }
     }
-    return { ...state, machine_id: state.machine_id || machineId }
+    return normalized
   })
 }
 
@@ -353,7 +354,7 @@ export function extractRunId(state: DeliveryStepState, collectReport?: CollectRe
     const runDir = collectReport?.run_dir?.trim() ?? ''
     return runDir ? lastPathSegment(runDir) : ''
   }
-  if (state.step === 'stress-plan') {
+  if (state.step === 'stress') {
     const match = state.detail?.match(/运行目录\s+(\S+)/)
     return match ? lastPathSegment(match[1]) : ''
   }
@@ -458,7 +459,7 @@ export function deriveOverallState(
       status: 'done',
       label: '交付完成',
       tagType: 'success',
-      description: '全部 6 步已完成',
+      description: `全部 ${DELIVERY_STEPS.length} 步已完成`,
     }
   }
   const finished = ordered.filter((state) => state.status === 'success').length
@@ -468,7 +469,7 @@ export function deriveOverallState(
       status: 'in_progress',
       label: '进行中',
       tagType: 'info',
-      description: `已完成 ${finished}/6，下一步：${next ? STEP_LABELS[next.step] : STEP_LABELS.review}`,
+      description: `已完成 ${finished}/${DELIVERY_STEPS.length}，下一步：${next ? STEP_LABELS[next.step] : STEP_LABELS.review}`,
     }
   }
   return {
@@ -580,9 +581,8 @@ export function deriveNextAction(steps: DeliveryStepState[], ctx: NextActionCont
       case 'collect':
         label = '开始首次采集'
         break
-      case 'stress-plan':
       case 'stress':
-        label = '开始压力测试'
+        label = '开始 GPU 压测'
         target = 'stress'
         runKind = 'stress'
         break
@@ -651,14 +651,11 @@ export function deriveStepExplanation(
         case 'collect':
           next = '预检查完成后可开始首次采集。'
           break
-        case 'stress-plan':
-          next = '先在“压测计划”选择压测档位。'
-          break
         case 'stress':
-          next = '档位选定后可开始压力测试。'
+          next = '选择压测档位后点击“开始 GPU 压测”。'
           break
         case 'second-collect':
-          next = '压力测试完成后可执行二次采集。'
+          next = 'GPU 压测完成后可执行二次采集。'
           break
         case 'review':
           next = '生成验收报告后进入人工复核。'
@@ -687,12 +684,8 @@ export function deriveStepExplanation(
           : '等待管理员或操作员查看采集结果并继续后续步骤。'
         break
       }
-      case 'stress-plan':
-        what = detail ? `压测计划已生成：${detail}` : '压测计划已生成。'
-        next = canRunFlow ? '可开始压力测试。' : '等待管理员或操作员开始压力测试。'
-        break
       case 'stress':
-        what = '压力测试已完成。'
+        what = 'GPU 压测已完成。'
         next = canRunFlow ? '可继续二次采集。' : '等待管理员或操作员继续二次采集。'
         break
       case 'second-collect':

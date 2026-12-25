@@ -6,7 +6,7 @@
         <el-tag :type="stepStatusTagType(state.status)" size="small" effect="light">
           {{ STEP_STATUS_LABELS[state.status] }}
         </el-tag>
-        <span class="step-index">步骤 {{ stepIndex }}/6</span>
+        <span class="step-index">步骤 {{ stepIndex }}/{{ totalSteps }}</span>
       </div>
 
       <div
@@ -109,7 +109,9 @@
       </p>
     </div>
 
-    <section v-if="state.step === 'stress-plan'" class="step-operations">
+    <DeliveryTaskResult v-if="task?.result" :task="task" />
+
+    <section v-if="state.step === 'stress'" class="step-operations">
       <div class="preset-field">
         <label class="field-label" for="delivery-preset-select">压测档位</label>
         <el-select
@@ -145,14 +147,6 @@
         <el-button size="small" :loading="presetsLoading" @click="emit('load-presets')">
           重试
         </el-button>
-      </div>
-    </section>
-
-    <section v-if="state.step === 'stress'" class="step-operations">
-      <div class="operation-row">
-        <span class="preset-current">
-          当前选择档位：{{ presetName || `${DEFAULT_PRESET}（默认）` }}
-        </span>
       </div>
     </section>
 
@@ -215,7 +209,7 @@
     <section class="log-section">
       <header class="log-head">
         <h3 class="log-title">
-          {{ task ? `任务日志（#${task.id} · ${taskKindLabel(task.kind)}）` : '任务日志' }}
+          {{ task ? `原始任务日志（#${task.id} · ${taskKindLabel(task.kind)}）` : '原始任务日志' }}
         </h3>
         <el-button v-if="task" size="small" @click="emit('toggle-log')">
           {{ logExpanded ? '收起日志' : '展开日志' }}
@@ -239,6 +233,7 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import DeliveryTaskResult from '@/components/delivery/DeliveryTaskResult.vue'
 import DeliveryTaskLog from '@/components/delivery/DeliveryTaskLog.vue'
 import type {
   CollectReport,
@@ -322,6 +317,7 @@ watch(
   },
 )
 
+const totalSteps = DELIVERY_STEPS.length
 const stepIndex = computed(() => DELIVERY_STEPS.indexOf(props.state.step) + 1)
 const timing = computed(() => stepTiming(props.state, props.nowMs))
 const runId = computed(() => extractRunId(props.state, props.collectReport))

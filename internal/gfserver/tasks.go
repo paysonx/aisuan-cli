@@ -48,6 +48,14 @@ func (s *Server) cancelFuncOf(taskID int64) context.CancelFunc {
 
 // updateTask 局部更新任务：status/remoteID/logText 为空时保留原值。
 func (s *Server) updateTask(taskID int64, status server.TaskStatus, remoteID, logText string) server.Task {
+	return s.updateTaskWithResult(taskID, status, remoteID, logText, nil)
+}
+
+// updateTaskWithResult 局部更新任务并写入结构化结果（result 为空时保留原值）。
+// 压测任务日志不再截断；任务进入终态时把完整原始日志落盘供下载。
+func (s *Server) updateTaskWithResult(taskID int64, status server.TaskStatus, remoteID, logText string, result json.RawMessage) server.Task {
+	s.taskMu.Lock()
+	defer s.taskMu.Unlock()
 	t, err := s.store.GetTask(taskID)
 	if err != nil {
 		s.logf("error", "tasks", "读取任务 #%d 失败：%v", taskID, err)
@@ -60,10 +68,20 @@ func (s *Server) updateTask(taskID int64, status server.TaskStatus, remoteID, lo
 		t.RemoteID = remoteID
 	}
 	if logText != "" {
-		t.Log = truncateText(logText, maxTaskLogBytes)
+		t.Log = logText
+	}
+	if len(result) > 0 {
+		t.Result = result
 	}
 	if err := s.store.UpdateTask(t); err != nil {
 		s.logf("error", "tasks", "更新任务 #%d 失败：%v", taskID, err)
+		if status == "" {
+			t.Status = ""
+		}
+		return t
+	}
+	if t.Kind == "stress" && isTerminalTaskStatus(t.Status) && t.Log != "" {
+		s.writeTaskLogFile(t.ID, t.Log)
 	}
 	return t
 }
@@ -197,7 +215,6 @@ func (s *Server) pollRemoteTask(parent context.Context, task server.Task, node s
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	failures := 0
-	lastLogged := ""
 	for {
 		select {
 		case <-parent.Done():
@@ -277,17 +294,13 @@ func (s *Server) pollRemoteTask(parent context.Context, task server.Task, node s
 		failures = 0
 		mapped := mapRemoteStatus(st.Status)
 		if mapped == server.TaskRunning {
-			if output != lastLogged {
-				lastLogged = output
-				s.updateTask(task.ID, server.TaskRunning, "", output)
-			}
+			// 运行中压测日志由 run.log 轮询/手动刷新维护，不用 task show 的 JSON 覆盖。
 			continue
 		}
 		logText := output
 		if st.Error != "" && !strings.Contains(output, st.Error) {
 			logText = strings.TrimSpace(output + "\n" + st.Error)
 		}
-		s.updateTask(task.ID, mapped, "", logText)
 		detail := "远端任务状态：" + st.Status
 		if st.Error != "" {
 			detail = "远端任务失败：" + truncateText(st.Error, 200)
@@ -297,6 +310,7 @@ func (s *Server) pollRemoteTask(parent context.Context, task server.Task, node s
 		} else if mapped == server.TaskCanceled {
 			detail = "任务已取消"
 		}
+		s.updateTaskWithResult(task.ID, mapped, "", logText, genericTaskResult("stress", mapped, detail))
 		if hasStep {
 			stepStatus := server.StepFailed
 			if mapped == server.TaskSuccess {

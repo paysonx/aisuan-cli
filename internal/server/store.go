@@ -229,7 +229,41 @@ func (s *Store) migrate() error {
 			return fmt.Errorf("初始化数据库表失败: %w", err)
 		}
 	}
+	// 旧库迁移：tasks 表补充结构化结果列。
+	hasResult, err := s.tableHasColumn("tasks", "result_json")
+	if err != nil {
+		return err
+	}
+	if !hasResult {
+		if _, err := s.db.Exec(`ALTER TABLE tasks ADD COLUMN result_json TEXT NOT NULL DEFAULT ''`); err != nil {
+			return fmt.Errorf("迁移 tasks.result_json 失败: %w", err)
+		}
+	}
 	return nil
+}
+
+func (s *Store) tableHasColumn(table, column string) (bool, error) {
+	rows, err := s.db.Query(`PRAGMA table_info(` + table + `)`)
+	if err != nil {
+		return false, fmt.Errorf("查询表结构失败: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var (
+			cid        int
+			name, typ  string
+			notNull    int
+			defaultVal any
+			pk         int
+		)
+		if err := rows.Scan(&cid, &name, &typ, &notNull, &defaultVal, &pk); err != nil {
+			return false, fmt.Errorf("扫描表结构失败: %w", err)
+		}
+		if name == column {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
 }
 
 func unixNano(t time.Time) int64 { return t.UTC().UnixNano() }
@@ -1085,20 +1119,25 @@ type Task struct {
 	Status    TaskStatus `json:"status"`
 	RemoteID  string     `json:"remote_id,omitempty"`
 	Log       string     `json:"log,omitempty"`
-	CreatedAt time.Time  `json:"created_at"`
-	UpdatedAt time.Time  `json:"updated_at"`
+	// Result 是任务完成后服务端生成的结构化结果摘要（JSON 对象），旧任务为空。
+	Result    json.RawMessage `json:"result,omitempty"`
+	CreatedAt time.Time       `json:"created_at"`
+	UpdatedAt time.Time       `json:"updated_at"`
 }
 
-const taskColumns = `id, machine_id, kind, status, remote_id, log, created_at, updated_at`
+const taskColumns = `id, machine_id, kind, status, remote_id, log, result_json, created_at, updated_at`
 
 func scanTask(scanner interface{ Scan(...any) error }) (Task, error) {
 	var t Task
-	var status string
+	var status, resultJSON string
 	var created, updated int64
-	if err := scanner.Scan(&t.ID, &t.MachineID, &t.Kind, &status, &t.RemoteID, &t.Log, &created, &updated); err != nil {
+	if err := scanner.Scan(&t.ID, &t.MachineID, &t.Kind, &status, &t.RemoteID, &t.Log, &resultJSON, &created, &updated); err != nil {
 		return Task{}, err
 	}
 	t.Status = TaskStatus(status)
+	if strings.TrimSpace(resultJSON) != "" {
+		t.Result = json.RawMessage(resultJSON)
+	}
 	t.CreatedAt = fromUnixNano(created)
 	t.UpdatedAt = fromUnixNano(updated)
 	return t, nil
@@ -1117,9 +1156,9 @@ func (s *Store) CreateTask(t Task) (Task, error) {
 		status = TaskPending
 	}
 	now := s.now().UTC()
-	res, err := s.db.Exec(`INSERT INTO tasks(machine_id, kind, status, remote_id, log, created_at, updated_at)
-		VALUES(?, ?, ?, ?, ?, ?, ?)`,
-		t.MachineID, t.Kind, string(status), t.RemoteID, t.Log, unixNano(now), unixNano(now))
+	res, err := s.db.Exec(`INSERT INTO tasks(machine_id, kind, status, remote_id, log, result_json, created_at, updated_at)
+		VALUES(?, ?, ?, ?, ?, ?, ?, ?)`,
+		t.MachineID, t.Kind, string(status), t.RemoteID, t.Log, string(t.Result), unixNano(now), unixNano(now))
 	if err != nil {
 		return Task{}, fmt.Errorf("创建任务失败: %w", err)
 	}
@@ -1129,7 +1168,7 @@ func (s *Store) CreateTask(t Task) (Task, error) {
 	}
 	return Task{
 		ID: id, MachineID: t.MachineID, Kind: t.Kind, Status: status,
-		RemoteID: t.RemoteID, Log: t.Log, CreatedAt: now, UpdatedAt: now,
+		RemoteID: t.RemoteID, Log: t.Log, Result: t.Result, CreatedAt: now, UpdatedAt: now,
 	}, nil
 }
 
@@ -1156,9 +1195,9 @@ func (s *Store) UpdateTask(t Task) error {
 		status = TaskPending
 	}
 	updated := s.now().UTC()
-	res, err := s.db.Exec(`UPDATE tasks SET machine_id = ?, kind = ?, status = ?, remote_id = ?, log = ?, updated_at = ?
+	res, err := s.db.Exec(`UPDATE tasks SET machine_id = ?, kind = ?, status = ?, remote_id = ?, log = ?, result_json = ?, updated_at = ?
 		WHERE id = ?`,
-		t.MachineID, t.Kind, string(status), t.RemoteID, t.Log, unixNano(updated), t.ID)
+		t.MachineID, t.Kind, string(status), t.RemoteID, t.Log, string(t.Result), unixNano(updated), t.ID)
 	if err != nil {
 		return fmt.Errorf("更新任务失败: %w", err)
 	}

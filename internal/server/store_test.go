@@ -1,6 +1,7 @@
 package server
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"os"
@@ -709,6 +710,61 @@ func TestStoreTasksCreateUpdateList(t *testing.T) {
 	}
 	if len(limited) != 1 || limited[0].ID != t2.ID {
 		t.Fatalf("limit=1 应返回最新任务: %+v", limited)
+	}
+}
+
+func TestStoreTaskResultRoundTripAndLegacyMigration(t *testing.T) {
+	// 旧库 tasks 表没有 result_json，OpenStore 必须补列且不丢历史任务。
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "server.db")
+	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(dbPath))
+	if err != nil {
+		t.Fatalf("打开旧库: %v", err)
+	}
+	if _, err := db.Exec(`CREATE TABLE tasks (
+		id INTEGER PRIMARY KEY AUTOINCREMENT, machine_id TEXT NOT NULL, kind TEXT NOT NULL,
+		status TEXT NOT NULL, remote_id TEXT NOT NULL DEFAULT '', log TEXT NOT NULL DEFAULT '',
+		created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)`); err != nil {
+		t.Fatalf("创建旧表: %v", err)
+	}
+	if _, err := db.Exec(`INSERT INTO tasks(machine_id, kind, status, created_at, updated_at) VALUES('m-old','precheck','success',1,1)`); err != nil {
+		t.Fatalf("插入旧任务: %v", err)
+	}
+	_ = db.Close()
+
+	st, err := OpenStore(dir)
+	if err != nil {
+		t.Fatalf("迁移旧库失败: %v", err)
+	}
+	defer st.Close()
+	old, err := st.GetTask(1)
+	if err != nil || old.Result != nil {
+		t.Fatalf("旧任务应保留且 result 为空: %+v err=%v", old, err)
+	}
+
+	res := json.RawMessage(`{"ok":true,"count":3}`)
+	created, err := st.CreateTask(Task{MachineID: "m-1", Kind: "precheck", Result: res})
+	if err != nil {
+		t.Fatalf("CreateTask: %v", err)
+	}
+	got, err := st.GetTask(created.ID)
+	if err != nil {
+		t.Fatalf("GetTask: %v", err)
+	}
+	if string(got.Result) != string(res) {
+		t.Fatalf("Result 未持久化: %s", got.Result)
+	}
+	got.Result = json.RawMessage(`{"ok":false}`)
+	if err := st.UpdateTask(got); err != nil {
+		t.Fatalf("UpdateTask: %v", err)
+	}
+	got2, err := st.GetTask(created.ID)
+	if err != nil || string(got2.Result) != `{"ok":false}` {
+		t.Fatalf("Result 更新失败: %+v err=%v", got2, err)
+	}
+	list, err := st.ListTasks("m-1", 10)
+	if err != nil || len(list) != 1 || string(list[0].Result) != `{"ok":false}` {
+		t.Fatalf("ListTasks result: %+v err=%v", list, err)
 	}
 }
 

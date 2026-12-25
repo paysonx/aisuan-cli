@@ -23,7 +23,7 @@ const withSteps = (patch) => {
   return list
 }
 const allSuccess = () => withSteps(Object.fromEntries(
-  ['precheck', 'collect', 'stress-plan', 'stress', 'second-collect', 'review']
+  ['precheck', 'collect', 'stress', 'second-collect', 'review']
     .map((step) => [step, { status: 'success', detail: '命令完成（退出码 0）', started_at: T0, updated_at: T1 }]),
 ))
 const ctx = (over = {}) => ({
@@ -31,10 +31,10 @@ const ctx = (over = {}) => ({
   collectReport: null, hasLatestReport: false, ...over,
 })
 
-test('normalizeSteps 固定六步且 pending 丢弃时间', () => {
+test('normalizeSteps 固定五步且 pending 丢弃时间', () => {
   const out = normalizeSteps([st('collect', 'pending', '', T0, T1)], 'n-1')
   assert.deepEqual(out.map((s) => s.step), [
-    'precheck', 'collect', 'stress-plan', 'stress', 'second-collect', 'review',
+    'precheck', 'collect', 'stress', 'second-collect', 'review',
   ])
   const collect = out.find((s) => s.step === 'collect')
   assert.equal(collect.started_at, undefined)
@@ -98,7 +98,7 @@ test('复核 detail 解析、退出码 2 与日志截断', () => {
   assert.equal(isTruncatedLog('…(截断)…\nlog'), true)
   assert.equal(isTruncatedLog('plain log'), false)
   assert.equal(extractRunId(st('collect', 'success'), { run_dir: '/var/lib/aisuan/runs/delivery/07E5910_P11B057522/001' }), '001')
-  assert.equal(extractRunId(st('stress-plan', 'success', '档位 burn-30m，运行目录 /var/lib/aisuan/runs/delivery/07E5910_P11B057522/002')), '002')
+  assert.equal(extractRunId(st('stress', 'success', '档位 burn-30m，运行目录 /var/lib/aisuan/runs/delivery/07E5910_P11B057522/002')), '002')
   assert.equal(extractRunId(st('stress', 'running'), null), '')
 })
 
@@ -108,7 +108,6 @@ test('taskForStep 按 kind 取最新任务并优先 taskDetail；collectReportSt
     { id: 9, machine_id: 'n-1', kind: 'collect', status: 'success', created_at: T0, updated_at: T1, log: 'c' },
     { id: 3, machine_id: 'n-1', kind: 'stress', status: 'failed', created_at: T0, updated_at: T1, log: 'older' },
   ]
-  assert.equal(taskForStep('stress-plan', tasks).id, 6)
   assert.equal(taskForStep('stress', tasks).id, 6)
   assert.equal(taskForStep('collect', tasks).id, 9)
   assert.equal(taskForStep('review', tasks), null)
@@ -120,12 +119,12 @@ test('taskForStep 按 kind 取最新任务并优先 taskDetail；collectReportSt
 })
 
 test('run 按钮文案与 runKind 映射', () => {
-  assert.equal(STEP_RUN_KINDS['stress-plan'], 'stress')
+  assert.equal(STEP_RUN_KINDS.stress, 'stress')
   assert.equal(STEP_RUN_KINDS.review, 'report')
   assert.equal(stepRunLabel('collect', 'pending'), '开始首次采集')
   assert.equal(stepRunLabel('collect', 'partial_success'), '重试异常模块')
   assert.equal(stepRunLabel('second-collect', 'failed'), '重试二次采集')
-  assert.equal(stepRunLabel('stress-plan', 'success'), '重新压力测试')
+  assert.equal(stepRunLabel('stress', 'success'), '重新 GPU 压测')
 })
 
 test('deriveDefaultSelectedStep 的优先级', () => {
@@ -141,7 +140,6 @@ test('deriveDefaultSelectedStep 的优先级', () => {
   assert.equal(deriveDefaultSelectedStep(withSteps({
     precheck: { status: 'success' },
     collect: { status: 'success' },
-    'stress-plan': { status: 'success' },
     stress: { status: 'success' },
     'second-collect': { status: 'success' },
     review: { status: 'review' },
@@ -163,7 +161,7 @@ test('deriveOverallState 七条优先级', () => {
     description: '首次采集失败：命令返回退出码 2',
   })
   const review = withSteps({
-    precheck: { status: 'success' }, collect: { status: 'success' }, 'stress-plan': { status: 'success' },
+    precheck: { status: 'success' }, collect: { status: 'success' },
     stress: { status: 'success' }, 'second-collect': { status: 'success' }, review: { status: 'review' },
   })
   assert.equal(deriveOverallState(review).status, 'awaiting_review')
@@ -178,7 +176,7 @@ test('deriveOverallState 七条优先级', () => {
   assert.equal(deriveOverallState(allSuccess()).label, '交付完成')
   const inProgress = withSteps({ precheck: { status: 'success' } })
   assert.equal(deriveOverallState(inProgress).status, 'in_progress')
-  assert.equal(deriveOverallState(inProgress).description, '已完成 1/6，下一步：首次采集')
+  assert.equal(deriveOverallState(inProgress).description, '已完成 1/5，下一步：首次采集')
 })
 
 test('deliveryProgress 与 errorModuleCount', () => {
@@ -187,7 +185,7 @@ test('deliveryProgress 与 errorModuleCount', () => {
     collect: { status: 'partial_success', detail: '部分成功：异常模块 bmc、psu' },
     'second-collect': { status: 'partial_success', detail: '部分成功：异常模块 raid、bmc' },
   })
-  assert.deepEqual(deliveryProgress(steps), { done: 3, total: 6, percent: 50 })
+  assert.deepEqual(deliveryProgress(steps), { done: 3, total: 5, percent: 60 })
   assert.equal(errorModuleCount(steps, { modules: { bmc: { status: 'error' }, psu: { status: 'error' } } }), 3)
 })
 
@@ -215,7 +213,7 @@ test('deriveNextAction 主操作与权限/凭据', () => {
   assert.equal(deriveNextAction(partial, ctx()).label, '全量重新采集')
 
   const review = withSteps({
-    precheck: { status: 'success' }, collect: { status: 'success' }, 'stress-plan': { status: 'success' },
+    precheck: { status: 'success' }, collect: { status: 'success' },
     stress: { status: 'success' }, 'second-collect': { status: 'success' }, review: { status: 'review' },
   })
   assert.equal(deriveNextAction(review, ctx()).label, '填写复核结论')

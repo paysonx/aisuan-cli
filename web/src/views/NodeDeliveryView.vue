@@ -2,7 +2,7 @@
   <div class="delivery-view">
     <PageHeader title="交付流程" :subtitle="machineId ? `机器：${machineId}` : '未指定机器'">
       <template #extra>
-        <el-button :icon="Refresh" :loading="loading" @click="loadAll(true)">刷新</el-button>
+        <el-button :icon="Refresh" :loading="loading" @click="handleRefresh">刷新</el-button>
         <el-button v-if="machineId" :icon="Key" @click="credentialDrawer = true">节点详情</el-button>
         <el-button :icon="ArrowLeft" @click="goBack">返回列表</el-button>
       </template>
@@ -202,6 +202,7 @@ import {
   fetchSteps,
   fetchTask,
   fetchTasks,
+  refreshTaskLog,
   runStep,
   submitReview,
 } from '@/api'
@@ -410,6 +411,31 @@ async function refreshCollectReport(): Promise<void> {
   }
 }
 
+async function refreshActiveStressLogs(): Promise<void> {
+  const active = tasks.value.filter(
+    (task) => task.kind === 'stress' && isTaskActive(task.status),
+  )
+  if (active.length === 0) return
+  const results = await Promise.allSettled(active.map((task) => refreshTaskLog(task.id)))
+  for (const outcome of results) {
+    if (outcome.status !== 'fulfilled') continue
+    const updated = outcome.value.task
+    const index = tasks.value.findIndex((task) => task.id === updated.id)
+    if (index >= 0) tasks.value[index] = updated
+    if (taskDetail.value?.id === updated.id) taskDetail.value = updated
+    if (drawerTask.value?.id === updated.id) drawerTask.value = updated
+  }
+}
+
+async function handleRefresh(): Promise<void> {
+  loading.value = true
+  try {
+    await refreshActiveStressLogs()
+  } finally {
+    await loadAll(true)
+  }
+}
+
 async function loadAll(showSpinner = false): Promise<void> {
   const id = machineId.value
   if (!id) return
@@ -495,6 +521,7 @@ async function refreshTasks(): Promise<void> {
   if (!id) return
   tasksRefreshing.value = true
   try {
+    await refreshActiveStressLogs()
     const [stepsRes, tasksRes] = await Promise.all([
       fetchSteps(id),
       fetchTasks({ machine_id: id, limit: TASK_LIMIT }),
@@ -735,6 +762,16 @@ function openTaskDrawer(task: Task): void {
   drawerTaskId.value = task.id
   drawerError.value = ''
   void loadDrawerTask()
+  if (task.kind === 'stress' && isTaskActive(task.status)) {
+    void refreshTaskLog(task.id)
+      .then((res) => {
+        if (!drawerOpen.value || drawerTaskId.value !== task.id) return
+        drawerTask.value = res.task
+      })
+      .catch(() => {
+        // 手动刷新失败时保留已加载的日志
+      })
+  }
 }
 
 async function loadDrawerTask(): Promise<void> {

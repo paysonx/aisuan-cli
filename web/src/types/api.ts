@@ -220,13 +220,7 @@ export interface AuditListParams {
 
 // ---- 交付流程 ----
 
-export type DeliveryStep =
-  | 'precheck'
-  | 'collect'
-  | 'stress-plan'
-  | 'stress'
-  | 'second-collect'
-  | 'review'
+export type DeliveryStep = 'precheck' | 'collect' | 'stress' | 'second-collect' | 'review'
 
 export type StepStatus = 'pending' | 'running' | 'success' | 'failed' | 'review' | 'partial_success'
 
@@ -243,6 +237,46 @@ export type RunStepKind = 'precheck' | 'collect' | 'stress' | 'second-collect' |
 
 export type TaskStatus = 'pending' | 'running' | 'success' | 'failed' | 'canceled' | 'partial_success'
 
+export interface TaskResultTool {
+  name: string
+  present: boolean
+  version?: string
+}
+
+export interface TaskResultModule {
+  name: string
+  status: string
+  warnings?: string[]
+}
+
+export interface TaskResultRow {
+  field: string
+  first: string
+  second: string
+  diff: boolean
+}
+
+export interface TaskResult {
+  kind: string
+  status: TaskStatus
+  summary?: string
+  error?: string
+  tools?: TaskResultTool[]
+  required?: string[]
+  missing?: string[]
+  ok?: boolean
+  modules?: TaskResultModule[]
+  modules_total?: number
+  abnormal_modules?: string[]
+  rows?: TaskResultRow[]
+  diff_count?: number
+  gpu_status?: string
+  run_dir?: string
+  config_sheet_items?: number
+  anomaly_count?: number
+  unverified_count?: number
+}
+
 export interface Task {
   id: number
   machine_id: string
@@ -250,6 +284,7 @@ export interface Task {
   status: TaskStatus
   remote_id?: string
   log?: string
+  result?: TaskResult
   created_at: string
   updated_at: string
 }

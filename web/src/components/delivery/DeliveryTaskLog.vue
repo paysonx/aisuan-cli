@@ -3,14 +3,18 @@
     <header v-if="showTitle || task" class="task-log-head">
       <div class="task-log-heading">
         <span v-if="showTitle" class="task-log-title">{{ title }}</span>
-        <el-tag v-if="truncated" type="warning" size="small" effect="light">
-          仅显示最近 8KB 日志
-        </el-tag>
         <span v-if="loading" class="task-log-loading">日志加载中…</span>
       </div>
       <div v-if="task" class="task-log-actions">
         <el-button size="small" :icon="CopyDocument" @click="handleCopy">复制日志</el-button>
-        <el-button size="small" :icon="Download" @click="handleDownload">下载日志</el-button>
+        <el-button
+          size="small"
+          :icon="Download"
+          :loading="downloading"
+          @click="handleDownload"
+        >
+          下载日志
+        </el-button>
         <el-button
           v-if="canRunFlow && isTaskActive(task.status)"
           type="danger"
@@ -37,11 +41,12 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { CopyDocument, Download } from '@element-plus/icons-vue'
+import { downloadTaskLog } from '@/api'
 import type { Task } from '@/types/api'
-import { isTaskActive, isTruncatedLog, taskKindLabel } from '@/utils/delivery'
+import { isTaskActive, taskKindLabel } from '@/utils/delivery'
 
 const props = withDefaults(
   defineProps<{
@@ -65,7 +70,7 @@ const title = computed(() => {
   return `任务 #${props.task.id} · ${taskKindLabel(props.task.kind)}`
 })
 
-const truncated = computed(() => isTruncatedLog(props.task?.log))
+const downloading = ref(false)
 
 async function handleCopy() {
   const text = props.task?.log ?? ''
@@ -77,17 +82,16 @@ async function handleCopy() {
   }
 }
 
-function handleDownload() {
-  if (!props.task) return
-  const blob = new Blob([props.task.log ?? ''], { type: 'text/plain;charset=utf-8' })
-  const url = URL.createObjectURL(blob)
-  const link = document.createElement('a')
-  link.href = url
-  link.download = `task-${props.task.id}.log`
-  document.body.appendChild(link)
-  link.click()
-  link.remove()
-  URL.revokeObjectURL(url)
+async function handleDownload() {
+  if (!props.task || downloading.value) return
+  downloading.value = true
+  try {
+    await downloadTaskLog(props.task.id, `task-${props.task.id}.log`)
+  } catch (err) {
+    ElMessage.error(err instanceof Error && err.message ? err.message : '任务日志下载失败')
+  } finally {
+    downloading.value = false
+  }
 }
 </script>
 

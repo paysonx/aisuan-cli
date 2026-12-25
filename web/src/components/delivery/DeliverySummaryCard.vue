@@ -60,7 +60,7 @@
         <template v-else>
           <el-button
             type="primary"
-            :disabled="busy || action.disabled"
+            :disabled="(busy && action.kind !== 'view-log') || action.disabled"
             :title="action.disabledReason || undefined"
             @click="emit('action')"
           >

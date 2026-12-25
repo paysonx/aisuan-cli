@@ -7,7 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"path"
+	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -533,6 +536,12 @@ func (s *Server) runSyncCommandTask(parent context.Context, task server.Task, no
 			s.logf("error", "delivery", "保存采集报告失败（%s）：%v", task.MachineID, err)
 		}
 	}
+	if task.Kind == "report" {
+		// 验收报告 PDF 由任务 stdout 指明远端路径；归档到本地 reports 目录并写入 reports 表，
+		// 这样节点详情 recent_reports 与“下载最新报告”在刷新后可见。
+		// 归档失败只记日志，不改变任务成功状态。
+		s.archiveAcceptanceReport(conn, task.MachineID, res.Stdout)
+	}
 	s.updateTask(task.ID, server.TaskSuccess, "", logText)
 	if hasStep {
 		s.setStep(task.MachineID, step, server.StepSuccess, "命令完成（退出码 0）", nil)
@@ -542,6 +551,118 @@ func (s *Server) runSyncCommandTask(parent context.Context, task server.Task, no
 		s.setStep(task.MachineID, server.StepReview, server.StepReviewPending, "报告已生成，待人工复核", nil)
 	}
 	s.logf("success", "tasks", "任务 #%d（%s %s）完成", task.ID, task.Kind, task.MachineID)
+}
+
+type generatedReportOutput struct {
+	RunDir           string `json:"run_dir"`
+	PDFPath          string `json:"pdf_path"`
+	ConfigSheetPath  string `json:"config_sheet_path"`
+	EvidencePath     string `json:"evidence_path"`
+	EvidenceArchive  string `json:"evidence_archive"`
+	ConfigSheetItems int    `json:"config_sheet_items"`
+	AnomalyCount     int    `json:"anomaly_count"`
+	UnverifiedCount  int    `json:"unverified_count"`
+}
+
+type acceptanceReportManifest struct {
+	Kind             string `json:"kind"`
+	RunDir           string `json:"run_dir"`
+	PDFPath          string `json:"pdf_path"`
+	ConfigSheetPath  string `json:"config_sheet_path,omitempty"`
+	EvidencePath     string `json:"evidence_path,omitempty"`
+	EvidenceArchive  string `json:"evidence_archive,omitempty"`
+	ConfigSheetItems int    `json:"config_sheet_items"`
+	AnomalyCount     int    `json:"anomaly_count"`
+	UnverifiedCount  int    `json:"unverified_count"`
+}
+
+// acceptancePDFPathPattern 限定验收报告 PDF 只能来自既有交付运行目录的 report.pdf。
+var acceptancePDFPathPattern = regexp.MustCompile(`^/var/lib/aisuan/delivery/[A-Za-z0-9._-]+/[0-9]+/report\.pdf$`)
+
+// archiveAcceptanceReport 把报告任务在节点上生成的 PDF 下载归档到本地 reports 目录，
+// 并登记到 reports 表，供节点详情 recent_reports 与下载端点使用。
+func (s *Server) archiveAcceptanceReport(conn server.SSHConn, machineID, stdout string) {
+	var out generatedReportOutput
+	if err := json.Unmarshal([]byte(strings.TrimSpace(stdout)), &out); err != nil {
+		s.logf("warning", "delivery", "解析验收报告输出失败（%s）：%v", machineID, err)
+		return
+	}
+	pdfPath := strings.TrimSpace(out.PDFPath)
+	if !acceptancePDFPathPattern.MatchString(pdfPath) {
+		s.logf("warning", "delivery", "验收报告 PDF 路径不合法（%s）：%q", machineID, pdfPath)
+		return
+	}
+	sftp, err := conn.SFTP()
+	if err != nil {
+		s.logf("warning", "delivery", "打开 SFTP 下载验收报告失败（%s）：%v", machineID, err)
+		return
+	}
+	defer sftp.Close()
+
+	reportsDir := s.store.ReportsDir()
+	if err := os.MkdirAll(reportsDir, 0o700); err != nil {
+		s.logf("error", "delivery", "创建报告归档目录失败（%s）：%v", machineID, err)
+		return
+	}
+	tmp, err := os.CreateTemp(reportsDir, ".acceptance-*.tmp")
+	if err != nil {
+		s.logf("error", "delivery", "创建报告临时文件失败（%s）：%v", machineID, err)
+		return
+	}
+	tmpName := tmp.Name()
+	n, dlErr := sftp.Download(pdfPath, tmp)
+	closeErr := tmp.Close()
+	if dlErr != nil || closeErr != nil || n <= 0 {
+		_ = os.Remove(tmpName)
+		if dlErr == nil {
+			dlErr = closeErr
+		}
+		if dlErr == nil {
+			dlErr = fmt.Errorf("下载文件为空")
+		}
+		s.logf("warning", "delivery", "下载验收报告 PDF 失败（%s）：%v", machineID, dlErr)
+		return
+	}
+	if err := os.Chmod(tmpName, 0o600); err != nil {
+		s.logf("warning", "delivery", "设置验收报告权限失败（%s）：%v", machineID, err)
+	}
+	runBase := sanitizeMachineID(path.Base(path.Clean(strings.TrimSpace(out.RunDir))))
+	baseName := fmt.Sprintf("%s_%s_acceptance_%s", sanitizeMachineID(machineID), runBase, s.now().UTC().Format("20060102_150405"))
+	filename := baseName + ".pdf"
+	for suffix := 2; ; suffix++ {
+		if _, statErr := os.Stat(filepath.Join(reportsDir, filename)); errors.Is(statErr, os.ErrNotExist) {
+			break
+		}
+		filename = fmt.Sprintf("%s_%d.pdf", baseName, suffix)
+	}
+	dest := filepath.Join(reportsDir, filename)
+	if err := os.Rename(tmpName, dest); err != nil {
+		_ = os.Remove(tmpName)
+		s.logf("error", "delivery", "保存验收报告文件失败（%s）：%v", machineID, err)
+		return
+	}
+	manifest, err := json.Marshal(acceptanceReportManifest{
+		Kind:             "acceptance_report",
+		RunDir:           out.RunDir,
+		PDFPath:          pdfPath,
+		ConfigSheetPath:  out.ConfigSheetPath,
+		EvidencePath:     out.EvidencePath,
+		EvidenceArchive:  out.EvidenceArchive,
+		ConfigSheetItems: out.ConfigSheetItems,
+		AnomalyCount:     out.AnomalyCount,
+		UnverifiedCount:  out.UnverifiedCount,
+	})
+	if err != nil {
+		_ = os.Remove(dest)
+		s.logf("error", "delivery", "序列化验收报告 manifest 失败（%s）：%v", machineID, err)
+		return
+	}
+	if _, err := s.store.SaveReport(machineID, filename, n, manifest, dest); err != nil {
+		_ = os.Remove(dest)
+		s.logf("error", "delivery", "登记验收报告失败（%s）：%v", machineID, err)
+		return
+	}
+	s.logf("success", "delivery", "验收报告已归档（%s）：%s", machineID, filename)
 }
 
 // prepareRemotePlan 在节点上准备交付运行目录并上传 stress-plan.json。

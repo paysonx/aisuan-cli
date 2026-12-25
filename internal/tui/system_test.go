@@ -443,3 +443,32 @@ func TestHardwareQueryDefaultBackendNoSideEffects(t *testing.T) {
 		t.Errorf("不应创建 run 目录: %v", runs)
 	}
 }
+
+func TestNewAppStartsOnSystemInfoList(t *testing.T) {
+	m := appResize(t, NewApp(testConfig(t)), 120, 40)
+	if m.screen != screenSystem || m.systemMenu == nil || m.systemMenu.cursor != 0 {
+		t.Fatalf("首屏应在系统信息硬件列表且光标在 OEM: screen=%v systemMenu=%v", m.screen, m.systemMenu)
+	}
+	view := m.View()
+	for _, want := range []string{"系统信息", "OEM 厂商信息"} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("首屏缺少 %q:\n%s", want, view)
+		}
+	}
+	if strings.Contains(view, "[?] 请选择:") {
+		t.Fatalf("首屏不应显示主菜单提示:\n%s", view)
+	}
+}
+
+func TestNewAppStartupNarrowTerminal(t *testing.T) {
+	m := appResize(t, NewApp(testConfig(t)), 60, 18)
+	view := m.View()
+	for _, want := range []string{"系统信息", "OEM 厂商信息"} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("窄终端首屏缺少 %q:\n%s", want, view)
+		}
+	}
+	if strings.Contains(view, "█") || strings.Contains(view, "▀") {
+		t.Fatalf("窄终端首屏不应显示像素字标:\n%s", view)
+	}
+}

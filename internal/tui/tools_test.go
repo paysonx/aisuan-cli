@@ -10,7 +10,7 @@ import (
 )
 
 func TestToolMenuShowsFiveToolsInOrder(t *testing.T) {
-	m := appResize(t, NewApp(testConfig(t)), 120, 40)
+	m := openMainMenu(t, appResize(t, NewApp(testConfig(t)), 120, 40))
 	m = appRune(t, m, "t")
 	if m.screen != screenTools || m.toolsMenu == nil {
 		t.Fatalf("t 应进入测试工具菜单: screen=%v", m.screen)
@@ -39,7 +39,7 @@ func TestToolMenuShowsFiveToolsInOrder(t *testing.T) {
 }
 
 func TestToolMenuEnterOpensFormAndEscReturns(t *testing.T) {
-	m := appResize(t, NewApp(testConfig(t)), 120, 40)
+	m := openMainMenu(t, appResize(t, NewApp(testConfig(t)), 120, 40))
 	m = appRune(t, m, "t")
 	m = appKey(t, m, tea.KeyEnter) // 第 0 项 gpuburn
 	if m.screen != screenToolForm || m.toolForm == nil {
@@ -59,7 +59,7 @@ func TestToolMenuEnterOpensFormAndEscReturns(t *testing.T) {
 }
 
 func TestToolMenuNavigateClampAndEnter(t *testing.T) {
-	m := appResize(t, NewApp(testConfig(t)), 120, 40)
+	m := openMainMenu(t, appResize(t, NewApp(testConfig(t)), 120, 40))
 	m = appRune(t, m, "t")
 	for i := 0; i < 20; i++ {
 		m = appKey(t, m, tea.KeyDown)
@@ -209,7 +209,7 @@ func TestValidateToolFormErrors(t *testing.T) {
 }
 
 func TestToolFormEditingEsc(t *testing.T) {
-	m := appResize(t, NewApp(testConfig(t)), 120, 40)
+	m := openMainMenu(t, appResize(t, NewApp(testConfig(t)), 120, 40))
 	m = appRune(t, m, "t")
 	m = appKey(t, m, tea.KeyEnter) // gpuburn，光标在 gpu_ids
 	m = appKey(t, m, tea.KeyEnter) // 进入编辑
@@ -228,7 +228,7 @@ func TestToolFormEditingEsc(t *testing.T) {
 
 func TestToolFormConfirmDefaultCancel(t *testing.T) {
 	fb := &fakeBackend{}
-	m := appResize(t, NewApp(newTestConfig(t, fb)), 120, 40)
+	m := openMainMenu(t, appResize(t, NewApp(newTestConfig(t, fb)), 120, 40))
 	m = appRune(t, m, "t")
 	m = appKey(t, m, tea.KeyEnter) // gpuburn
 	for i := 0; i < 5; i++ {
@@ -265,7 +265,7 @@ func TestToolFormConfirmDefaultCancel(t *testing.T) {
 
 func TestToolFormStartSuccess(t *testing.T) {
 	fb := &fakeBackend{startToolID: "task-abc"}
-	m := appResize(t, NewApp(newTestConfig(t, fb)), 120, 40)
+	m := openMainMenu(t, appResize(t, NewApp(newTestConfig(t, fb)), 120, 40))
 	m = appRune(t, m, "t")
 	m = appKey(t, m, tea.KeyEnter) // gpuburn
 	// 输入 GPU 编号 0,1
@@ -316,7 +316,7 @@ func TestToolFormStartSuccess(t *testing.T) {
 
 func TestToolFormStartFailureKeepsForm(t *testing.T) {
 	fb := &fakeBackend{startToolErr: errors.New("systemd 启动失败: permission denied")}
-	m := appResize(t, NewApp(newTestConfig(t, fb)), 120, 40)
+	m := openMainMenu(t, appResize(t, NewApp(newTestConfig(t, fb)), 120, 40))
 	m = appRune(t, m, "t")
 	m = appKey(t, m, tea.KeyEnter) // gpuburn
 	m = appKey(t, m, tea.KeyEnter)
@@ -348,7 +348,7 @@ func TestToolFormStartFailureKeepsForm(t *testing.T) {
 
 func TestToolFormSubmitDisablesRepeat(t *testing.T) {
 	fb := &fakeBackend{}
-	m := appResize(t, NewApp(newTestConfig(t, fb)), 120, 40)
+	m := openMainMenu(t, appResize(t, NewApp(newTestConfig(t, fb)), 120, 40))
 	m = appRune(t, m, "t")
 	m = appKey(t, m, tea.KeyEnter) // gpuburn
 	for i := 0; i < 5; i++ {
@@ -387,7 +387,7 @@ func TestToolFormSubmitDisablesRepeat(t *testing.T) {
 
 func TestToolFormStaleResponseDropped(t *testing.T) {
 	fb := &fakeBackend{}
-	m := appResize(t, NewApp(newTestConfig(t, fb)), 120, 40)
+	m := openMainMenu(t, appResize(t, NewApp(newTestConfig(t, fb)), 120, 40))
 	m = appRune(t, m, "t")
 	m = appKey(t, m, tea.KeyEnter) // gpuburn
 	for i := 0; i < 5; i++ {

@@ -49,6 +49,7 @@ func TestIntegrationFullTreeNavigationAndEscLayers(t *testing.T) {
 		t.Helper()
 		d := &appDriver{t: t, m: NewApp(cfg)}
 		d.step(tea.WindowSizeMsg{Width: 120, Height: 40})
+		d.m = openMainMenu(t, d.m)
 		return d
 	}
 
@@ -191,7 +192,7 @@ func TestIntegrationQuitOnlyAtMainCtrlCAnywhere(t *testing.T) {
 	fb := fullTreeBackend()
 	cfg := newTestConfig(t, fb)
 
-	m := appResize(t, NewApp(cfg), 120, 40)
+	m := openMainMenu(t, appResize(t, NewApp(cfg), 120, 40))
 	out, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("q")})
 	_ = out
 	if cmd == nil || cmd() != tea.Quit() {
@@ -200,6 +201,7 @@ func TestIntegrationQuitOnlyAtMainCtrlCAnywhere(t *testing.T) {
 
 	d := &appDriver{t: t, m: NewApp(cfg)}
 	d.step(tea.WindowSizeMsg{Width: 120, Height: 40})
+	d.m = openMainMenu(t, d.m)
 	d.key("l")
 	d.key("down")
 	d.key("enter")
@@ -230,6 +232,7 @@ func TestIntegrationSixPhaseFlowCompletesUnderHierarchy(t *testing.T) {
 	cfg := newTestConfig(t, fb)
 	d := &appDriver{t: t, m: NewApp(cfg)}
 	d.step(tea.WindowSizeMsg{Width: 120, Height: 40})
+	d.m = openMainMenu(t, d.m)
 
 	d.key("d")
 	if d.m.screen != screenFlow || d.m.flowMenu == nil {
@@ -253,7 +256,7 @@ func TestIntegrationSixPhaseFlowCompletesUnderHierarchy(t *testing.T) {
 
 	fresh := NewApp(cfg)
 	mustContain(t, fresh.View(), "已完成 1/6")
-	fresh = appRune(t, fresh, "d")
+	fresh = appRune(t, openMainMenu(t, fresh), "d")
 	mustContain(t, fresh.View(), "下一分区: Z2 硬件采集")
 }
 
@@ -273,7 +276,7 @@ func TestIntegrationSystemAndToolReadOnly(t *testing.T) {
 		}
 		cfg.Backend = db
 
-		m := appResize(t, NewApp(cfg), 120, 40)
+		m := openMainMenu(t, appResize(t, NewApp(cfg), 120, 40))
 		m = appRune(t, m, "s")
 		out, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 		m = out.(appModel)
@@ -308,7 +311,7 @@ func TestIntegrationSystemAndToolReadOnly(t *testing.T) {
 		}
 		cfg.Backend = db
 
-		m := appResize(t, NewApp(cfg), 120, 40)
+		m := openMainMenu(t, appResize(t, NewApp(cfg), 120, 40))
 		m = appRune(t, m, "t")
 		m = appKey(t, m, tea.KeyEnter) // gpuburn 表单（默认值合法）
 		for i := 0; i < 5; i++ {
@@ -354,7 +357,7 @@ func TestIntegrationTaskLogPollingStopsAtTerminal(t *testing.T) {
 	}
 	cfg := newTestConfig(t, fb)
 	cfg.TickInterval = time.Millisecond
-	m := appResize(t, NewApp(cfg), 120, 40)
+	m := openMainMenu(t, appResize(t, NewApp(cfg), 120, 40))
 	m = appRune(t, m, "l")
 	m = appKey(t, m, tea.KeyDown) // 压测任务
 	out, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
@@ -419,6 +422,7 @@ func TestIntegrationHistoryBrowseLeavesTreeUnchanged(t *testing.T) {
 
 	d := &appDriver{t: t, m: NewApp(cfg)}
 	d.step(tea.WindowSizeMsg{Width: 120, Height: 40})
+	d.m = openMainMenu(t, d.m)
 	d.key("l")
 	d.key("enter") // 历史运行列表
 	d.key("enter") // 运行详情
@@ -445,7 +449,7 @@ func TestIntegrationHistoryBrowseLeavesTreeUnchanged(t *testing.T) {
 // 工具表单后，旧查询响应到达不得污染当前页面。
 func TestIntegrationStaleAsyncResponseNoPollution(t *testing.T) {
 	fb := &fakeBackend{queryHWResult: HardwareResult{Status: contract.ModuleOK, Text: "迟到查询结果"}}
-	m := appResize(t, NewApp(newTestConfig(t, fb)), 120, 40)
+	m := openMainMenu(t, appResize(t, NewApp(newTestConfig(t, fb)), 120, 40))
 	m = appRune(t, m, "s")
 	out, queryCmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	m = out.(appModel)
@@ -485,6 +489,7 @@ func TestIntegrationNarrowWideTerminalsNoPanic(t *testing.T) {
 	d := &appDriver{t: t, m: NewApp(cfg)}
 
 	d.step(tea.WindowSizeMsg{Width: 24, Height: 8})
+	d.m = openMainMenu(t, d.m)
 	d.key("s")
 	d.key("enter")
 	if d.m.screen != screenHWResult {
@@ -527,7 +532,7 @@ func TestIntegrationExplicitConfirmCancel(t *testing.T) {
 	}
 	cfg := Config{Root: root, MachineID: "m1", RunID: "run-1", Backend: fb}
 
-	m := appResize(t, NewApp(cfg), 120, 40)
+	m := openMainMenu(t, appResize(t, NewApp(cfg), 120, 40))
 	// 导航：历史日志 → 压测任务 → 任务列表 → 运行中任务日志。
 	m = appRune(t, m, "l")
 	m = appKey(t, m, tea.KeyDown)

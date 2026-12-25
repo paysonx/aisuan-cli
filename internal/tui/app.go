@@ -140,6 +140,8 @@ func NewApp(cfg Config) appModel {
 	m := appModel{cfg: cfg, width: 100, height: 30}
 	m.reloadState()
 	m.cursor = 0
+	m.screen = screenSystem
+	m.systemMenu = &systemMenuModel{cursor: 0}
 	return m
 }
 
@@ -299,15 +301,15 @@ func (m appModel) updateMainMenu(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.cursor++
 		}
 		return m, nil
-	case "d":
+	case "s":
 		m.cursor = 0
+		return m.openSystemMenu()
+	case "d":
+		m.cursor = 1
 		return m.openFlow()
 	case "t":
-		m.cursor = 1
-		return m.openToolsMenu()
-	case "s":
 		m.cursor = 2
-		return m.openSystemMenu()
+		return m.openToolsMenu()
 	case "l":
 		m.cursor = 3
 		return m.openHistoryMenu()
@@ -321,11 +323,11 @@ func (m appModel) updateMainMenu(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 func (m appModel) openMainCurrent() (tea.Model, tea.Cmd) {
 	switch m.cursor {
 	case 0:
-		return m.openFlow()
-	case 1:
-		return m.openToolsMenu()
-	case 2:
 		return m.openSystemMenu()
+	case 1:
+		return m.openFlow()
+	case 2:
+		return m.openToolsMenu()
 	case 3:
 		return m.openHistoryMenu()
 	case 4:
@@ -682,6 +684,7 @@ func (m appModel) updateSystemMenu(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "q":
 		return m, tea.Quit
 	case "esc":
+		m.cursor = 0
 		m.screen = screenMain
 		m.systemMenu = nil
 		m.notice = ""

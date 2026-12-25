@@ -12,7 +12,7 @@ import (
 
 func enterFlowMenu(t *testing.T, cfg Config) appModel {
 	t.Helper()
-	m := appResize(t, NewApp(cfg), 120, 40)
+	m := openMainMenu(t, appResize(t, NewApp(cfg), 120, 40))
 	m = appRune(t, m, "d")
 	if m.screen != screenFlow || m.flowMenu == nil {
 		t.Fatalf("应进入交付流程菜单: screen=%v", m.screen)
@@ -166,7 +166,7 @@ func TestFlowMenuDoesNotShowLogo(t *testing.T) {
 }
 
 func TestPlaceholderScreensRouteAndEsc(t *testing.T) {
-	m := appResize(t, NewApp(testConfig(t)), 120, 40)
+	m := openMainMenu(t, appResize(t, NewApp(testConfig(t)), 120, 40))
 	m = appRune(t, m, "s")
 	if m.screen != screenSystem {
 		t.Fatalf("s 应进入系统信息: screen=%v", m.screen)

@@ -78,7 +78,7 @@ func TestRenderLogoRespectsViewport(t *testing.T) {
 }
 
 func TestMenuShowsLogoOnLargeTerminal(t *testing.T) {
-	m := appResize(t, NewApp(testConfig(t)), 120, 40)
+	m := openMainMenu(t, appResize(t, NewApp(testConfig(t)), 120, 40))
 	view := m.View()
 	for _, want := range []string{"█", "▀", "交付工具链 · TUI", "机器: m1", "当前运行: run-7"} {
 		if !strings.Contains(view, want) {
@@ -91,7 +91,7 @@ func TestMenuShowsLogoOnLargeTerminal(t *testing.T) {
 }
 
 func TestMenuFallsBackToSingleLineTitle(t *testing.T) {
-	m := appResize(t, NewApp(testConfig(t)), 60, 18)
+	m := openMainMenu(t, appResize(t, NewApp(testConfig(t)), 60, 18))
 	view := m.View()
 	if strings.Contains(view, "█") || strings.Contains(view, "▀") {
 		t.Fatalf("矮终端不应显示像素字标:\n%s", view)
@@ -104,7 +104,7 @@ func TestMenuFallsBackToSingleLineTitle(t *testing.T) {
 }
 
 func TestPageKeepsCompactTopBar(t *testing.T) {
-	m := appResize(t, NewApp(testConfig(t)), 120, 40)
+	m := openMainMenu(t, appResize(t, NewApp(testConfig(t)), 120, 40))
 	m = appRune(t, m, "d") // 先进入交付流程二级菜单
 	out, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	m = out.(appModel)

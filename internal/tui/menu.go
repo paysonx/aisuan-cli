@@ -17,9 +17,9 @@ type mainMenuItem struct {
 
 // mainMenuItems 是五入口主菜单的固定顺序。
 var mainMenuItems = []mainMenuItem{
+	{"系统信息", "s"},
 	{"交付流程", "d"},
 	{"测试工具", "t"},
-	{"系统信息", "s"},
 	{"历史日志", "l"},
 	{"退出", "q"},
 }

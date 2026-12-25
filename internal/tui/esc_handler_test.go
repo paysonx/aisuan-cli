@@ -16,6 +16,7 @@ func TestAppStressPrepEscCancelsInputThenReturnsFlow(t *testing.T) {
 	cfg := newTestConfig(t, fb)
 	d := &appDriver{t: t, m: NewApp(cfg)}
 	d.step(tea.WindowSizeMsg{Width: 120, Height: 40})
+	d.m = openMainMenu(t, d.m)
 
 	d.key("d")     // 交付流程菜单
 	d.key("down")  // Z2
@@ -78,6 +79,7 @@ func TestAppReviewEscCancelsReasonInputThenReturnsFlow(t *testing.T) {
 	cfg := newTestConfig(t, fb)
 	d := &appDriver{t: t, m: NewApp(cfg)}
 	d.step(tea.WindowSizeMsg{Width: 120, Height: 40})
+	d.m = openMainMenu(t, d.m)
 
 	d.key("d") // 交付流程菜单
 	for i := 0; i < 4; i++ {

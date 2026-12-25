@@ -17,7 +17,7 @@ import (
 // enterTaskList 从主菜单进入历史日志二级菜单再进入压测任务列表，返回列表模型与加载命令。
 func enterTaskList(t *testing.T, cfg Config) (appModel, tea.Cmd) {
 	t.Helper()
-	m := appResize(t, NewApp(cfg), 120, 40)
+	m := openMainMenu(t, appResize(t, NewApp(cfg), 120, 40))
 	m = appRune(t, m, "l")
 	if m.screen != screenHistory || m.historyMenu == nil {
 		t.Fatalf("l 应进入历史日志菜单: screen=%v", m.screen)

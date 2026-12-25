@@ -146,6 +146,7 @@ func TestAppSixPhaseFlowPersistsAndRestores(t *testing.T) {
 
 	d := &appDriver{t: t, m: NewApp(cfg)}
 	d.step(tea.WindowSizeMsg{Width: 120, Height: 40})
+	d.m = openMainMenu(t, d.m)
 
 	menu := d.m.View()
 	mustContain(t, menu, "机器: m1")
@@ -292,7 +293,7 @@ func TestAppSixPhaseFlowPersistsAndRestores(t *testing.T) {
 	fresh := NewApp(cfg)
 	freshView := fresh.View()
 	mustContain(t, freshView, "已完成 6/6")
-	fresh = appRune(t, fresh, "d")
+	fresh = appRune(t, openMainMenu(t, fresh), "d")
 	mustContain(t, fresh.View(), "全部分区已完成")
 	if _, err := flow.LoadState(cfg.Root, cfg.MachineID); err != nil {
 		t.Fatalf("重进后读取状态失败: %v", err)
@@ -321,7 +322,7 @@ func TestAppLoadsCLIWrittenState(t *testing.T) {
 	cfg := newTestConfig(t, fb)
 	cfg.Root = root
 	cfg.MachineID = "m-cli"
-	m := NewApp(cfg)
+	m := openMainMenu(t, NewApp(cfg))
 	if m.cursor != 0 {
 		t.Fatalf("主菜单光标应在第 0 项（交付流程），实际 %d", m.cursor)
 	}

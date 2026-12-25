@@ -58,7 +58,7 @@ func enterSystemMenu(t *testing.T, m appModel) appModel {
 }
 
 func TestMainMenuShowsFiveEntriesAndPrompt(t *testing.T) {
-	m := appResize(t, NewApp(testConfig(t)), 120, 40)
+	m := openMainMenu(t, appResize(t, NewApp(testConfig(t)), 120, 40))
 	view := m.View()
 	for _, want := range []string{
 		"交付流程", "测试工具", "系统信息", "历史日志", "退出",
@@ -78,38 +78,38 @@ func TestMainMenuShowsFiveEntriesAndPrompt(t *testing.T) {
 }
 
 func TestMainMenuInitialCursor(t *testing.T) {
-	m := NewApp(testConfig(t))
+	m := openMainMenu(t, appResize(t, NewApp(testConfig(t)), 120, 40))
 	if m.cursor != 0 {
-		t.Fatalf("初始光标应在第 0 项交付流程，got %d", m.cursor)
+		t.Fatalf("主菜单初始光标应在第 0 项系统信息，got %d", m.cursor)
 	}
 }
 
 func TestMainMenuLetterKeysRoute(t *testing.T) {
-	m := appResize(t, NewApp(testConfig(t)), 120, 40)
+	m := openMainMenu(t, appResize(t, NewApp(testConfig(t)), 120, 40))
 	m = appRune(t, m, "d")
 	if m.screen != screenFlow || m.flowMenu == nil {
 		t.Fatalf("d 应进入交付流程菜单: screen=%v", m.screen)
 	}
 
-	m = appResize(t, NewApp(testConfig(t)), 120, 40)
+	m = openMainMenu(t, appResize(t, NewApp(testConfig(t)), 120, 40))
 	m = appRune(t, m, "t")
 	if m.screen != screenTools || m.toolsMenu == nil {
 		t.Fatalf("t 应进入测试工具: screen=%v", m.screen)
 	}
 
-	m = appResize(t, NewApp(testConfig(t)), 120, 40)
+	m = openMainMenu(t, appResize(t, NewApp(testConfig(t)), 120, 40))
 	m = appRune(t, m, "s")
 	if m.screen != screenSystem {
 		t.Fatalf("s 应进入系统信息: screen=%v", m.screen)
 	}
 
-	m = appResize(t, NewApp(testConfig(t)), 120, 40)
+	m = openMainMenu(t, appResize(t, NewApp(testConfig(t)), 120, 40))
 	m = appRune(t, m, "l")
 	if m.screen != screenHistory {
 		t.Fatalf("l 应进入历史日志: screen=%v", m.screen)
 	}
 
-	m = appResize(t, NewApp(testConfig(t)), 120, 40)
+	m = openMainMenu(t, appResize(t, NewApp(testConfig(t)), 120, 40))
 	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("q")})
 	if cmd == nil {
 		t.Fatal("q 应退出")
@@ -120,14 +120,25 @@ func TestMainMenuLetterKeysRoute(t *testing.T) {
 }
 
 func TestMainMenuEnterRoutesByCursor(t *testing.T) {
-	m := appResize(t, NewApp(testConfig(t)), 120, 40)
+	m := openMainMenu(t, appResize(t, NewApp(testConfig(t)), 120, 40))
 	out, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	m = out.(appModel)
-	if m.screen != screenFlow {
-		t.Fatalf("Enter 第 0 项应进入交付流程: screen=%v", m.screen)
+	if m.screen != screenSystem {
+		t.Fatalf("Enter 第 0 项应进入系统信息: screen=%v", m.screen)
 	}
 
-	m = appResize(t, NewApp(testConfig(t)), 120, 40)
+	m = openMainMenu(t, appResize(t, NewApp(testConfig(t)), 120, 40))
+	m = appKey(t, m, tea.KeyDown)
+	if m.cursor != 1 {
+		t.Fatalf("光标应在交付流程项，got %d", m.cursor)
+	}
+	out, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = out.(appModel)
+	if m.screen != screenFlow {
+		t.Fatalf("Enter 第 1 项应进入交付流程: screen=%v", m.screen)
+	}
+
+	m = openMainMenu(t, appResize(t, NewApp(testConfig(t)), 120, 40))
 	for i := 0; i < 4; i++ {
 		m = appKey(t, m, tea.KeyDown)
 	}
@@ -141,7 +152,7 @@ func TestMainMenuEnterRoutesByCursor(t *testing.T) {
 }
 
 func TestMainMenuNavigateClamp(t *testing.T) {
-	m := appResize(t, NewApp(testConfig(t)), 120, 40)
+	m := openMainMenu(t, appResize(t, NewApp(testConfig(t)), 120, 40))
 	for i := 0; i < 20; i++ {
 		m = appKey(t, m, tea.KeyDown)
 	}
@@ -155,7 +166,7 @@ func TestMainMenuNavigateClamp(t *testing.T) {
 }
 
 func TestMainMenuEscNoAction(t *testing.T) {
-	m := appResize(t, NewApp(testConfig(t)), 120, 40)
+	m := openMainMenu(t, appResize(t, NewApp(testConfig(t)), 120, 40))
 	out, _ := m.Update(tea.KeyMsg{Type: tea.KeyEsc})
 	m = out.(appModel)
 	if m.screen != screenMain {
@@ -216,7 +227,7 @@ func TestCtrlCQuitsOnAnyScreen(t *testing.T) {
 
 func TestMainMenuReloadPicksUpExternalWrite(t *testing.T) {
 	cfg := testConfig(t)
-	m := appResize(t, NewApp(cfg), 120, 40)
+	m := openMainMenu(t, appResize(t, NewApp(cfg), 120, 40))
 	st, err := flow.LoadState(cfg.Root, cfg.MachineID)
 	if err != nil {
 		t.Fatal(err)
@@ -260,6 +271,44 @@ func TestCommandHasFlags(t *testing.T) {
 	for _, flag := range []string{"machine", "run", "root"} {
 		if cmd.Flags().Lookup(flag) == nil {
 			t.Fatalf("缺少 flag --%s", flag)
+		}
+	}
+}
+
+func TestSystemMenuEscOpensMainMenuAtSystemInfo(t *testing.T) {
+	m := enterSystemMenu(t, appResize(t, NewApp(testConfig(t)), 120, 40))
+	m = appKey(t, m, tea.KeyDown)
+	m = appKey(t, m, tea.KeyDown)
+	m = appKey(t, m, tea.KeyEsc)
+	if m.screen != screenMain || m.cursor != 0 || m.systemMenu != nil {
+		t.Fatalf("硬件列表 Esc 后应到主菜单且光标在系统信息: screen=%v cursor=%d systemMenu=%v", m.screen, m.cursor, m.systemMenu)
+	}
+	view := m.View()
+	last := -1
+	for _, label := range []string{"系统信息", "交付流程", "测试工具", "历史日志", "退出"} {
+		i := strings.Index(view, label)
+		if i < 0 || i <= last {
+			t.Fatalf("主菜单顺序或内容错误，%q index=%d last=%d:\n%s", label, i, last, view)
+		}
+		last = i
+	}
+	m = appRune(t, m, "s")
+	if m.screen != screenSystem || m.systemMenu == nil || m.systemMenu.cursor != 0 {
+		t.Fatalf("主菜单 s 应回到系统信息硬件列表且光标在 OEM: screen=%v systemMenu=%v", m.screen, m.systemMenu)
+	}
+}
+
+func TestMainMenuOrderAndShortcuts(t *testing.T) {
+	want := []mainMenuItem{
+		{"系统信息", "s"}, {"交付流程", "d"}, {"测试工具", "t"},
+		{"历史日志", "l"}, {"退出", "q"},
+	}
+	if len(mainMenuItems) != len(want) {
+		t.Fatalf("主菜单项数=%d, want %d", len(mainMenuItems), len(want))
+	}
+	for i, w := range want {
+		if mainMenuItems[i] != w {
+			t.Fatalf("主菜单第 %d 项=%+v, want %+v", i, mainMenuItems[i], w)
 		}
 	}
 }

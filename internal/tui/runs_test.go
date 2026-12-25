@@ -17,7 +17,7 @@ import (
 // enterRuns 从主菜单进入历史日志二级菜单再进入历史运行列表，返回列表模型与加载命令。
 func enterRuns(t *testing.T, cfg Config) (appModel, tea.Cmd) {
 	t.Helper()
-	m := appResize(t, NewApp(cfg), 120, 40)
+	m := openMainMenu(t, appResize(t, NewApp(cfg), 120, 40))
 	m = appRune(t, m, "l")
 	if m.screen != screenHistory || m.historyMenu == nil {
 		t.Fatalf("l 应进入历史日志菜单: screen=%v", m.screen)
@@ -69,7 +69,7 @@ func nineArtifacts() []ArtifactInfo {
 }
 
 func TestHistoryMenuShowsItemsAndEsc(t *testing.T) {
-	m := appResize(t, NewApp(testConfig(t)), 120, 40)
+	m := openMainMenu(t, appResize(t, NewApp(testConfig(t)), 120, 40))
 	m = appRune(t, m, "l")
 	view := m.View()
 	for _, want := range []string{"历史日志", "历史运行", "压测任务", "返回"} {
@@ -86,7 +86,7 @@ func TestHistoryMenuShowsItemsAndEsc(t *testing.T) {
 
 func TestHistoryMenuEnterRoutes(t *testing.T) {
 	// 历史运行 → runs 列表
-	m := appResize(t, NewApp(testConfig(t)), 120, 40)
+	m := openMainMenu(t, appResize(t, NewApp(testConfig(t)), 120, 40))
 	m = appRune(t, m, "l")
 	out, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	m = out.(appModel)
@@ -95,7 +95,7 @@ func TestHistoryMenuEnterRoutes(t *testing.T) {
 	}
 
 	// 压测任务 → tasks 占位
-	m = appResize(t, NewApp(testConfig(t)), 120, 40)
+	m = openMainMenu(t, appResize(t, NewApp(testConfig(t)), 120, 40))
 	m = appRune(t, m, "l")
 	m = appKey(t, m, tea.KeyDown) // cursor → 压测任务
 	out, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
@@ -108,7 +108,7 @@ func TestHistoryMenuEnterRoutes(t *testing.T) {
 	}
 
 	// 返回 → 主菜单
-	m = appResize(t, NewApp(testConfig(t)), 120, 40)
+	m = openMainMenu(t, appResize(t, NewApp(testConfig(t)), 120, 40))
 	m = appRune(t, m, "l")
 	m = appKey(t, m, tea.KeyDown)
 	m = appKey(t, m, tea.KeyDown) // cursor → 返回
@@ -528,7 +528,7 @@ func TestRunsListEscReturnsToHistory(t *testing.T) {
 }
 
 func TestTaskPlaceholderEscReturnsToHistory(t *testing.T) {
-	m := appResize(t, NewApp(testConfig(t)), 120, 40)
+	m := openMainMenu(t, appResize(t, NewApp(testConfig(t)), 120, 40))
 	m = appRune(t, m, "l")
 	m = appKey(t, m, tea.KeyDown) // cursor → 压测任务
 	out, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})

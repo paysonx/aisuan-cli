@@ -24,6 +24,13 @@ func RenderGPUSectionText(m *contract.Module, section string) string {
 	return buf.String()
 }
 
+// RenderModuleText 返回单个硬件模块的纯文本渲染结果（与 CLI 的 renderModule 一致）。
+func RenderModuleText(name string, m *contract.Module) string {
+	var buf bytes.Buffer
+	renderModule(&buf, name, m)
+	return buf.String()
+}
+
 // RenderToolchainText 返回工具探测结果的纯文本渲染结果。
 func RenderToolchainText(tools map[string]contract.ToolInfo) string {
 	var buf bytes.Buffer

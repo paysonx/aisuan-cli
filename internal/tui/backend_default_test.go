@@ -9,8 +9,12 @@ import (
 	"testing"
 	"time"
 
+	"aisuan/internal/cli"
 	"aisuan/internal/contract"
 	"aisuan/internal/delivery"
+	"aisuan/internal/flow"
+	"aisuan/internal/stress"
+	"aisuan/internal/task"
 )
 
 func defaultBackendTestCfg(t *testing.T) Config {
@@ -198,5 +202,247 @@ func TestDefaultBackendStartStressRunsPlanPipeline(t *testing.T) {
 	}
 	if prog.Total != 2 || prog.Current != 2 || prog.LastTaskID != "task-b" || prog.Running || prog.LastErr != "" {
 		t.Fatalf("计划进度不符合预期: %+v", prog)
+	}
+}
+
+func assertNoTaskSideEffects(t *testing.T, root string) {
+	t.Helper()
+	for _, p := range []string{
+		filepath.Join(root, "state"),
+		filepath.Join(root, "evidence"),
+		filepath.Join(root, "state", ".lock"),
+	} {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Fatalf("只读方法不应创建 %s（stat err=%v）", p, err)
+		}
+	}
+}
+
+func TestDefaultBackendQueryHardwareDelegates(t *testing.T) {
+	cfg := defaultBackendTestCfg(t)
+	db := newDefaultBackend(cfg).(*defaultBackend)
+	var gotModule, gotSection string
+	db.queryHardwareFn = func(ctx context.Context, c cli.SeamConfig, module, gpuSection string) (cli.HardwareQueryResult, error) {
+		gotModule, gotSection = module, gpuSection
+		return cli.HardwareQueryResult{Status: contract.ModulePartial, Text: "gpu 部分采集"}, nil
+	}
+	res, err := db.QueryHardware(context.Background(), HardwareQuery{Module: "gpu", GPUSection: "topo"})
+	if err != nil {
+		t.Fatalf("QueryHardware: %v", err)
+	}
+	if gotModule != "gpu" || gotSection != "topo" {
+		t.Fatalf("seam 收到的参数不符: module=%q section=%q", gotModule, gotSection)
+	}
+	if res.Status != contract.ModulePartial || res.Text != "gpu 部分采集" {
+		t.Fatalf("结果映射不符: %+v", res)
+	}
+}
+
+func TestDefaultBackendListTasksReadOnlyEmpty(t *testing.T) {
+	cfg := defaultBackendTestCfg(t)
+	b := newDefaultBackend(cfg)
+
+	tasks, err := b.ListTasks(context.Background())
+	if err != nil {
+		t.Fatalf("ListTasks: %v", err)
+	}
+	if tasks != nil {
+		t.Fatalf("空 root 应返回 nil 切片，实际 %v", tasks)
+	}
+	assertNoTaskSideEffects(t, cfg.Root)
+}
+
+func TestDefaultBackendLoadTaskReadOnly(t *testing.T) {
+	cfg := defaultBackendTestCfg(t)
+	b := newDefaultBackend(cfg)
+	id := "task-00000000-0000-4000-8000-000000000001"
+	if _, err := b.LoadTask(context.Background(), id); err == nil {
+		t.Fatal("缺失任务应报错")
+	}
+	assertNoTaskSideEffects(t, cfg.Root)
+}
+
+func TestDefaultBackendReadTaskLogReadOnly(t *testing.T) {
+	cfg := defaultBackendTestCfg(t)
+	b := newDefaultBackend(cfg)
+	id := "task-00000000-0000-4000-8000-000000000001"
+	if _, err := b.ReadTaskLog(context.Background(), id); err == nil {
+		t.Fatal("缺失日志应报错")
+	}
+	assertNoTaskSideEffects(t, cfg.Root)
+}
+
+func TestDefaultBackendListTasksPreservesRunning(t *testing.T) {
+	cfg := defaultBackendTestCfg(t)
+	b := newDefaultBackend(cfg)
+	st := task.NewStore(cfg.Root)
+	id := "task-00000000-0000-4000-8000-000000000001"
+	now := time.Now()
+	if err := st.Save(&task.Task{ID: id, Type: "stress", Status: contract.TaskRunning, StartedAt: now, Params: task.Params{}, Summary: map[string]any{}}); err != nil {
+		t.Fatal(err)
+	}
+
+	tasks, err := b.ListTasks(context.Background())
+	if err != nil {
+		t.Fatalf("ListTasks: %v", err)
+	}
+	if len(tasks) != 1 || tasks[0].Status != contract.TaskRunning {
+		t.Fatalf("应原样返回 running 任务: %+v", tasks)
+	}
+
+	reloaded, err := st.Load(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reloaded.Status != contract.TaskRunning {
+		t.Fatalf("running 任务 JSON 被改写为 %s", reloaded.Status)
+	}
+}
+
+func TestDefaultBackendCancelTaskViaManager(t *testing.T) {
+	cfg := defaultBackendTestCfg(t)
+	b := newDefaultBackend(cfg)
+	st := task.NewStore(cfg.Root)
+	id := "task-00000000-0000-4000-8000-000000000001"
+	if err := st.Save(&task.Task{ID: id, Type: "stress", Status: contract.TaskCompleted, StartedAt: time.Now(), Params: task.Params{}, Summary: map[string]any{}}); err != nil {
+		t.Fatal(err)
+	}
+	err := b.CancelTask(context.Background(), id)
+	if err == nil || !strings.Contains(err.Error(), "仅运行中的任务可取消") {
+		t.Fatalf("CancelTask 应经 Manager.Cancel 校验状态，实际 %v", err)
+	}
+}
+
+func TestDefaultBackendListRunsArtifacts(t *testing.T) {
+	cfg := defaultBackendTestCfg(t)
+	b := newDefaultBackend(cfg)
+
+	runs, err := b.ListRuns(context.Background())
+	if err != nil {
+		t.Fatalf("ListRuns: %v", err)
+	}
+	if runs != nil {
+		t.Fatalf("无 run 时应返回 nil，实际 %v", runs)
+	}
+
+	runDir, err := delivery.NewRunDir(cfg.Root, cfg.MachineID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(runDir, "config-sheet.json"), []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"a.txt", "b.txt"} {
+		if err := os.WriteFile(filepath.Join(runDir, "raw", name), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	runs, err = b.ListRuns(context.Background())
+	if err != nil {
+		t.Fatalf("ListRuns: %v", err)
+	}
+	if len(runs) != 1 {
+		t.Fatalf("应有 1 个 run，实际 %d", len(runs))
+	}
+	r := runs[0]
+	if r.Name != "001" || r.Path != runDir {
+		t.Fatalf("run 名称/路径不符: %+v", r)
+	}
+	if r.ModTime == nil {
+		t.Fatal("ModTime 应为非 nil")
+	}
+	if len(r.Artifacts) != 9 {
+		t.Fatalf("固定产物数量应为 9，实际 %d", len(r.Artifacts))
+	}
+	got := map[string]ArtifactInfo{}
+	for _, a := range r.Artifacts {
+		got[a.Name] = a
+	}
+	if a, ok := got["config-sheet.json"]; !ok || !a.Exists {
+		t.Fatalf("config-sheet.json 应存在: %+v", a)
+	}
+	if a, ok := got["raw"]; !ok || !a.Exists || a.Files != 2 {
+		t.Fatalf("raw 目录应存在且 Files=2: %+v", a)
+	}
+	if a, ok := got["stress-plan.json"]; !ok || a.Exists {
+		t.Fatalf("stress-plan.json 应不存在: %+v", a)
+	}
+}
+
+func TestDefaultBackendLoadRunState(t *testing.T) {
+	cfg := defaultBackendTestCfg(t)
+	b := newDefaultBackend(cfg)
+	runDir, err := delivery.NewRunDir(cfg.Root, cfg.MachineID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 状态文件缺失 → DeliveryState=nil、StateErr=nil，且产物保留。
+	d, err := b.LoadRun(context.Background(), "001")
+	if err != nil {
+		t.Fatalf("LoadRun: %v", err)
+	}
+	if d.DeliveryState != nil || d.StateErr != nil {
+		t.Fatalf("状态文件缺失时应为 nil/nil: state=%v err=%v", d.DeliveryState, d.StateErr)
+	}
+	if d.Path != runDir || len(d.Artifacts) != 9 {
+		t.Fatalf("产物信息应保留: %+v", d.RunSummary)
+	}
+
+	// 合法状态 → 返回状态。
+	if err := flow.SaveState(cfg.Root, flow.NewState(cfg.MachineID)); err != nil {
+		t.Fatal(err)
+	}
+	d, err = b.LoadRun(context.Background(), "001")
+	if err != nil {
+		t.Fatalf("LoadRun: %v", err)
+	}
+	if d.DeliveryState == nil || d.StateErr != nil {
+		t.Fatalf("合法状态应返回 DeliveryState: %v %v", d.DeliveryState, d.StateErr)
+	}
+	if d.DeliveryState.MachineID != cfg.MachineID {
+		t.Fatalf("状态 MachineID 不符: %+v", d.DeliveryState)
+	}
+
+	// 损坏状态 → DeliveryState=nil、StateErr!=nil，且产物保留。
+	if err := os.WriteFile(flow.StatePath(cfg.Root, cfg.MachineID), []byte("{bad"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	d, err = b.LoadRun(context.Background(), "001")
+	if err != nil {
+		t.Fatalf("LoadRun 不应因状态损坏而报错: %v", err)
+	}
+	if d.DeliveryState != nil || d.StateErr == nil {
+		t.Fatalf("损坏状态应为 nil/StateErr!=nil: %v %v", d.DeliveryState, d.StateErr)
+	}
+	if d.Path != runDir {
+		t.Fatalf("损坏状态下产物信息应保留: %+v", d.RunSummary)
+	}
+}
+
+func TestDefaultBackendStartTestToolNoDeliveryWrite(t *testing.T) {
+	cfg := defaultBackendTestCfg(t)
+	db := newDefaultBackend(cfg).(*defaultBackend)
+	dur := 60
+	var got stress.StartRequest
+	db.startTestToolFn = func(ctx context.Context, c cli.SeamConfig, req stress.StartRequest) (string, error) {
+		got = req
+		return "task-00000000-0000-4000-8000-000000000001", nil
+	}
+	req := TestToolRequest{Tool: "gpuburn", GPUIds: []int{0, 1}, TimeoutMin: 30, DurationSec: &dur, Doubles: true, TensorCores: true, DCGMLevel: 4}
+	id, err := db.StartTestTool(context.Background(), req)
+	if err != nil {
+		t.Fatalf("StartTestTool: %v", err)
+	}
+	if id != "task-00000000-0000-4000-8000-000000000001" {
+		t.Fatalf("taskID 不符: %s", id)
+	}
+	want := stress.StartRequest{Tool: "gpuburn", GPUIds: []int{0, 1}, TimeoutMin: 30, DurationSec: &dur, Doubles: true, TensorCores: true, DCGMLevel: 4}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("StartRequest 转换不符:\nwant=%+v\ngot=%+v", want, got)
+	}
+	if _, err := os.Stat(delivery.DeliveryBase(cfg.Root, cfg.MachineID)); !os.IsNotExist(err) {
+		t.Fatalf("StartTestTool 不应创建 delivery 目录（stat err=%v）", err)
 	}
 }

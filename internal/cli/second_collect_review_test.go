@@ -22,8 +22,9 @@ func sampleGPUReport(model, temperature string) *contract.Report {
 				Data: map[string]any{
 					"gpus": []contract.Record{
 						{
-							"model":       contract.NewMeasurement(model, "", "nvidia-smi", contract.StatusOK, ""),
-							"temperature": contract.NewMeasurement(temperature, "C", "nvidia-smi", contract.StatusOK, ""),
+							"model":            contract.NewMeasurement(model, "", "nvidia-smi", contract.StatusOK, ""),
+							"temperature":      contract.NewMeasurement(temperature, "C", "nvidia-smi", contract.StatusOK, ""),
+							"ecc_mode_current": contract.NewMeasurement("Enabled", "", "nvidia-smi", contract.StatusOK, ""),
 						},
 					},
 					"count": contract.NewMeasurement(8, "", "nvidia-smi", contract.StatusOK, ""),
@@ -35,23 +36,42 @@ func sampleGPUReport(model, temperature string) *contract.Report {
 }
 
 func TestCompareGPUModulesAndRender(t *testing.T) {
-	first := sampleGPUReport("GPU-A", "35").Modules["gpu"]
-	second := sampleGPUReport("GPU-A", "41").Modules["gpu"]
+	firstReport := sampleGPUReport("GPU-A", "35")
+	secondReport := sampleGPUReport("GPU-A", "41")
+	secondReport.Modules["gpu"].Data["gpus"].([]contract.Record)[0]["ecc_mode_current"] = contract.NewMeasurement("Disabled", "", "nvidia-smi", contract.StatusOK, "")
+	firstReport.Modules["gpu"].Data["nvlink_topology"] = contract.NewMeasurement("GPU0 Legend", "", "nvidia-smi", contract.StatusOK, "")
+	secondReport.Modules["gpu"].Data["nvlink_topology"] = contract.NewMeasurement("GPU0 Legend", "", "nvidia-smi", contract.StatusOK, "")
+	firstReport.Modules["gpu"].Data["p2p_pcie"] = contract.NewMeasurement("GPU0 X", "", "nvidia-smi", contract.StatusOK, "")
+	secondReport.Modules["gpu"].Data["p2p_pcie"] = contract.NewMeasurement("GPU0 X", "", "nvidia-smi", contract.StatusOK, "")
+	first := firstReport.Modules["gpu"]
+	second := secondReport.Modules["gpu"]
 
 	rows := CompareGPUModules(first, second)
 	diffByField := map[string]GPUCompareRow{}
 	for _, row := range rows {
 		diffByField[row.Field] = row
 	}
+	for _, ignored := range []string{"nvlink_topology", "p2p_pcie"} {
+		if _, ok := diffByField[ignored]; ok {
+			t.Errorf("对比表不应包含拓扑类字段 %q", ignored)
+		}
+	}
 	tempRow, ok := diffByField["gpus[0].temperature"]
 	if !ok {
 		t.Fatalf("缺少字段 gpus[0].temperature，rows=%+v", rows)
 	}
-	if !tempRow.Diff {
-		t.Fatalf("温度变化行应标记 Diff: %+v", tempRow)
+	if tempRow.Diff {
+		t.Fatalf("非 ECC 字段（温度）不应标记 Diff: %+v", tempRow)
 	}
 	if tempRow.First != "35 C" || tempRow.Second != "41 C" {
 		t.Fatalf("温度行值不符: %+v", tempRow)
+	}
+	eccRow, ok := diffByField["gpus[0].ecc_mode_current"]
+	if !ok {
+		t.Fatalf("缺少字段 gpus[0].ecc_mode_current，rows=%+v", rows)
+	}
+	if !eccRow.Diff || eccRow.First != "Enabled" || eccRow.Second != "Disabled" {
+		t.Fatalf("ECC 字段变化行应标记 Diff: %+v", eccRow)
 	}
 	if modelRow := diffByField["gpus[0].model"]; modelRow.Diff || modelRow.First != "GPU-A" || modelRow.Second != "GPU-A" {
 		t.Fatalf("相同字段不应标记差异: %+v", modelRow)
@@ -59,14 +79,14 @@ func TestCompareGPUModulesAndRender(t *testing.T) {
 	if countRow := diffByField["count"]; countRow.Diff || countRow.First != "8" {
 		t.Fatalf("count 字段不符: %+v", countRow)
 	}
-	if len(rows) != 3 {
-		t.Fatalf("行数 = %d，期望 3: %+v", len(rows), rows)
+	if len(rows) != 4 {
+		t.Fatalf("行数 = %d，期望 4: %+v", len(rows), rows)
 	}
 
 	var buf bytes.Buffer
 	RenderGPUCompareTable(&buf, rows)
 	text := buf.String()
-	for _, want := range []string{"字段", "首次采集", "二次采集", "差异", "gpus[0].temperature", "35 C", "41 C"} {
+	for _, want := range []string{"字段", "首次采集", "二次采集", "差异", "gpus[0].temperature", "35 C", "41 C", "gpus[0].ecc_mode_current", "Enabled", "Disabled"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("对比表缺少 %q:\n%s", want, text)
 		}
@@ -86,8 +106,8 @@ func TestCompareGPURoundTripKeepsValues(t *testing.T) {
 		t.Fatalf("ReadJSON error = %v", err)
 	}
 	rows := CompareGPUReports(original, &loaded)
-	if len(rows) != 3 {
-		t.Fatalf("行数 = %d，期望 3: %+v", len(rows), rows)
+	if len(rows) != 4 {
+		t.Fatalf("行数 = %d，期望 4: %+v", len(rows), rows)
 	}
 	for _, row := range rows {
 		if row.Diff {

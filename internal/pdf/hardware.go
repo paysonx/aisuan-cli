@@ -23,7 +23,11 @@ func (d *pageDoc) renderHardware(in ReportInput) {
 	d.line(fmt.Sprintf("以下按九模块以表格展示实测硬件数据（来源：collect-1/report.json）；配置单 config-sheet.json 共 %d 条字段，原始明细见证据包。", itemCount), 10.5, colMuted)
 
 	for _, sec := range in.Hardware {
-		d.subHeading(fmt.Sprintf("%s（%s）", report.ModuleLabel(sec.Module), sec.Module))
+		heading := fmt.Sprintf("%s（%s）", report.ModuleLabel(sec.Module), sec.Module)
+		if status := strings.TrimSpace(sec.Status); status != "" {
+			heading += " — " + status
+		}
+		d.subHeading(heading)
 		if strings.TrimSpace(sec.Intro) != "" {
 			d.line(sec.Intro, 9.5, colMuted)
 		}
@@ -41,6 +45,10 @@ func (d *pageDoc) renderHardware(in ReportInput) {
 // 表下汇总行。
 func (d *pageDoc) hardwareTable(tbl HardwareTable) {
 	if d.err != nil {
+		return
+	}
+	if tbl.ECCGrid {
+		d.renderECCGrid(tbl.Title, "", tbl.Headers, tbl.Rows, 2, 10, false)
 		return
 	}
 	if strings.TrimSpace(tbl.Title) != "" {

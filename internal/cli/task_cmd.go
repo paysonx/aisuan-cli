@@ -29,9 +29,8 @@ func newTaskCmd(out io.Writer, in io.Reader, opts *rootOpts, rt *runtime) *cobra
 			"--json 与 -f 同用时按行持续输出 JSON 事件。",
 		Example: "  aisuan task list\n" +
 			"  aisuan task list --json\n" +
-			"  aisuan task show <id> --json\n" +
 			"  aisuan task logs <id> -f\n" +
-			"  aisuan task cancel <id> --json",
+			"  aisuan task logs <id> --json",
 		PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
 			if opts != nil && opts.mock {
 				return &exitError{code: contract.ExitError, msg: taskMockMessage}
@@ -98,9 +97,10 @@ func newTaskListCmd(out io.Writer, opts *rootOpts, rt *runtime) *cobra.Command {
 
 func newTaskShowCmd(out io.Writer, opts *rootOpts, rt *runtime) *cobra.Command {
 	return &cobra.Command{
-		Use:   "show <id>",
-		Short: "显示单个压测任务详情",
-		Long:  "按任务 ID 显示状态、参数、命令、日志路径与摘要。使用 --json 输出完整 Task JSON。",
+		Use:    "show <id>",
+		Hidden: true,
+		Short:  "显示单个压测任务详情",
+		Long:   "按任务 ID 显示状态、参数、命令、日志路径与摘要。使用 --json 输出完整 Task JSON。",
 		Example: "  aisuan task show <id>\n" +
 			"  aisuan task show <id> --json",
 		Args: taskOneArg,
@@ -152,9 +152,10 @@ func newTaskLogsCmd(out io.Writer, opts *rootOpts, rt *runtime) *cobra.Command {
 
 func newTaskCancelCmd(out io.Writer, opts *rootOpts, rt *runtime) *cobra.Command {
 	return &cobra.Command{
-		Use:   "cancel <id>",
-		Short: "取消运行中的压测任务",
-		Long:  "取消指定运行中的压测任务并等待其停止。使用 --json 输出取消后的 Task JSON。",
+		Use:    "cancel <id>",
+		Hidden: true,
+		Short:  "取消运行中的压测任务",
+		Long:   "取消指定运行中的压测任务并等待其停止。使用 --json 输出取消后的 Task JSON。",
 		Example: "  aisuan task cancel <id>\n" +
 			"  aisuan task cancel <id> --json",
 		Args: taskOneArg,

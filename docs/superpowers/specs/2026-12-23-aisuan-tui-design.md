@@ -4,6 +4,8 @@
 范围：`internal/tui/`、TUI 与现有 CLI/任务/交付层之间的只读/接入层（`internal/cli/backend_seam.go` 及必要的小型 helper、`internal/delivery` 只读列表 helper），以及对应测试。
 状态：待批准（五入口信息结构已由用户确认；本文细化交互、数据来源、边界与验收）
 
+> 变更说明（2026-12-25）：默认首屏、硬件顺序与主菜单顺序由 [`2026-12-25-tui-system-info-default-design.md`](../specs/2026-12-25-tui-system-info-default-design.md) 更新，其余页面与约束仍适用。
+
 ## 1. 背景与意图
 
 `aisuan` 的命令行交付能力已经成形：Z1–Z6 交付流程（环境预检/硬件采集/压测准备/压测执行/复核/报告）、`aisuan --cpu/--memory/...` 硬件查询、`aisuan gpu ...` 只读 GPU 分段查询、`aisuan gpu stress ...` 单工具压测/诊断、`aisuan gpu task ...` 任务与日志，以及可被 CLI 与 TUI 共用的 `internal/cli/backend_seam.go` 接入层。

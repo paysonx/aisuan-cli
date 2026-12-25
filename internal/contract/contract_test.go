@@ -32,6 +32,7 @@ func TestModuleStatusConstants(t *testing.T) {
 		{ModulePartial, "partial"},
 		{ModuleMissing, "missing"},
 		{ModuleUnsupported, "unsupported"},
+		{ModuleLimited, "limited"},
 		{ModuleError, "error"},
 	}
 	for _, c := range cases {

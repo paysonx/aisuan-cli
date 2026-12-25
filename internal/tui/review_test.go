@@ -354,3 +354,30 @@ func TestReviewCompareScroll(t *testing.T) {
 		t.Fatalf("scroll 不应为负")
 	}
 }
+
+func TestReviewHandleEscOnlyInInputMode(t *testing.T) {
+	p := reviewReadyPage(t, &fakeBackend{})
+
+	// 非输入态：不消费，交由上层返回交付流程。
+	if consumed, cmd := p.HandleEsc(); consumed || cmd != nil {
+		t.Fatalf("非输入态 Esc 不应消费, consumed=%v cmd=%v", consumed, cmd)
+	}
+
+	// 理由输入态：消费并清空输入/失焦，保留已选结论。
+	p, _ = reviewRune(t, p, "1")
+	p, _ = reviewRune(t, p, "m")
+	if p.inputMode != "reason" {
+		t.Fatalf("m 应进入理由输入态, mode=%q", p.inputMode)
+	}
+
+	consumed, cmd := p.HandleEsc()
+	if !consumed || cmd != nil {
+		t.Fatalf("输入态 Esc 应消费且无命令, consumed=%v cmd=%v", consumed, cmd)
+	}
+	if p.inputMode != "" || p.input.Focused() {
+		t.Fatalf("Esc 应清空输入态/失焦: mode=%q focused=%v", p.inputMode, p.input.Focused())
+	}
+	if p.verdict != contract.VerdictPass {
+		t.Fatalf("取消输入后结论应保留为通过, verdict=%q", p.verdict)
+	}
+}

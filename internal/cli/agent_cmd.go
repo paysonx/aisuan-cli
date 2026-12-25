@@ -115,8 +115,9 @@ func newAgentCmd(out io.Writer, opts *rootOpts, rt *runtime) *cobra.Command {
 	var printUnit bool
 	var once bool
 	cmd := &cobra.Command{
-		Use:   "agent",
-		Short: "节点心跳上报（POST /api/v1/beacon）与 systemd unit 模板",
+		Use:    "agent",
+		Hidden: true,
+		Short:  "节点心跳上报（POST /api/v1/beacon）与 systemd unit 模板",
 		Long: "循环向 <server>/api/v1/beacon POST 节点心跳载荷（NodeReport：机器标识/主机名/IP/OS/时间），\n" +
 			"失败按 --interval 周期重试，不忙等、不退避死循环；Ctrl+C 或 SIGTERM 退出。\n" +
 			"使用 --print-unit 打印包含 ExecStart 与 Restart=always 的 systemd unit 模板文本（不发起上报）。\n" +

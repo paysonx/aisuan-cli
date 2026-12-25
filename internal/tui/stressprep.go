@@ -158,6 +158,18 @@ func (p *stressPrepPage) finishInput() {
 	p.errMsg = ""
 }
 
+// HandleEsc 实现 escHandler：输入态 Esc 仅取消当前输入（保留已编辑的计划状态），
+// 否则返回未消费以让 updatePage 返回交付流程菜单。
+func (p *stressPrepPage) HandleEsc() (bool, tea.Cmd) {
+	if p.inputMode == "" {
+		return false, nil
+	}
+	p.inputMode = ""
+	p.input.Blur()
+	p.errMsg = ""
+	return true, nil
+}
+
 func (p *stressPrepPage) validatePlan() error {
 	if len(p.plan.Profile.Tools) == 0 {
 		return fmt.Errorf("至少保留一个压测工具")
@@ -354,7 +366,7 @@ func (p *stressPrepPage) View(width, height int) string {
 	fmt.Fprintf(&b, "\n温度保护: 温度上限 %d°C · 采样周期 %d 秒\n", p.plan.TempGuard.MaxCelsius, p.plan.TempGuard.SampleSec)
 	if p.inputMode != "" {
 		fmt.Fprintf(&b, "\n%s%s", noticeStyle.Render(p.inputPrompt()), p.input.View())
-		b.WriteString("\n" + dimStyle.Render("Enter 确认输入（Esc 返回主菜单会取消本次编辑）"))
+		b.WriteString("\n" + dimStyle.Render("Enter 确认输入 · Esc 取消当前输入"))
 	}
 	if p.busy {
 		b.WriteString("\n" + noticeStyle.Render("正在保存 stress-plan.json…"))

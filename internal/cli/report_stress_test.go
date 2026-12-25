@@ -318,3 +318,127 @@ func TestReportStressMetricsNvbandwidthAndUnknown(t *testing.T) {
 		t.Errorf("未知工具排序/转换不符: %+v", vals)
 	}
 }
+
+func TestReportBuildXidRecordsPerToolAndUnmapped(t *testing.T) {
+	rt := testRuntime(t)
+	run, err := delivery.NewRunDir(rt.Store.Root(), "node-report-stress-xid")
+	if err != nil {
+		t.Fatalf("NewRunDir error = %v", err)
+	}
+	id1 := "task-" + testUUID1
+	id2 := "task-" + testUUID2
+	id3 := "task-" + testUUID3
+	id4 := "task-44444444-4444-4444-8444-444444444444"
+	id5 := "task-55555555-5555-4555-8555-555555555555"
+	for _, seed := range []task.Task{
+		{ID: id1, Type: "gpuburn", Status: contract.TaskCompleted},
+		{ID: id2, Type: "dcgm", Status: contract.TaskCompleted},
+		{ID: id3, Type: "fieldiag", Status: contract.TaskCompleted},
+		{ID: id4, Type: "nccl-test", Status: contract.TaskCompleted},
+		{ID: id5, Type: "nvbandwidth", Status: contract.TaskCompleted},
+	} {
+		seedStoredTask(t, rt.Store, seed)
+	}
+	stressDir := delivery.StressDir(run)
+	if err := os.MkdirAll(stressDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]string{
+		// 无 Xid：完整保留注释头与“未发现”查询结果。
+		delivery.XidPath(run, id1): "# NVRM Xid 条数: 0\n未发现 NVRM Xid 记录\n",
+		// 有 Xid。
+		delivery.XidPath(run, id2): "# NVRM Xid 条数: 1\nNVRM: Xid (PCI:0000:01:00): 79, GPU has fallen off the bus\n",
+		// 未映射到 stress-tasks.json 但任务存储中存在的 xid 文件。
+		delivery.XidPath(run, id3): "# unmapped NVRM Xid\nNVRM: Xid (PCI:0000:02:00): 13\n",
+		// dmesg 采集失败。
+		delivery.XidPath(run, id4): "# 查询失败\ndmesg 采集失败: permission denied\n",
+		// id5 故意不写 xid 文件，验证缺失说明。
+	}
+	for path, body := range files {
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatalf("写 xid 文件 %s 失败: %v", path, err)
+		}
+	}
+	if err := delivery.WriteStressTaskMap(run, delivery.StressTaskMap{
+		Tasks: []delivery.StressTaskRef{
+			{Index: 1, Tool: "gpuburn", TaskID: id1},
+			{Index: 2, Tool: "dcgm", TaskID: id2},
+			{Index: 3, Tool: "fieldiag", Status: "failed", Error: "fieldiag not installed"},
+			{Index: 4, Tool: "nccl-test", TaskID: id4},
+			{Index: 5, Tool: "nvbandwidth", TaskID: id5},
+		},
+	}); err != nil {
+		t.Fatalf("WriteStressTaskMap error = %v", err)
+	}
+	plan := &delivery.StressPlan{
+		Profile: contract.StressProfile{
+			Tools: []contract.StressTool{
+				{Name: "gpuburn"}, {Name: "dcgm"}, {Name: "fieldiag"}, {Name: "nccl-test"}, {Name: "nvbandwidth"},
+			},
+		},
+	}
+	records, err := reportBuildXidRecords(run, plan, rt.Store)
+	if err != nil {
+		t.Fatalf("reportBuildXidRecords error = %v", err)
+	}
+	if len(records) != 7 {
+		t.Fatalf("Xid 记录数 = %d，期望 7（1 个全系统 Xid 检查 + 5 个映射项 + 1 个未映射文件）: %+v", len(records), records)
+	}
+	for i, rec := range records {
+		if rec.Index != i+1 {
+			t.Errorf("Xid 记录[%d] 序号 = %d，期望 %d", i, rec.Index, i+1)
+		}
+	}
+	if g := records[0]; g.TaskID != "second-collect" || !strings.Contains(g.Summary, "未检查") {
+		t.Errorf("首条应为全系统 Xid 检查记录并在缺失时标注未检查: %+v", g)
+	}
+
+	r1 := records[1]
+	if r1.Tool != "gpuburn" || r1.TaskID != id1 || r1.Status != "已完成（completed）" ||
+		r1.Source != "stress/"+filepath.Base(delivery.XidPath(run, id1)) {
+		t.Errorf("记录1元信息不符: %+v", r1)
+	}
+	if r1.Summary != "Xid 查询成功：未发现 NVRM Xid 记录。" || len(r1.RawLines) != 2 ||
+		r1.RawLines[0] != "# NVRM Xid 条数: 0" || r1.RawLines[1] != "未发现 NVRM Xid 记录" {
+		t.Errorf("记录1应完整保留无 Xid 查询原始输出: summary=%q raw=%v", r1.Summary, r1.RawLines)
+	}
+
+	r2 := records[2]
+	if r2.Tool != "dcgm" || r2.TaskID != id2 || r2.Summary != "Xid 查询成功：发现 NVRM Xid 记录 1 条。" {
+		t.Errorf("记录2摘要/归属不符: %+v", r2)
+	}
+	if len(r2.RawLines) != 2 || !strings.Contains(strings.Join(r2.RawLines, "\n"), "NVRM: Xid (PCI:0000:01:00): 79") {
+		t.Errorf("记录2应保留原始 Xid 行: %v", r2.RawLines)
+	}
+
+	r3 := records[3]
+	if r3.Tool != "fieldiag" || r3.TaskID != "" || r3.Status != "失败（failed）" {
+		t.Errorf("记录3未创建任务元信息不符: %+v", r3)
+	}
+	if !strings.Contains(r3.Summary, "未创建执行任务") || !strings.Contains(r3.Summary, "fieldiag not installed") || len(r3.RawLines) != 0 {
+		t.Errorf("记录3应说明未创建任务原因且无原始输出: %+v", r3)
+	}
+
+	r4 := records[4]
+	if r4.Tool != "nccl-test" || r4.TaskID != id4 || !strings.Contains(r4.Summary, "dmesg 采集失败") || !strings.Contains(r4.Summary, "不能判定为无异常") {
+		t.Errorf("记录4 dmesg 失败摘要不符: %+v", r4)
+	}
+	if len(r4.RawLines) != 2 || !strings.Contains(r4.RawLines[1], "permission denied") {
+		t.Errorf("记录4应保留完整原始失败输出: %v", r4.RawLines)
+	}
+
+	r5 := records[5]
+	if r5.Tool != "nvbandwidth" || r5.TaskID != id5 || r5.Source != "" ||
+		!strings.Contains(r5.Summary, "未找到该任务对应的 NVRM Xid 记录文件") || !strings.Contains(r5.Summary, "不能判定为无异常") || len(r5.RawLines) != 0 {
+		t.Errorf("记录5缺失文件应给出明确说明: %+v", r5)
+	}
+
+	r6 := records[6]
+	if r6.Tool != "fieldiag" || r6.TaskID != id3 || r6.Status != "已完成（completed）" ||
+		r6.Source != "stress/"+filepath.Base(delivery.XidPath(run, id3)) {
+		t.Errorf("未映射 xid 文件应从任务存储补全元信息并按序补入: %+v", r6)
+	}
+	if r6.Summary != "Xid 查询成功：发现 NVRM Xid 记录 1 条。" || len(r6.RawLines) != 2 || !strings.Contains(r6.RawLines[1], "Xid (PCI:0000:02:00): 13") {
+		t.Errorf("未映射 xid 文件应保留完整原始输出: %+v", r6)
+	}
+}

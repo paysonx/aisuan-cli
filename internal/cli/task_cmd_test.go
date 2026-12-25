@@ -201,6 +201,12 @@ func testRuntime(t *testing.T, opts ...testRuntimeOption) *runtime {
 		Executable:     func() (string, error) { return "/usr/local/bin/aisuan", nil },
 		Now:            func() time.Time { return cfg.now },
 		FollowInterval: cfg.followInterval,
+		Stat: func(string) (os.FileInfo, error) {
+			return nil, os.ErrNotExist
+		},
+		StressConfig: func(string, bool) (stress.Config, error) {
+			return stress.Config{}, nil
+		},
 	}
 }
 
@@ -771,24 +777,37 @@ func TestTaskWorker(t *testing.T) {
 	}
 }
 
-func TestTaskHelpHidesWorker(t *testing.T) {
+func TestTaskHelpHidesWorkerAndServerCommands(t *testing.T) {
 	rt := testRuntime(t)
-	for _, args := range [][]string{{"task", "--help"}, {"task"}, {"--help"}} {
+	for _, args := range [][]string{{"task", "--help"}, {"task"}} {
 		code, out := runWithRuntime(rt, args...)
 		if code != contract.ExitOK {
 			t.Fatalf("%v exit = %d, want 0; output=%s", args, code, out)
 		}
-		if strings.Contains(out, "__worker") {
-			t.Errorf("%v output leaks hidden __worker:\n%s", args, out)
+		for _, hidden := range []string{"show", "cancel", "__worker"} {
+			if strings.Contains(out, hidden) {
+				t.Errorf("%v output leaks hidden %q:\n%s", args, hidden, out)
+			}
+		}
+		for _, want := range []string{"list", "logs"} {
+			if !strings.Contains(out, want) {
+				t.Errorf("%v task help missing visible subcommand %q:\n%s", args, want, out)
+			}
 		}
 	}
-	code, out := runWithRuntime(rt, "task", "--help")
+	// 顶层帮助隐藏面向 TUI/服务端的集成命令。
+	code, out := runWithRuntime(rt)
 	if code != contract.ExitOK {
-		t.Fatalf("task --help exit = %d, want 0; output=%s", code, out)
+		t.Fatalf("root help exit = %d, want 0; output=%s", code, out)
 	}
-	for _, want := range []string{"list", "show", "logs", "cancel"} {
+	for _, hidden := range []string{"\n  agent", "\n  flow"} {
+		if strings.Contains(out, hidden) {
+			t.Errorf("root help leaks hidden command %q:\n%s", hidden, out)
+		}
+	}
+	for _, want := range []string{"check-tools", "collect", "gpu", "task", "report"} {
 		if !strings.Contains(out, want) {
-			t.Errorf("task help missing subcommand %q:\n%s", want, out)
+			t.Errorf("root help missing visible command %q:\n%s", want, out)
 		}
 	}
 }

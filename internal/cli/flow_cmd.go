@@ -53,8 +53,9 @@ func saveDeliveryState(rt *runtime, s *contract.DeliveryState) error {
 // newFlowCmd 构建 `aisuan flow` 命令树。
 func newFlowCmd(out io.Writer, opts *rootOpts, rt *runtime) *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "flow",
-		Short: "查看交付六分区流程状态",
+		Use:    "flow",
+		Hidden: true,
+		Short:  "查看交付六分区流程状态",
 		Long: "查看交付六分区流程状态。\n\n" +
 			"当前机器标识默认按 DMI 序列号自动解析（--machine-id 可显式指定），状态文件为 state/delivery-<机器标识>.json。",
 		Example: "  aisuan flow status\n" +

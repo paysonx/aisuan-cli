@@ -120,18 +120,14 @@ func reportBuildStressToolReports(runDir string, plan *delivery.StressPlan, stat
 				tr.TempSamples = samples
 			}
 			if p := delivery.XidPath(runDir, taskID); reportFileExists(p) {
-				lines, count, err := reportReadXidFile(p)
+				lines, _, summary, err := reportXidFileSummary(p)
 				if err != nil {
 					return nil, fmt.Errorf("读取工具 %s 的 Xid 记录失败: %w", displayName, err)
 				}
 				tr.XidLines = lines
-				if count > 0 {
-					tr.XidSummary = fmt.Sprintf("发现 NVRM Xid 记录 %d 条。", count)
-				} else {
-					tr.XidSummary = "未发现 NVRM Xid 记录。"
-				}
+				tr.XidSummary = summary
 			} else {
-				tr.XidSummary = "未找到该工具对应的 NVRM Xid 记录文件（可能尚未采集）。"
+				tr.XidSummary = "未检查：未找到该工具对应的 NVRM Xid 记录文件（可能尚未采集）；不能判定为无异常。"
 			}
 			tr.LogLines, tr.LogFileTag, tr.LogNote, err = reportLoadToolRawLog(runDir, stressDir, taskID, i+1, displayName, store)
 			if err != nil {
@@ -151,6 +147,277 @@ func reportBuildStressToolReports(runDir string, plan *delivery.StressPlan, stat
 		out = append(out, tr)
 	}
 	return out, nil
+}
+
+// reportBuildXidRecords 汇总“压测后的 NVRM Xid 查询记录”：先按 stress-tasks.json
+// 的顺序逐项列出每个工具/任务（含未创建任务的失败项与尚未采集的文件），再补入
+// stress/ 目录中未映射到任务的 xid-*.txt，保证多任务时逐项标明工具或任务 ID、不遗漏。
+// 每项保留完整原始查询输出（含“未发现 NVRM Xid”），读取失败仅在文件损坏等
+// 真实 I/O 错误时返回错误，缺失文件以说明文字呈现。
+func reportBuildXidRecords(runDir string, plan *delivery.StressPlan, store *task.Store) ([]pdf.XidQueryRecord, error) {
+	refs, _, err := reportStressTaskRefs(runDir)
+	if err != nil {
+		return nil, err
+	}
+	indexes := make([]int, 0, len(refs))
+	for idx := range refs {
+		indexes = append(indexes, idx)
+	}
+	sort.Ints(indexes)
+
+	stressDir := delivery.StressDir(runDir)
+	claimed := map[string]bool{}
+	out := make([]pdf.XidQueryRecord, 0, len(indexes)+3)
+	// 第一条固定为 second-collect 的全系统检查结果（含未检查/失败说明），再列各任务的查询记录。
+	out = append(out, reportBuildSecondCollectXidRecord(runDir))
+	for _, idx := range indexes {
+		ref := refs[idx]
+		tool := strings.TrimSpace(ref.Tool)
+		if tool == "" && plan != nil && idx >= 1 && idx <= len(plan.Profile.Tools) {
+			tool = strings.TrimSpace(plan.Profile.Tools[idx-1].Name)
+		}
+		if tool == "" {
+			tool = "未知工具"
+		}
+		taskID := strings.TrimSpace(ref.TaskID)
+		statusRaw := strings.TrimSpace(ref.Status)
+		if taskID != "" && statusRaw == "" && store != nil {
+			// 映射文件可能只记录 task_id；任务实际状态以任务存储为准。
+			if tk, err := reportLoadTaskByID(store, taskID); err == nil && tk != nil {
+				statusRaw = string(tk.Status)
+				if tool == "未知工具" && strings.TrimSpace(tk.Type) != "" {
+					tool = strings.TrimSpace(tk.Type)
+				}
+			}
+		}
+		status := reportXidStatusText(statusRaw)
+		rec := pdf.XidQueryRecord{Tool: tool, TaskID: taskID, Status: status}
+		if taskID != "" {
+			path := delivery.XidPath(runDir, taskID)
+			claimed[filepath.Base(path)] = true
+			if reportFileExists(path) {
+				loaded, err := reportXidRecordFromFile(path, tool, taskID, status)
+				if err != nil {
+					return nil, fmt.Errorf("读取任务 %s 的 NVRM Xid 记录失败: %w", taskID, err)
+				}
+				out = append(out, loaded)
+				continue
+			}
+			rec.Summary = "未检查（任务级）：未找到该任务对应的 NVRM Xid 记录文件（可能尚未采集）；不能判定为无异常。"
+		} else if msg := strings.TrimSpace(ref.Error); msg != "" {
+			rec.Summary = "未执行 Xid 检查：该工具未创建执行任务（" + msg + "），未执行压测后的 NVRM Xid 查询；不能判定为无异常。"
+		} else {
+			rec.Summary = "未执行 Xid 检查：该工具无任务 ID（未执行或未记录），未执行压测后的 NVRM Xid 查询；不能判定为无异常。"
+		}
+		out = append(out, rec)
+	}
+
+	entries, err := os.ReadDir(stressDir)
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("读取压测产物目录 %s 失败: %w", stressDir, err)
+		}
+		entries = nil
+	}
+	var extraNames []string
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		name := e.Name()
+		if strings.HasPrefix(name, "xid-") && strings.HasSuffix(name, ".txt") && !claimed[name] {
+			extraNames = append(extraNames, name)
+		}
+	}
+	sort.Strings(extraNames)
+	for _, name := range extraNames {
+		path := filepath.Join(stressDir, name)
+		taskID := reportTaskIDFromName(name, "xid-", ".txt")
+		tool, status := reportXidTaskMeta(store, taskID)
+		rec, err := reportXidRecordFromFile(path, tool, taskID, status)
+		if err != nil {
+			return nil, fmt.Errorf("读取 NVRM Xid 记录 %s 失败: %w", path, err)
+		}
+		out = append(out, rec)
+	}
+	for i := range out {
+		out[i].Index = i + 1
+	}
+	return out, nil
+}
+
+// reportBuildSecondCollectXidRecord 构造“压测后全系统 Xid 检查”记录：读取
+// second-collect 生成的 collect-2/xid-check.json；缺失、失败、跳过均明确标注，
+// 绝不把“未检查/检查失败”当作“无异常”。
+func reportBuildSecondCollectXidRecord(runDir string) pdf.XidQueryRecord {
+	rec := pdf.XidQueryRecord{
+		Tool:   "全系统（aisuan second-collect）",
+		TaskID: "second-collect",
+		Source: "collect-2/xid-check.json",
+	}
+	path := delivery.XidCheckPath(runDir)
+	if _, err := os.Stat(path); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			rec.Status = "未检查"
+			rec.Summary = "未检查：未找到压测后全系统 Xid 检查记录（collect-2/xid-check.json）；可能尚未运行新版 second-collect 或检查产物缺失，不能判定为无异常。"
+			return rec
+		}
+		rec.Status = "Xid 检查失败"
+		rec.Summary = fmt.Sprintf("Xid 检查失败：无法访问压测后全系统 Xid 检查记录（%v）；不能判定为无异常。", err)
+		return rec
+	}
+	var snap xidCheckSnapshot
+	if err := delivery.ReadJSON(path, &snap); err != nil {
+		rec.Status = "Xid 检查失败"
+		rec.Summary = fmt.Sprintf("读取压测后全系统 Xid 检查记录失败（%v）；不能判定为无异常。", err)
+		return rec
+	}
+	rec.Status = xidSnapshotLabel(snap)
+	lines := make([]string, 0, 8+len(snap.NewLines))
+	if snap.CheckedAt != "" {
+		lines = append(lines, "# 检查时间: "+snap.CheckedAt)
+	}
+	if snap.Source != "" {
+		lines = append(lines, fmt.Sprintf("# 数据源: %s（命令: %s）", snap.Source, snap.Command))
+	}
+	if snap.BaselineError != "" {
+		lines = append(lines, "# 压测前基线状态: "+snap.BaselineError)
+	}
+	if snap.BaselineAvailable {
+		lines = append(lines, fmt.Sprintf("# 压测前基线: %d 条历史 NVRM Xid（采集时间 %s）", snap.BaselineCount, snap.BaselineCapturedAt))
+	}
+	if snap.Reason != "" {
+		lines = append(lines, "# 说明: "+snap.Reason)
+	}
+	switch snap.Status {
+	case XidStatusClean:
+		summary := "Xid 检查成功：未发现压测后新增的 NVRM Xid 记录。"
+		if snap.FilteredCount > 0 {
+			summary += fmt.Sprintf("已按压测前基线过滤 %d 条历史 NVRM Xid 记录。", snap.FilteredCount)
+		}
+		if !snap.BaselineAvailable {
+			summary += "压测前基线不可用，按采集时全量匹配判定。"
+		}
+		rec.Summary = summary
+		lines = append(lines, fmt.Sprintf("# 当前匹配 %d 条；基线过滤 %d 条；压测后新增 %d 条", snap.CurrentCount, snap.FilteredCount, snap.NewCount))
+		lines = append(lines, "# 结果: Xid 检查成功，未发现压测后新增 NVRM Xid")
+	case XidStatusFound:
+		summary := fmt.Sprintf("Xid 检查成功：压测后发现 NVRM Xid 记录 %d 条。", snap.NewCount)
+		if snap.FilteredCount > 0 {
+			summary += fmt.Sprintf("已按压测前基线过滤 %d 条历史记录。", snap.FilteredCount)
+		}
+		if !snap.BaselineAvailable {
+			summary += "压测前基线不可用，按采集时全量匹配判定。"
+		}
+		rec.Summary = summary
+		lines = append(lines, fmt.Sprintf("# 当前匹配 %d 条；基线过滤 %d 条；压测后新增 %d 条", snap.CurrentCount, snap.FilteredCount, snap.NewCount))
+		lines = append(lines, "# 结果: 压测后发现 NVRM Xid")
+		lines = append(lines, snap.NewLines...)
+	case XidStatusFailed:
+		msg := strings.TrimSpace(snap.Error)
+		if msg == "" {
+			msg = "Xid 检查命令执行失败"
+		}
+		rec.Summary = fmt.Sprintf("Xid 检查失败：%s；不能判定为无异常。", msg)
+		lines = append(lines, "# 结果: Xid 检查失败: "+msg)
+	case XidStatusSkipped:
+		reason := strings.TrimSpace(snap.Reason)
+		if reason == "" {
+			reason = "已跳过压测后 Xid 检查"
+		}
+		rec.Summary = fmt.Sprintf("未检查：%s；不能判定为无异常。", reason)
+		lines = append(lines, "# 结果: 未执行 Xid 检查: "+reason)
+	default:
+		rec.Summary = fmt.Sprintf("未检查：Xid 检查状态为 %q；不能判定为无异常。", snap.Status)
+		lines = append(lines, "# 结果: 未知 Xid 检查状态")
+	}
+	rec.RawLines = lines
+	return rec
+}
+
+// reportXidRecordFromFile 读取单个 Xid 记录文件：保留完整原始输出（含注释头、
+// “未发现 NVRM Xid”或 dmesg 采集失败说明），并给出查询结论摘要。
+func reportXidRecordFromFile(path, tool, taskID, status string) (pdf.XidQueryRecord, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return pdf.XidQueryRecord{}, err
+	}
+	var rawLines []string
+	dmesgFailed := false
+	for _, raw := range strings.Split(string(data), "\n") {
+		line := strings.TrimSpace(strings.TrimRight(raw, "\r"))
+		if line == "" {
+			continue
+		}
+		rawLines = append(rawLines, line)
+		if strings.Contains(line, "dmesg 采集失败") {
+			dmesgFailed = true
+		}
+	}
+	lines, count, err := reportReadXidFile(path)
+	if err != nil {
+		return pdf.XidQueryRecord{}, err
+	}
+	summary := "Xid 查询成功：未发现 NVRM Xid 记录。"
+	switch {
+	case dmesgFailed:
+		summary = "Xid 检查失败：dmesg 采集失败，未获取到 NVRM Xid 查询结果（详见原始输出）；不能判定为无异常。"
+	case count <= 0 && len(lines) > 0:
+		count = len(lines)
+		summary = fmt.Sprintf("Xid 查询成功：发现 NVRM Xid 记录 %d 条。", count)
+	case count > 0:
+		summary = fmt.Sprintf("Xid 查询成功：发现 NVRM Xid 记录 %d 条。", count)
+	}
+	return pdf.XidQueryRecord{
+		Tool:     tool,
+		TaskID:   taskID,
+		Status:   status,
+		Source:   "stress/" + filepath.Base(path),
+		Summary:  summary,
+		RawLines: rawLines,
+	}, nil
+}
+
+// reportXidTaskMeta 从任务存储补全未映射 xid 文件的工具名与状态；查不到时给出未知标记。
+func reportXidTaskMeta(store *task.Store, taskID string) (tool, status string) {
+	tool, status = "未知工具", "未记录"
+	if store == nil || strings.TrimSpace(taskID) == "" {
+		return tool, status
+	}
+	tk, err := reportLoadTaskByID(store, taskID)
+	if err != nil || tk == nil {
+		return tool, status
+	}
+	return tk.Type, reportXidStatusText(string(tk.Status))
+}
+
+// reportXidFileSummary 读取任务级 Xid 文件并给出明确的成功/失败摘要；
+// 文件包含“dmesg 采集失败”时绝不展示为“未发现 NVRM Xid”。
+func reportXidFileSummary(path string) ([]string, int, string, error) {
+	lines, count, err := reportReadXidFile(path)
+	if err != nil {
+		return nil, 0, "", err
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, 0, "", err
+	}
+	if strings.Contains(string(raw), "dmesg 采集失败") {
+		return lines, count, "Xid 检查失败：dmesg 采集失败，未获取到 NVRM Xid 查询结果（详见原始输出）；不能判定为无异常。", nil
+	}
+	if count > 0 {
+		return lines, count, fmt.Sprintf("Xid 查询成功：发现 NVRM Xid 记录 %d 条。", count), nil
+	}
+	return lines, count, "Xid 查询成功：未发现 NVRM Xid 记录。", nil
+}
+
+// reportXidStatusText 把任务状态转成“中文（原值）”展示；空值明确标注未记录。
+func reportXidStatusText(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "未记录"
+	}
+	return fmt.Sprintf("%s（%s）", contract.TaskStatus(s).Label(), s)
 }
 
 // reportStressTaskRefs 读取 stress-tasks.json 的顺序映射；文件不存在时 mapPresent=false。

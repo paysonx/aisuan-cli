@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"io"
+	"strings"
 
 	"aisuan/internal/contract"
 )
@@ -30,7 +31,7 @@ var moduleTitles = map[string]string{
 	"psu":     "电源信息（PSU）",
 }
 
-func writeModuleTitle(w io.Writer, name string, status contract.ModuleStatus) {
+func writeModuleTitle(w io.Writer, name string, status contract.ModuleStatus, mod ...*contract.Module) {
 	title, ok := moduleTitles[name]
 	if !ok {
 		title = name
@@ -39,7 +40,7 @@ func writeModuleTitle(w io.Writer, name string, status contract.ModuleStatus) {
 	if status != contract.ModuleOK {
 		style := ""
 		switch status {
-		case contract.ModulePartial, contract.ModuleMissing:
+		case contract.ModulePartial, contract.ModuleMissing, contract.ModuleLimited:
 			style = statusWarnStyle
 		case contract.ModuleError:
 			style = statusErrorStyle
@@ -47,6 +48,12 @@ func writeModuleTitle(w io.Writer, name string, status contract.ModuleStatus) {
 		label := status.Label()
 		if name == "raid" && status == contract.ModuleMissing {
 			label = "未检测到 RAID 卡"
+		}
+		if name == "bmc" && status == contract.ModuleLimited {
+			label = "BMC 未识别（检测受限）"
+		}
+		if name == "bmc" && status == contract.ModuleMissing && len(mod) > 0 && mod[0] != nil && bmcToolMissing(mod[0].Warnings) {
+			label = "缺失（缺少 ipmitool）"
 		}
 		fmt.Fprint(w, " ", styledStatus("["+label+"]", style))
 	}
@@ -124,4 +131,10 @@ func writeDiagnostic(w io.Writer, label, style, detail string) {
 		fmt.Fprint(w, " ", detail)
 	}
 	fmt.Fprintln(w)
+}
+
+// bmcToolMissing 判断 BMC 缺失是否由未安装 ipmitool 引起，用于展示明确文案，
+// 避免让读者误以为服务器本身没有 BMC。
+func bmcToolMissing(warnings []string) bool {
+	return strings.Contains(strings.Join(warnings, "\n"), "缺少 ipmitool")
 }

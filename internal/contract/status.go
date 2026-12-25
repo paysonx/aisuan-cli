@@ -12,6 +12,7 @@ const (
 	ModuleOK          ModuleStatus = "ok"
 	ModulePartial     ModuleStatus = "partial"
 	ModuleMissing     ModuleStatus = "missing"
+	ModuleLimited     ModuleStatus = "limited"
 	ModuleUnsupported ModuleStatus = "unsupported"
 	ModuleError       ModuleStatus = "error"
 )
@@ -41,6 +42,8 @@ func (m ModuleStatus) Label() string {
 		return "部分"
 	case ModuleMissing:
 		return "缺失"
+	case ModuleLimited:
+		return "检测受限"
 	case ModuleUnsupported:
 		return "不支持"
 	case ModuleError:

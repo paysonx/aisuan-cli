@@ -898,6 +898,18 @@ func TestModuleWarnings(t *testing.T) {
 	}
 }
 
+func TestBMCMissingIPMIToolWording(t *testing.T) {
+	mod := &contract.Module{
+		Status:   contract.ModuleMissing,
+		Warnings: []string{"缺少 ipmitool：未安装 ipmitool，无法采集 BMC 信息"},
+		Data: map[string]any{
+			"controller": contract.NewMeasurement(nil, "", "real", contract.StatusUnknown, "缺少 ipmitool，无法采集 BMC 信息"),
+		},
+	}
+	out := renderOne(t, "bmc", mod)
+	hasInOrder(t, out, "\x1b[33m[缺失（缺少 ipmitool）]\x1b[0m", "缺少 ipmitool：未安装 ipmitool，无法采集 BMC 信息")
+}
+
 func TestDisplayStatusMappings(t *testing.T) {
 	for _, tc := range []struct {
 		field, value, want string

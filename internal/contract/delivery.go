@@ -32,5 +32,5 @@ type EvidencePackage struct {
 	RawLogs     string    `json:"raw_logs"`     // 硬件 raw 日志目录相对路径
 	ConfigSheet string    `json:"config_sheet"` // 配置单 JSON 相对路径
 	Anomalies   []Anomaly `json:"anomalies"`
-	Unverified  []string  `json:"unverified"` // 未实机验证能力声明，写入 PDF 附注章
+	Unverified  []string  `json:"unverified"` // 未实机验证能力声明，仅写入证据包（PDF 不再展示附注章）
 }

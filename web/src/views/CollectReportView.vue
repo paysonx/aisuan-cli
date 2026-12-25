@@ -208,6 +208,7 @@ const STATUS_META: Record<string, StatusMeta> = {
   partial: { label: '部分', type: 'warning' },
   error: { label: '异常', type: 'danger' },
   missing: { label: '缺失', type: 'warning' },
+  limited: { label: '检测受限', type: 'warning' },
   unsupported: { label: '不支持', type: 'info' },
 }
 
@@ -216,6 +217,7 @@ const STATUS_RANK: Record<string, number> = {
   missing: 1,
   unsupported: 1,
   partial: 2,
+  limited: 2,
   ok: 3,
 }
 

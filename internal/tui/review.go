@@ -304,6 +304,18 @@ func (p *reviewPage) confirmInput() {
 	p.input.Blur()
 }
 
+// HandleEsc 实现 escHandler：理由输入态 Esc 仅取消当前输入（保留已选结论与理由），
+// 否则返回未消费以让 updatePage 返回交付流程菜单。
+func (p *reviewPage) HandleEsc() (bool, tea.Cmd) {
+	if p.inputMode == "" {
+		return false, nil
+	}
+	p.inputMode = ""
+	p.input.Blur()
+	p.errMsg = ""
+	return true, nil
+}
+
 func (p *reviewPage) submit() (page, tea.Cmd) {
 	if p.busy {
 		return p, nil

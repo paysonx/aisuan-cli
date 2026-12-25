@@ -3,6 +3,8 @@ package collector
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -403,6 +405,81 @@ func TestGPUMockIncludesRawSections(t *testing.T) {
 		}
 		if text, _ := m.Value.(string); strings.TrimSpace(text) == "" {
 			t.Errorf("mock %s value = %v, want non-empty raw text", key, m.Value)
+		}
+	}
+}
+
+func TestGPUPostStressMockSkipsTopology(t *testing.T) {
+	mod, err := (GPU{PostStress: true}).Collect(context.Background(), contract.ModeMock)
+	if err != nil {
+		t.Fatalf("Collect(mock post-stress) err = %v", err)
+	}
+	if mod.Status != contract.ModuleOK {
+		t.Fatalf("post-stress mock status = %q, want ok", mod.Status)
+	}
+	for _, key := range []string{"nvlink_status", "nvlink_topology", "p2p_pcie", "p2p_nvlink"} {
+		if _, ok := mod.Data[key]; ok {
+			t.Errorf("post-stress mock should not contain %q", key)
+		}
+	}
+	gpus, _ := mod.Data["gpus"].([]contract.Record)
+	if len(gpus) != 1 {
+		t.Fatalf("post-stress mock gpus len = %d, want 1", len(gpus))
+	}
+	if _, ok := gpus[0]["ecc_mode_current"]; !ok {
+		t.Errorf("post-stress mock must keep ECC fields")
+	}
+}
+
+func TestGPUPostStressRealSkipsTopologyCommands(t *testing.T) {
+	dir := t.TempDir()
+	writeFixture := func(name, content string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatalf("write fixture %s: %v", name, err)
+		}
+		return p
+	}
+	csvPath := writeFixture("nvidia-smi.csv", readTestdata(t, "nvidia-smi.csv"))
+	qPath := writeFixture("nvidia-smi-q.txt", readTestdata(t, "nvidia-smi-q.txt"))
+	eccPath := writeFixture("nvidia-smi-ecc.txt", readTestdata(t, "nvidia-smi-ecc.txt"))
+	logPath := filepath.Join(dir, "args.log")
+	script := "#!/bin/sh\n" +
+		"printf '%s\\n' \"$*\" >> " + logPath + "\n" +
+		"case \"$*\" in\n" +
+		"  *--query-gpu*) /bin/cat " + csvPath + " ;;\n" +
+		"  \"-q\") /bin/cat " + qPath + " ;;\n" +
+		"  \"-q -d ECC\") /bin/cat " + eccPath + " ;;\n" +
+		"  *) echo \"unexpected args: $*\" >&2; exit 1 ;;\n" +
+		"esac\n"
+	if err := os.WriteFile(filepath.Join(dir, "nvidia-smi"), []byte(script), 0o755); err != nil {
+		t.Fatalf("write fake nvidia-smi: %v", err)
+	}
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+
+	mod, err := (GPU{PostStress: true}).Collect(context.Background(), contract.ModeReal)
+	if err != nil {
+		t.Fatalf("Collect(real post-stress) err = %v", err)
+	}
+	if mod.Status != contract.ModuleOK {
+		t.Fatalf("post-stress real status = %q, want ok (warnings=%v)", mod.Status, mod.Warnings)
+	}
+	for _, key := range []string{"nvlink_status", "nvlink_topology", "p2p_pcie", "p2p_nvlink"} {
+		if _, ok := mod.Data[key]; ok {
+			t.Errorf("post-stress real should not contain %q", key)
+		}
+	}
+	logged, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatalf("read args log: %v", err)
+	}
+	argsLog := string(logged)
+	if !strings.Contains(argsLog, "-q -d ECC") {
+		t.Errorf("post-stress must still query ECC, args log:\n%s", argsLog)
+	}
+	for _, forbidden := range []string{"topo", "nvlink", "p2p"} {
+		if strings.Contains(argsLog, forbidden) {
+			t.Errorf("post-stress should not call %q, args log:\n%s", forbidden, argsLog)
 		}
 	}
 }

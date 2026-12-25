@@ -27,7 +27,16 @@ func CollectReport(ctx context.Context, mode contract.Mode, names []string) (*co
 			cs = append(cs, c)
 		}
 	}
+	return collectReportWith(ctx, mode, cs)
+}
 
+// CollectPostStressReport 采集压测后复查所需的轻量报告：
+// 只包含 GPU 基本信息与 ECC，不执行拓扑/NVLink/P2P 类补充查询。
+func CollectPostStressReport(ctx context.Context, mode contract.Mode) (*contract.Report, error) {
+	return collectReportWith(ctx, mode, []Collector{&GPU{PostStress: true}})
+}
+
+func collectReportWith(ctx context.Context, mode contract.Mode, cs []Collector) (*contract.Report, error) {
 	modules := make(map[string]*contract.Module, len(cs))
 	for _, c := range cs {
 		m, err := c.Collect(withModule(ctx, c.Name()), mode)

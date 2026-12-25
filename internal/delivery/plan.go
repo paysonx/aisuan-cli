@@ -52,3 +52,18 @@ func TempCSVPath(run, taskID string) string {
 func XidPath(run, taskID string) string {
 	return filepath.Join(StressDir(run), "xid-"+sanitizeID(taskID)+".txt")
 }
+
+// XidBaselinePath 返回压测前 Xid 基线的路径：<run>/stress/xid-baseline.json。
+func XidBaselinePath(run string) string {
+	return filepath.Join(StressDir(run), "xid-baseline.json")
+}
+
+// XidCheckPath 返回二次采集后全系统 Xid 检查记录的路径：<run>/collect-2/xid-check.json。
+func XidCheckPath(run string) string {
+	return filepath.Join(run, StageCollect2, "xid-check.json")
+}
+
+// SecondCollectMetaPath 返回二次采集业务快照的路径：<run>/collect-2/second-collect.json。
+func SecondCollectMetaPath(run string) string {
+	return filepath.Join(run, StageCollect2, "second-collect.json")
+}

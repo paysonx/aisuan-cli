@@ -157,14 +157,42 @@ func TestBuildHardwareSectionsGPUTableMatchesCLI(t *testing.T) {
 			t.Errorf("GPU 行[%d] = %q，期望 %q", i, row[i], want)
 		}
 	}
-	// 全部 GPU 的 ECC 都是 N/A 时不出 ECC 明细表；多卡时应出拓扑表与 P2P 矩阵。
+	// 首次 ECC 查询列表紧随 GPU 基本信息展示，即使 ECC 全为 N/A 或缺失也保留
+	// CLI `gpu ecc` 的参数层级与行；多卡时随后出拓扑表与 P2P 矩阵。
 	var titles []string
 	for _, tbl := range gpu.Tables[1:] {
 		titles = append(titles, tbl.Title)
 	}
-	for _, title := range titles {
-		if strings.HasPrefix(title, "ECC 错误统计") {
-			t.Errorf("ECC 全为 N/A 时不应输出 ECC 明细表: %v", titles)
+	if len(gpu.Tables) < 2 || !strings.HasPrefix(gpu.Tables[1].Title, "首次 ECC 查询列表") {
+		t.Fatalf("GPU 基本信息下应始终有首次 ECC 查询列表: %v", titles)
+	}
+	ecc := gpu.Tables[1]
+	wantECCHeaders := []string{"ECC 参数", "GPU0 01:00.0", "GPU1 02:00.0"}
+	if len(ecc.Headers) != len(wantECCHeaders) {
+		t.Fatalf("首次 ECC 列表表头 = %v", ecc.Headers)
+	}
+	for i := range wantECCHeaders {
+		if ecc.Headers[i] != wantECCHeaders[i] {
+			t.Errorf("首次 ECC 列表表头[%d] = %q，期望 %q", i, ecc.Headers[i], wantECCHeaders[i])
+		}
+	}
+	if len(ecc.Rows) != len(eccTreeRows) {
+		t.Fatalf("首次 ECC 列表行数 = %d，期望 %d", len(ecc.Rows), len(eccTreeRows))
+	}
+	if ecc.Rows[0][0] != "ECC 模式" || ecc.Rows[1][0] != "  当前模式" || ecc.Rows[8][0] != "    DRAM 可纠正错误" {
+		t.Errorf("首次 ECC 列表应保留 CLI 参数层级与缩进: %q / %q / %q", ecc.Rows[0][0], ecc.Rows[1][0], ecc.Rows[8][0])
+	}
+	for i, row := range ecc.Rows {
+		if eccTreeRows[i].key == "" {
+			if len(row) > 1 && row[1] != "" {
+				t.Errorf("分组标题行不应填值: %v", row)
+			}
+			continue
+		}
+		for j := 1; j < len(row); j++ {
+			if row[j] != "-" {
+				t.Errorf("缺失 ECC 字段应显示 -: %v", row)
+			}
 		}
 	}
 	var topo pdf.HardwareTable
@@ -207,6 +235,55 @@ func TestBuildHardwareSectionsMemorySkipsEmptySlots(t *testing.T) {
 	}
 	if len(tbl.Footers) != 2 || tbl.Footers[0][0] != "已安装条数" || tbl.Footers[1][1] != "48 GB" {
 		t.Errorf("memory 汇总行异常: %v", tbl.Footers)
+	}
+}
+
+func TestBuildHardwareSectionsBMCLimitedStatus(t *testing.T) {
+	rep := hardwareSampleReport()
+	rep.Modules["bmc"] = &contract.Module{
+		Status: contract.ModuleLimited,
+		Data: map[string]any{
+			"controller": measurement(""),
+			"firmware":   measurement(""),
+		},
+		Warnings: []string{"BMC 未识别（检测受限）：ipmitool mc info 失败: Could not open device"},
+	}
+	sections := buildHardwareSections(rep)
+	var bmc pdf.HardwareSection
+	for _, s := range sections {
+		if s.Module == "bmc" {
+			bmc = s
+		}
+	}
+	if bmc.Status != "BMC 未识别（检测受限）" {
+		t.Errorf("bmc.Status = %q，期望 BMC 未识别（检测受限）", bmc.Status)
+	}
+	if !strings.Contains(bmc.Note, "BMC 未识别（检测受限）") || !strings.Contains(bmc.Note, "不判定为异常") {
+		t.Errorf("bmc.Note 应说明检测受限且不计异常: %q", bmc.Note)
+	}
+}
+
+func TestBuildHardwareSectionsBMCMissingTool(t *testing.T) {
+	rep := hardwareSampleReport()
+	rep.Modules["bmc"] = &contract.Module{
+		Status:   contract.ModuleMissing,
+		Warnings: []string{"缺少 ipmitool：未安装 ipmitool，无法采集 BMC 信息"},
+		Data: map[string]any{
+			"controller": contract.NewMeasurement(nil, "", "real", contract.StatusUnknown, "缺少 ipmitool，无法采集 BMC 信息"),
+		},
+	}
+	sections := buildHardwareSections(rep)
+	var bmc pdf.HardwareSection
+	for _, s := range sections {
+		if s.Module == "bmc" {
+			bmc = s
+		}
+	}
+	if bmc.Status != "缺失（缺少 ipmitool）" {
+		t.Errorf("bmc.Status = %q，期望 缺失（缺少 ipmitool）", bmc.Status)
+	}
+	if !strings.Contains(bmc.Note, "缺少 ipmitool") || !strings.Contains(bmc.Note, "不判定为异常") {
+		t.Errorf("bmc.Note 应说明缺少 ipmitool 且不计异常: %q", bmc.Note)
 	}
 }
 

@@ -17,6 +17,7 @@ import (
 	"aisuan/internal/cli"
 	"aisuan/internal/contract"
 	"aisuan/internal/delivery"
+	"aisuan/internal/flow"
 	"aisuan/internal/stress"
 	"aisuan/internal/task"
 )
@@ -33,6 +34,11 @@ type defaultBackend struct {
 
 	// startPlanFn 执行压测计划管线（测试注入假实现，默认走 cli.BackendStartStressPlan）。
 	startPlanFn func(ctx context.Context, runDir string, onStarted func(idx, total int, name, taskID string)) error
+
+	// queryHardwareFn 执行只读硬件查询（测试注入假实现，默认走 cli.BackendQueryHardware）。
+	queryHardwareFn func(ctx context.Context, cfg cli.SeamConfig, module, gpuSection string) (cli.HardwareQueryResult, error)
+	// startTestToolFn 启动单个压测工具（测试注入假实现，默认走 cli.BackendStartStressTool）。
+	startTestToolFn func(ctx context.Context, cfg cli.SeamConfig, req stress.StartRequest) (string, error)
 }
 
 func newDefaultBackend(cfg Config) Backend {
@@ -40,6 +46,8 @@ func newDefaultBackend(cfg Config) Backend {
 	b.startPlanFn = func(ctx context.Context, runDir string, onStarted func(idx, total int, name, taskID string)) error {
 		return cli.BackendStartStressPlan(ctx, io.Discard, b.seamCfg(), delivery.StressPlanPath(runDir), onStarted)
 	}
+	b.queryHardwareFn = cli.BackendQueryHardware
+	b.startTestToolFn = cli.BackendStartStressTool
 	return b
 }
 
@@ -285,7 +293,7 @@ func (b *defaultBackend) SampleStress(ctx context.Context, taskID string) (Telem
 	return Telemetry{TempC: temp, PowerW: power, Valid: true, At: now}, nil
 }
 
-// GenerateReport 委托 CLI 报告管线生成正式报告（配置单 + 六章 PDF + 证据包）。
+// GenerateReport 委托 CLI 报告管线生成正式报告（配置单 + 五章 PDF + 证据包）。
 func (b *defaultBackend) GenerateReport(ctx context.Context) (ReportArtifacts, error) {
 	var buf strings.Builder
 	if err := cli.BackendReport(&buf, b.seamCfg()); err != nil {
@@ -336,4 +344,171 @@ func writeJSONFile(path string, v any) error {
 		return err
 	}
 	return os.Rename(tmp, path)
+}
+
+// QueryHardware 委托 CLI 只读硬件查询 seam，返回模块级状态与纯文本渲染。
+func (b *defaultBackend) QueryHardware(ctx context.Context, q HardwareQuery) (HardwareResult, error) {
+	r, err := b.queryHardwareFn(ctx, b.seamCfg(), q.Module, q.GPUSection)
+	if err != nil {
+		return HardwareResult{}, err
+	}
+	return HardwareResult{Status: r.Status, Text: r.Text}, nil
+}
+
+// StartTestTool 把 TUI 请求转换为 stress.StartRequest 后委托 CLI 压测启动 seam，
+// 仅启动并返回任务 ID，不写交付状态（defaultBackend 不补默认 DCGM 级别）。
+func (b *defaultBackend) StartTestTool(ctx context.Context, req TestToolRequest) (string, error) {
+	sr := stress.StartRequest{
+		Tool:        req.Tool,
+		GPUIds:      req.GPUIds,
+		TimeoutMin:  req.TimeoutMin,
+		DurationSec: req.DurationSec,
+		Doubles:     req.Doubles,
+		TensorCores: req.TensorCores,
+		DCGMLevel:   req.DCGMLevel,
+	}
+	return b.startTestToolFn(ctx, b.seamCfg(), sr)
+}
+
+// taskSummaryFrom 把 task.Task 映射为只读摘要 TaskSummary。
+func taskSummaryFrom(t task.Task) TaskSummary {
+	return TaskSummary{
+		ID:           t.ID,
+		Type:         t.Type,
+		Tool:         t.Tool,
+		ToolVersion:  t.ToolVersion,
+		Status:       t.Status,
+		StartedAt:    t.StartedAt,
+		FinishedAt:   t.FinishedAt,
+		ExitCode:     t.ExitCode,
+		Params:       map[string]any(t.Params),
+		LogPath:      t.LogPath,
+		EvidencePath: t.EvidencePath,
+		Error:        t.Error,
+	}
+}
+
+// ListTasks 只读列出全部任务（不刷新 running、不建目录/锁）。
+func (b *defaultBackend) ListTasks(ctx context.Context) ([]TaskSummary, error) {
+	tasks, err := task.NewStore(b.cfg.Root).ListReadOnly()
+	if err != nil {
+		return nil, err
+	}
+	if len(tasks) == 0 {
+		return nil, nil
+	}
+	out := make([]TaskSummary, 0, len(tasks))
+	for _, t := range tasks {
+		out = append(out, taskSummaryFrom(t))
+	}
+	return out, nil
+}
+
+// LoadTask 只读加载单个任务。
+func (b *defaultBackend) LoadTask(ctx context.Context, id string) (TaskSummary, error) {
+	t, err := task.NewStore(b.cfg.Root).Load(id)
+	if err != nil {
+		return TaskSummary{}, err
+	}
+	return taskSummaryFrom(*t), nil
+}
+
+// ReadTaskLog 只读读取任务日志全文。
+func (b *defaultBackend) ReadTaskLog(ctx context.Context, id string) (string, error) {
+	return task.NewStore(b.cfg.Root).ReadLog(id)
+}
+
+// CancelTask 取消一个运行中的任务（唯一允许加锁/刷新状态的路径）。
+func (b *defaultBackend) CancelTask(ctx context.Context, id string) error {
+	_, err := b.taskManager().Cancel(ctx, id)
+	return err
+}
+
+// runArtifacts 是 run 详情页固定展示的产物相对路径清单（文件或目录）。
+var runArtifacts = []struct {
+	rel   string
+	isDir bool
+}{
+	{"collect-1/report.json", false},
+	{"stress-plan.json", false},
+	{"stress", true},
+	{"collect-2/report.json", false},
+	{"report.pdf", false},
+	{"config-sheet.json", false},
+	{"evidence-package.json", false},
+	{"evidence-package.tar.gz", false},
+	{"raw", true},
+}
+
+// describeArtifact 只读描述 run 目录下单个产物：os.Stat 判存在，目录用 os.ReadDir 计数。
+func describeArtifact(runDir, rel string, isDir bool) ArtifactInfo {
+	abs := filepath.Join(runDir, rel)
+	a := ArtifactInfo{Name: rel, Path: abs, IsDir: isDir}
+	if _, err := os.Stat(abs); err != nil {
+		return a
+	}
+	a.Exists = true
+	if isDir {
+		if entries, err := os.ReadDir(abs); err == nil {
+			a.Files = len(entries)
+		}
+	}
+	return a
+}
+
+// runSummary 构造一次 run 的只读摘要（产物存在性 + 目录计数 + 目录 ModTime）。
+func (b *defaultBackend) runSummary(runDir string) RunSummary {
+	s := RunSummary{Name: filepath.Base(runDir), Path: runDir}
+	if st, err := os.Stat(runDir); err == nil {
+		mt := st.ModTime()
+		s.ModTime = &mt
+	}
+	s.Artifacts = make([]ArtifactInfo, 0, len(runArtifacts))
+	for _, a := range runArtifacts {
+		s.Artifacts = append(s.Artifacts, describeArtifact(runDir, a.rel, a.isDir))
+	}
+	return s
+}
+
+// ListRuns 只读列出全部交付运行目录及其固定产物摘要（排序沿用 ListRunDirs）。
+func (b *defaultBackend) ListRuns(ctx context.Context) ([]RunSummary, error) {
+	dirs, err := delivery.ListRunDirs(b.cfg.Root, b.cfg.MachineID)
+	if err != nil {
+		return nil, err
+	}
+	if len(dirs) == 0 {
+		return nil, nil
+	}
+	out := make([]RunSummary, 0, len(dirs))
+	for _, dir := range dirs {
+		out = append(out, b.runSummary(dir))
+	}
+	return out, nil
+}
+
+// LoadRun 只读加载一次交付运行的详情与当前机器级交付状态。
+// 状态文件不存在时 DeliveryState 与 StateErr 均为 nil；损坏/权限错误时
+// DeliveryState 为 nil 且 StateErr 非 nil；产物信息始终保留。
+func (b *defaultBackend) LoadRun(ctx context.Context, name string) (RunDetail, error) {
+	runDir, err := delivery.ResolveRun(b.cfg.Root, b.cfg.MachineID, name)
+	if err != nil {
+		return RunDetail{}, err
+	}
+	detail := RunDetail{RunSummary: b.runSummary(runDir)}
+
+	statePath := flow.StatePath(b.cfg.Root, b.cfg.MachineID)
+	if _, err := os.Stat(statePath); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return detail, nil
+		}
+		detail.StateErr = fmt.Errorf("读取交付状态 %s 失败: %w", statePath, err)
+		return detail, nil
+	}
+	state, err := flow.LoadState(b.cfg.Root, b.cfg.MachineID)
+	if err != nil {
+		detail.StateErr = err
+		return detail, nil
+	}
+	detail.DeliveryState = state
+	return detail, nil
 }

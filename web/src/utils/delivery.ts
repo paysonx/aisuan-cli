@@ -312,7 +312,7 @@ export function parseErrorModules(detail?: string): string[] {
 export function collectErrorModules(report?: CollectReport | null): string[] {
   if (!report?.modules) return []
   return Object.entries(report.modules)
-    .filter(([, module]) => module?.status === 'error')
+    .filter(([, module]) => Boolean(module?.status) && module.status !== 'ok')
     .map(([name]) => name)
     .sort()
 }

@@ -483,6 +483,21 @@ a {
   gap: 8px;
 }
 
+@media (max-width: 767.98px) {
+  .page-header {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+
+  .page-header-main {
+    flex: 1 1 100%;
+  }
+
+  .page-header-extra {
+    flex-wrap: wrap;
+  }
+}
+
 @media (max-width: 640px) {
   .header-breadcrumb {
     display: none;

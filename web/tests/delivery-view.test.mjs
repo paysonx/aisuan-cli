@@ -77,9 +77,10 @@ test('异常模块解析、排序与报告优先', () => {
   assert.deepEqual(parseErrorModules('部分成功：异常模块 psu、bmc'), ['bmc', 'psu'])
   assert.deepEqual(parseErrorModules('部分成功（退出码 2）'), [])
   assert.deepEqual(
-    collectErrorModules({ modules: { raid: { status: 'error' }, bmc: { status: 'missing' }, psu: { status: 'error' } } }),
-    ['psu', 'raid'],
+    collectErrorModules({ modules: { raid: { status: 'error' }, bmc: { status: 'missing' }, psu: { status: 'error' }, cpu: { status: 'ok' } } }),
+    ['bmc', 'psu', 'raid'],
   )
+  assert.deepEqual(collectErrorModules({ modules: { bmc: { status: 'warning' }, gpu: { status: 'unsupported' } } }), ['bmc', 'gpu'])
   assert.deepEqual(
     errorModulesForStep('collect', '部分成功：异常模块 bmc', { modules: { psu: { status: 'error' } } }),
     ['psu'],

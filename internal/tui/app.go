@@ -1,6 +1,9 @@
 // Package tui 提供 aisuan 的交付工具链交互式终端界面（Bubble Tea）。
 //
-// 主菜单为五入口：交付流程 / 测试工具 / 系统信息 / 历史日志 / 退出。
+// 启动后直接进入系统信息硬件列表（OEM 厂商信息 / CPU / 内存 / GPU / 磁盘 /
+// RAID 阵列 / 网络 / BMC 管理控制器 / 电源 PSU）；列表内 Enter 进入只读结果页，
+// Esc 打开五入口主菜单（系统信息 / 交付流程 / 测试工具 / 历史日志 / 退出），
+// 主菜单 s/d/t/l/q 直达，列表内 q 退出。
 // 交付流程二级菜单列出六个分区与状态徽标，选中进入对应分区页；每页操作完成后
 // 通过 flow.MarkPhase 落盘共用状态文件，CLI 与 TUI 因此可互相恢复进度。
 // 系统信息提供只读硬件查询（含 GPU 分段子菜单），测试工具提供参数表单并启动任务，
@@ -946,12 +949,14 @@ func Command() *cobra.Command {
 	var machine, runID, root string
 	cmd := &cobra.Command{
 		Use:   "tui",
-		Short: "进入交互式交付工具链界面（五入口）",
-		Long: "进入交互式交付工具链界面（Bubble Tea）。主菜单含五个入口：交付流程 / 测试工具 /\n" +
-			"系统信息 / 历史日志 / 退出；交付流程二级菜单列出六个分区与状态徽标，\n" +
-			"顶部显示机器标识与当前运行；选中分区进入对应页面执行操作并落盘共享状态。\n" +
-			"状态文件为 <root>/state/delivery-<machine>.json，与 CLI 共用。\n\n" +
-			"按键：主菜单 d/t/s/l/q 直达，↑/↓ 或 j/k 选择，Enter 进入，Esc 返回上级，q 退出。",
+		Short: "进入交互式交付工具链界面（默认系统信息）",
+		Long: "进入交互式交付工具链界面（Bubble Tea）。启动直接进入系统信息硬件列表：\n" +
+			"OEM 厂商信息 / CPU / 内存 / GPU / 磁盘 / RAID 阵列 / 网络 / BMC 管理控制器 / 电源 PSU。\n" +
+			"Esc 打开五入口主菜单（系统信息 / 交付流程 / 测试工具 / 历史日志 / 退出）；\n" +
+			"列表内 Enter 进入、Esc 返回主菜单、q 退出，主菜单 s/d/t/l/q 直达，↑/↓ 或 j/k 选择。\n" +
+			"交付流程二级菜单列出六个分区与状态徽标，顶部显示机器标识与当前运行；\n" +
+			"选中分区进入对应页面执行操作并落盘共享状态。\n" +
+			"状态文件为 <root>/state/delivery-<machine>.json，与 CLI 共用。",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg := Config{Root: root, MachineID: machine, RunID: runID}

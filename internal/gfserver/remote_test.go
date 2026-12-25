@@ -453,6 +453,65 @@ func TestStressStepUploadsPlanAndPollsRemoteTask(t *testing.T) {
 	}
 }
 
+func TestStressPlanReusesLatestRunDir(t *testing.T) {
+	s, base := startTestServer(t, true, nil)
+	admin := loginAs(t, base, "admin", "admin123")
+	prepareRemoteNode(t, base, "m4")
+	s.pollInterval = 5 * time.Millisecond
+
+	fs := newMemSFTP()
+	for _, name := range []string{"001", "003"} {
+		if err := fs.MkdirAll("/var/lib/aisuan/delivery/m4/" + name + "/collect-1"); err != nil {
+			t.Fatalf("预置运行目录 %s 失败: %v", name, err)
+		}
+	}
+	s.dialer = &fakeDialer{dial: func(ctx context.Context, target server.Target) (server.SSHConn, error) {
+		return &fakeRemoteConn{
+			sftp: fs,
+			exec: func(ctx context.Context, cmd string) (server.SSHExec, error) {
+				switch {
+				case strings.Contains(cmd, "gpu stress --plan"):
+					return server.SSHExec{ExitCode: 0, Stdout: `{"task_id":"` + testTaskID + `"}` + "\n"}, nil
+				case strings.HasPrefix(cmd, "aisuan task show "):
+					return server.SSHExec{ExitCode: 0, Stdout: `{"id":"` + testTaskID + `","status":"completed","summary":"ok"}`}, nil
+				}
+				return server.SSHExec{ExitCode: 1, Stderr: "unexpected: " + cmd}, nil
+			},
+		}, nil
+	}}
+
+	status, body := doAs(t, "POST", base+"/api/v1/nodes/m4/steps/stress/run", admin, map[string]any{"preset": "burn-30m"})
+	if status != 200 {
+		t.Fatalf("执行 stress 失败: %d %s", status, body)
+	}
+	runResp := decodeBody[struct {
+		Task server.Task `json:"task"`
+	}](t, body)
+	if task := waitTaskTerminal(t, base, admin, runResp.Task.ID, 5*time.Second); task.Status != server.TaskSuccess {
+		t.Fatalf("stress 任务应成功，得到 %+v", task)
+	}
+
+	fs.mu.Lock()
+	defer fs.mu.Unlock()
+	planPath := "/var/lib/aisuan/delivery/m4/003/stress-plan.json"
+	raw, ok := fs.files[planPath]
+	if !ok {
+		t.Fatalf("压测计划应复用最新运行目录 003，实际文件: %v", fs.files)
+	}
+	if _, exists := fs.files["/var/lib/aisuan/delivery/m4/004/stress-plan.json"]; exists {
+		t.Fatalf("不应新建运行目录 004；已上传文件: %v", fs.files)
+	}
+	var plan struct {
+		RunDir string `json:"run_dir"`
+	}
+	if err := json.Unmarshal(raw, &plan); err != nil {
+		t.Fatalf("压测计划 JSON 非法: %v %s", err, raw)
+	}
+	if plan.RunDir != "/var/lib/aisuan/delivery/m4/003" {
+		t.Fatalf("计划 run_dir 应为复用目录 003，实际 %q", plan.RunDir)
+	}
+}
+
 func TestStressPlanFallsBackToSyncWhenDetachUnsupported(t *testing.T) {
 	s, base := startTestServer(t, true, nil)
 	admin := loginAs(t, base, "admin", "admin123")

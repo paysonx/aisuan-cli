@@ -544,7 +544,9 @@ func (s *Server) runSyncCommandTask(parent context.Context, task server.Task, no
 	s.logf("success", "tasks", "任务 #%d（%s %s）完成", task.ID, task.Kind, task.MachineID)
 }
 
-// prepareRemotePlan 在节点上创建交付运行目录并上传 stress-plan.json。
+// prepareRemotePlan 在节点上准备交付运行目录并上传 stress-plan.json。
+// 与 CLI stress-prep/second-collect 的 ensureRun 对齐：复用最近一次运行目录，
+// 仅在尚无运行目录时创建 001，保证首次采集、压测与二次采集落在同一 run。
 func (s *Server) prepareRemotePlan(ctx context.Context, conn server.SSHConn, machineID string, profile contract.StressProfile) (string, string, error) {
 	sftp, err := conn.SFTP()
 	if err != nil {
@@ -560,7 +562,7 @@ func (s *Server) prepareRemotePlan(ctx context.Context, conn server.SSHConn, mac
 	if err != nil {
 		return "", "", fmt.Errorf("读取交付目录 %s 失败：%w", base, err)
 	}
-	next := 1
+	latest := 0
 	for _, entry := range entries {
 		if entry == nil || !entry.IsDir() {
 			continue
@@ -569,11 +571,14 @@ func (s *Server) prepareRemotePlan(ctx context.Context, conn server.SSHConn, mac
 		if convErr != nil || n < 1 {
 			continue
 		}
-		if n >= next {
-			next = n + 1
+		if n > latest {
+			latest = n
 		}
 	}
-	runDir := path.Join(base, fmt.Sprintf("%03d", next))
+	if latest == 0 {
+		latest = 1
+	}
+	runDir := path.Join(base, fmt.Sprintf("%03d", latest))
 	for _, sub := range []string{"raw", "stress", "collect-1/raw", "collect-2/raw"} {
 		if err := sftp.MkdirAll(path.Join(runDir, sub)); err != nil {
 			return "", "", fmt.Errorf("初始化运行目录 %s 失败：%w", runDir, err)

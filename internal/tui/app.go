@@ -679,6 +679,8 @@ func (m appModel) updateSystemMenu(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.systemMenu = &systemMenuModel{}
 	}
 	switch msg.String() {
+	case "q":
+		return m, tea.Quit
 	case "esc":
 		m.screen = screenMain
 		m.systemMenu = nil

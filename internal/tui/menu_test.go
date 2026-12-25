@@ -35,6 +35,28 @@ func testConfig(t *testing.T) Config {
 	return Config{Root: t.TempDir(), MachineID: "m1", RunID: "run-7", Backend: &fakeBackend{}}
 }
 
+func openMainMenu(t *testing.T, m appModel) appModel {
+	t.Helper()
+	if m.screen == screenSystem {
+		m = appKey(t, m, tea.KeyEsc)
+	}
+	if m.screen != screenMain {
+		t.Fatalf("应处于主菜单: screen=%v", m.screen)
+	}
+	return m
+}
+
+func enterSystemMenu(t *testing.T, m appModel) appModel {
+	t.Helper()
+	if m.screen == screenMain {
+		m = appRune(t, m, "s")
+	}
+	if m.screen != screenSystem || m.systemMenu == nil {
+		t.Fatalf("应处于系统信息菜单: screen=%v", m.screen)
+	}
+	return m
+}
+
 func TestMainMenuShowsFiveEntriesAndPrompt(t *testing.T) {
 	m := appResize(t, NewApp(testConfig(t)), 120, 40)
 	view := m.View()
@@ -141,9 +163,23 @@ func TestMainMenuEscNoAction(t *testing.T) {
 	}
 }
 
-func TestQuitKeyOnlyOnMainMenu(t *testing.T) {
+func TestQuitOnlyOnMainAndSystemList(t *testing.T) {
+	// 主菜单 q 退出。
+	m := openMainMenu(t, appResize(t, NewApp(testConfig(t)), 120, 40))
+	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("q")})
+	if cmd == nil || cmd() != tea.Quit() {
+		t.Fatal("主菜单按 q 应退出")
+	}
+
+	// 系统信息硬件列表 q 退出。
+	m = enterSystemMenu(t, appResize(t, NewApp(testConfig(t)), 120, 40))
+	_, cmd = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("q")})
+	if cmd == nil || cmd() != tea.Quit() {
+		t.Fatal("系统信息硬件列表按 q 应退出")
+	}
+
 	// 交付流程菜单中 q 不退出。
-	m := appResize(t, NewApp(testConfig(t)), 120, 40)
+	m = openMainMenu(t, appResize(t, NewApp(testConfig(t)), 120, 40))
 	m = appRune(t, m, "d")
 	out, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("q")})
 	m = out.(appModel)
@@ -154,20 +190,28 @@ func TestQuitKeyOnlyOnMainMenu(t *testing.T) {
 		t.Fatalf("交付流程菜单中 q 不应改变界面: screen=%v", m.screen)
 	}
 
-	// 占位页中 q 不退出。
-	m = appResize(t, NewApp(testConfig(t)), 120, 40)
-	m = appRune(t, m, "s")
-	_, cmd = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("q")})
-	if cmd != nil {
-		t.Fatal("系统信息页中 q 不应退出")
+	// 硬件结果页中 q 不退出。
+	m = enterSystemMenu(t, appResize(t, NewApp(testConfig(t)), 120, 40))
+	out, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = out.(appModel)
+	if m.screen != screenHWResult {
+		t.Fatalf("应进入硬件结果页: screen=%v", m.screen)
 	}
+	out, cmd = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("q")})
+	if cmd != nil {
+		t.Fatal("硬件结果页中 q 不应退出")
+	}
+	if out.(appModel).screen != screenHWResult {
+		t.Fatalf("硬件结果页中 q 不应改变界面: screen=%v", out.(appModel).screen)
+	}
+}
 
-	// Ctrl+C 在次级页退出。
-	out, cmd = m.Update(tea.KeyMsg{Type: tea.KeyCtrlC})
+func TestCtrlCQuitsOnAnyScreen(t *testing.T) {
+	m := appResize(t, NewApp(testConfig(t)), 120, 40)
+	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyCtrlC})
 	if cmd == nil || cmd() != tea.Quit() {
 		t.Fatal("Ctrl+C 应在任意界面退出")
 	}
-	_ = out
 }
 
 func TestMainMenuReloadPicksUpExternalWrite(t *testing.T) {

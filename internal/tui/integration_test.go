@@ -101,6 +101,7 @@ func TestIntegrationFullTreeNavigationAndEscLayers(t *testing.T) {
 		if d.m.screen != screenSystem || d.m.systemMenu == nil {
 			t.Fatalf("s 应进入系统信息菜单: screen=%v", d.m.screen)
 		}
+		d.key("down")
 		d.key("enter")
 		if d.m.screen != screenHWResult || d.m.hwPage == nil {
 			t.Fatalf("Enter 应进入 CPU 结果页: screen=%v", d.m.screen)
@@ -110,7 +111,7 @@ func TestIntegrationFullTreeNavigationAndEscLayers(t *testing.T) {
 		if d.m.screen != screenSystem {
 			t.Fatalf("结果页 Esc 应回系统菜单: screen=%v", d.m.screen)
 		}
-		for i := 0; i < 4; i++ {
+		for i := 0; i < 2; i++ {
 			d.key("down")
 		}
 		d.key("enter")

@@ -20,14 +20,14 @@ func TestSystemMenuItemsFixedOrder(t *testing.T) {
 		label  string
 		hasSub bool
 	}{
+		{"OEM 厂商信息", false},
 		{"处理器 CPU", false},
 		{"内存 Memory", false},
-		{"磁盘 Disk", false},
-		{"网络 Network", false},
 		{"GPU 显卡", true},
-		{"BMC 管理控制器", false},
+		{"磁盘 Disk", false},
 		{"RAID 阵列", false},
-		{"OEM 厂商信息", false},
+		{"网络 Network", false},
+		{"BMC 管理控制器", false},
 		{"电源 PSU", false},
 	}
 	if len(systemMenuItems) != len(want) {
@@ -38,6 +38,20 @@ func TestSystemMenuItemsFixedOrder(t *testing.T) {
 			t.Fatalf("第 %d 项 = %q hasSub=%v, want %q hasSub=%v",
 				i, systemMenuItems[i].label, systemMenuItems[i].hasSub, w.label, w.hasSub)
 		}
+	}
+}
+
+func TestSystemMenuQuitsOnQAndFooterHint(t *testing.T) {
+	m := enterSystemMenu(t, appResize(t, NewApp(testConfig(t)), 120, 40))
+	view := m.View()
+	for _, want := range []string{"Esc 返回主菜单", "q 退出"} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("系统信息菜单缺少 %q:\n%s", want, view)
+		}
+	}
+	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("q")})
+	if cmd == nil || cmd() != tea.Quit() {
+		t.Fatal("系统信息硬件列表按 q 应退出")
 	}
 }
 
@@ -61,15 +75,14 @@ func TestGPUMenuItemsFixedOrder(t *testing.T) {
 }
 
 func TestSystemMenuRendersNineItemsAndGPUArrow(t *testing.T) {
-	m := appResize(t, NewApp(testConfig(t)), 120, 40)
-	m = appRune(t, m, "s")
+	m := enterSystemMenu(t, appResize(t, NewApp(testConfig(t)), 120, 40))
 	if m.screen != screenSystem || m.systemMenu == nil {
-		t.Fatalf("s 应进入系统信息菜单: screen=%v", m.screen)
+		t.Fatalf("应进入系统信息菜单: screen=%v", m.screen)
 	}
 	view := m.View()
 	for _, want := range []string{
 		"处理器 CPU", "内存 Memory", "磁盘 Disk", "网络 Network", "GPU 显卡",
-		"BMC 管理控制器", "RAID 阵列", "OEM 厂商信息", "电源 PSU", "Esc 返回主菜单",
+		"BMC 管理控制器", "RAID 阵列", "OEM 厂商信息", "电源 PSU", "Esc 返回主菜单", "q 退出",
 	} {
 		if !strings.Contains(view, want) {
 			t.Fatalf("系统信息菜单缺少 %q:\n%s", want, view)
@@ -85,9 +98,8 @@ func TestSystemMenuRendersNineItemsAndGPUArrow(t *testing.T) {
 
 func TestGPUMenuEscHierarchy(t *testing.T) {
 	fb := &fakeBackend{}
-	m := appResize(t, NewApp(newTestConfig(t, fb)), 120, 40)
-	m = appRune(t, m, "s")
-	for i := 0; i < 4; i++ {
+	m := enterSystemMenu(t, appResize(t, NewApp(newTestConfig(t, fb)), 120, 40))
+	for i := 0; i < 3; i++ {
 		m = appKey(t, m, tea.KeyDown)
 	}
 	out, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
@@ -115,8 +127,8 @@ func TestGPUMenuEscHierarchy(t *testing.T) {
 
 func TestSystemResultEscReturnsToSystem(t *testing.T) {
 	fb := &fakeBackend{queryHWResult: HardwareResult{Status: contract.ModuleOK, Text: "cpu data"}}
-	m := appResize(t, NewApp(newTestConfig(t, fb)), 120, 40)
-	m = appRune(t, m, "s")
+	m := enterSystemMenu(t, appResize(t, NewApp(newTestConfig(t, fb)), 120, 40))
+	m = appKey(t, m, tea.KeyDown)
 	out, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	m = out.(appModel)
 	if cmd == nil {
@@ -136,9 +148,8 @@ func TestSystemResultEscReturnsToSystem(t *testing.T) {
 
 func TestGPUResultTitleAndEscReturnsToGPU(t *testing.T) {
 	fb := &fakeBackend{queryHWResult: HardwareResult{Status: contract.ModuleOK, Text: "gpu info"}}
-	m := appResize(t, NewApp(newTestConfig(t, fb)), 120, 40)
-	m = appRune(t, m, "s")
-	for i := 0; i < 4; i++ {
+	m := enterSystemMenu(t, appResize(t, NewApp(newTestConfig(t, fb)), 120, 40))
+	for i := 0; i < 3; i++ {
 		m = appKey(t, m, tea.KeyDown)
 	}
 	out, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
@@ -257,8 +268,7 @@ func TestHardwareResultStaleTokenDiscarded(t *testing.T) {
 
 func TestHardwareResultLeaveDropsLateResponse(t *testing.T) {
 	fb := &fakeBackend{queryHWResult: HardwareResult{Status: contract.ModuleOK, Text: "迟到结果"}}
-	m := appResize(t, NewApp(newTestConfig(t, fb)), 120, 40)
-	m = appRune(t, m, "s")
+	m := enterSystemMenu(t, appResize(t, NewApp(newTestConfig(t, fb)), 120, 40))
 	out, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	m = out.(appModel)
 	if m.screen != screenHWResult {
@@ -281,8 +291,10 @@ func TestHardwareResultLeaveDropsLateResponse(t *testing.T) {
 func TestHardwareResultCrossPageStaleDiscarded(t *testing.T) {
 	fb := &fakeBackend{queryHWResult: HardwareResult{Status: contract.ModuleOK, Text: "旧结果"}}
 	m := appResize(t, NewApp(newTestConfig(t, fb)), 120, 40)
-	// 系统菜单 → CPU（旧页，请求在途）
-	m = appRune(t, m, "s")
+	m = enterSystemMenu(t, m)
+	// 系统菜单 → CPU（旧页，请求在途）：光标下移到 CPU
+	out, _ := m.Update(tea.KeyMsg{Type: tea.KeyDown})
+	m = out.(appModel)
 	out, cmdA := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	m = out.(appModel)
 	if m.screen != screenHWResult || m.hwPage == nil {
@@ -407,7 +419,9 @@ func TestHardwareQueryDefaultBackendNoSideEffects(t *testing.T) {
 	}
 	cfg.Backend = db
 	m := appResize(t, NewApp(cfg), 120, 40)
-	m = appRune(t, m, "s")
+	m = enterSystemMenu(t, m)
+	out, _ := m.Update(tea.KeyMsg{Type: tea.KeyDown})
+	m = out.(appModel)
 	out, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	m = out.(appModel)
 	if m.screen != screenHWResult {

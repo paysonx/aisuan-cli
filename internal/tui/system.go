@@ -19,14 +19,14 @@ type systemMenuItem struct {
 
 // systemMenuItems 定义九个硬件条目（固定顺序；无"全部硬件"入口）。
 var systemMenuItems = []systemMenuItem{
+	{module: "oem", label: moduleDisplayName("oem")},
 	{module: "cpu", label: moduleDisplayName("cpu")},
 	{module: "memory", label: moduleDisplayName("memory")},
-	{module: "disk", label: moduleDisplayName("disk")},
-	{module: "network", label: moduleDisplayName("network")},
 	{module: "gpu", label: moduleDisplayName("gpu"), hasSub: true},
-	{module: "bmc", label: moduleDisplayName("bmc")},
+	{module: "disk", label: moduleDisplayName("disk")},
 	{module: "raid", label: moduleDisplayName("raid")},
-	{module: "oem", label: moduleDisplayName("oem")},
+	{module: "network", label: moduleDisplayName("network")},
+	{module: "bmc", label: moduleDisplayName("bmc")},
 	{module: "psu", label: moduleDisplayName("psu")},
 }
 
@@ -260,7 +260,7 @@ func renderSystemMenuBody(m appModel) string {
 	if m.notice != "" {
 		b.WriteString(warnStyle.Render(m.notice) + "\n")
 	}
-	b.WriteString("\n" + footerStyle.Render("↑/↓ 或 j/k 选择 · Enter 进入 · Esc 返回主菜单"))
+	b.WriteString("\n" + footerStyle.Render("↑/↓ 或 j/k 选择 · Enter 进入 · Esc 返回主菜单 · q 退出"))
 	return b.String()
 }
 

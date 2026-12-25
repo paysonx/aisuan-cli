@@ -90,27 +90,34 @@ func TestBMCMock(t *testing.T) {
 	}
 }
 
-func TestBMCMissingTool(t *testing.T) {
-	mod := bmcMissingTool()
+func TestBMCMissingToolModule(t *testing.T) {
+	mod := bmcMissingToolModule()
 
 	if mod.Status != contract.ModuleMissing {
 		t.Fatalf("module status = %q, want missing", mod.Status)
 	}
-	if len(mod.Warnings) == 0 {
-		t.Fatalf("module warnings empty, want non-empty warning")
+	if len(mod.Warnings) == 0 || !strings.Contains(strings.Join(mod.Warnings, "\n"), "缺少 ipmitool") {
+		t.Fatalf("module warnings = %v, want 缺少 ipmitool warning", mod.Warnings)
 	}
 	for _, key := range []string{"controller", "firmware", "sensors", "sel_log", "fru"} {
 		m := mod.Data[key].(contract.Measurement)
 		if m.Status != contract.StatusUnknown {
 			t.Errorf("%s.Status = %q, want unknown", key, m.Status)
 		}
-		if m.Detail != "ipmitool 未安装" {
-			t.Errorf("%s.Detail = %q, want ipmitool 未安装", key, m.Detail)
+		if !strings.Contains(m.Detail, "缺少 ipmitool") {
+			t.Errorf("%s.Detail = %q, want 缺少 ipmitool", key, m.Detail)
 		}
 	}
 }
 
-func TestBMCCollectUnopenableDeviceIsMissing(t *testing.T) {
+func TestParseBMCEmptySuccessIsMissing(t *testing.T) {
+	mod := parseBMC("", "", "", "")
+	if mod.Status != contract.ModuleMissing {
+		t.Fatalf("module status = %q, want missing", mod.Status)
+	}
+}
+
+func TestBMCCollectUnopenableDeviceIsLimited(t *testing.T) {
 	dir := t.TempDir()
 	script := "#!/bin/sh\necho 'Could not open device at /dev/ipmi0' >&2\nexit 1\n"
 	if err := os.WriteFile(filepath.Join(dir, "ipmitool"), []byte(script), 0o755); err != nil {
@@ -122,8 +129,8 @@ func TestBMCCollectUnopenableDeviceIsMissing(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Collect(real) err = %v, want nil", err)
 	}
-	if mod.Status != contract.ModuleMissing {
-		t.Fatalf("module status = %q, want missing", mod.Status)
+	if mod.Status != contract.ModuleLimited {
+		t.Fatalf("module status = %q, want limited", mod.Status)
 	}
 	if len(mod.Warnings) == 0 {
 		t.Fatalf("module warnings empty, want warning carrying mc info error")
@@ -133,7 +140,7 @@ func TestBMCCollectUnopenableDeviceIsMissing(t *testing.T) {
 	}
 }
 
-func TestBMCCollectNoDeviceWithMissingPathIsMissing(t *testing.T) {
+func TestBMCCollectNoDeviceWithMissingPathIsLimited(t *testing.T) {
 	dir := t.TempDir()
 	script := "#!/bin/sh\necho 'Could not open device at /dev/ipmi0 or /dev/ipmi/0 or /dev/ipmidev/0: No such file or directory' >&2\nexit 1\n"
 	if err := os.WriteFile(filepath.Join(dir, "ipmitool"), []byte(script), 0o755); err != nil {
@@ -145,8 +152,8 @@ func TestBMCCollectNoDeviceWithMissingPathIsMissing(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Collect(real) err = %v, want nil", err)
 	}
-	if mod.Status != contract.ModuleMissing {
-		t.Fatalf("无设备节点应判定 missing，得到 %q", mod.Status)
+	if mod.Status != contract.ModuleLimited {
+		t.Fatalf("无设备节点应判定 limited（BMC 未识别/检测受限），得到 %q", mod.Status)
 	}
 	if !strings.Contains(strings.Join(mod.Warnings, "\n"), "Could not open device") {
 		t.Errorf("warnings = %v, want to mention 'Could not open device'", mod.Warnings)
@@ -194,8 +201,8 @@ func TestBMCCollectMissingIpitoolIsMissing(t *testing.T) {
 	if mod.Status != contract.ModuleMissing {
 		t.Fatalf("module status = %q, want missing", mod.Status)
 	}
-	if len(mod.Warnings) == 0 {
-		t.Fatalf("module warnings empty, want ipmitool missing warning")
+	if !strings.Contains(strings.Join(mod.Warnings, "\n"), "缺少 ipmitool") {
+		t.Fatalf("module warnings = %v, want 缺少 ipmitool warning", mod.Warnings)
 	}
 }
 

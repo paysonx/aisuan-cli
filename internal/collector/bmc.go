@@ -58,14 +58,35 @@ func parseBMC(mcInfo, sdr, sel, fru string) *contract.Module {
 	}}
 }
 
-// bmcMissingTool 构造 ipmitool 缺失时的模块级 missing 结果。
-func bmcMissingTool() *contract.Module {
+// bmcLimitedModule 构造“BMC 未识别（检测受限）”结果：IPMI 设备节点无法打开等
+// 场景下无法判断 BMC 是否存在，既不是正常，也不是缺失或失败。
+func bmcLimitedModule(warnings ...string) *contract.Module {
 	unknownLeaf := func() contract.Measurement {
-		return contract.NewMeasurement(nil, "", "real", contract.StatusUnknown, "ipmitool 未安装")
+		return contract.NewMeasurement(nil, "", "real", contract.StatusUnknown, "BMC 未识别（检测受限）")
+	}
+	return &contract.Module{
+		Status:   contract.ModuleLimited,
+		Warnings: warnings,
+		Data: map[string]any{
+			"controller": unknownLeaf(),
+			"firmware":   unknownLeaf(),
+			"sensors":    unknownLeaf(),
+			"sel_log":    unknownLeaf(),
+			"fru":        unknownLeaf(),
+		},
+	}
+}
+
+// bmcMissingToolModule 构造 ipmitool 未安装时的模块级缺失结果，文案明确“缺少
+// ipmitool”，避免被误读为服务器本身没有 BMC。
+func bmcMissingToolModule() *contract.Module {
+	const detail = "缺少 ipmitool，无法采集 BMC 信息"
+	unknownLeaf := func() contract.Measurement {
+		return contract.NewMeasurement(nil, "", "real", contract.StatusUnknown, detail)
 	}
 	return &contract.Module{
 		Status:   contract.ModuleMissing,
-		Warnings: []string{"ipmitool 未安装"},
+		Warnings: []string{"缺少 ipmitool：未安装 ipmitool，无法采集 BMC 信息"},
 		Data: map[string]any{
 			"controller": unknownLeaf(),
 			"firmware":   unknownLeaf(),
@@ -78,7 +99,8 @@ func bmcMissingTool() *contract.Module {
 
 // isBMCNoDeviceError 判断 ipmitool mc info 失败是否由"本机无 BMC 设备节点"引起。
 // 典型输出："Could not open device at /dev/ipmi0 ...: No such file or directory"；
-// 权限不足、IPMI 会话建立失败等真实故障不算无设备。
+// 权限不足、IPMI 会话建立失败等真实故障不算无设备。此类“无法打开设备”说明
+// 当前环境不具备可用的 IPMI 设备节点，归为“BMC 未识别（检测受限）”，不归为缺失。
 func isBMCNoDeviceError(err error) bool {
 	if err == nil {
 		return false
@@ -101,13 +123,14 @@ func (BMC) Collect(ctx context.Context, mode contract.Mode) (*contract.Module, e
 	mcInfo, err := run(ctx, "ipmitool", "mc", "info")
 	if err != nil {
 		if isCommandNotFound(err) {
-			return bmcMissingTool(), nil
+			return bmcMissingToolModule(), nil
+		}
+		if isBMCNoDeviceError(err) {
+			return bmcLimitedModule("BMC 未识别（检测受限）：ipmitool mc info 失败: " + err.Error()), nil
 		}
 		m := parseBMC("", "", "", "")
-		// 仅"无设备节点"归为 missing（缺失）；权限、会话等其他真实失败归为 error。
-		if !isBMCNoDeviceError(err) {
-			m.Status = contract.ModuleError
-		}
+		// 权限不足、IPMI 会话失败等真实故障归为 error。
+		m.Status = contract.ModuleError
 		m.Warnings = append([]string{"ipmitool mc info 失败: " + err.Error()}, m.Warnings...)
 		return m, nil
 	}

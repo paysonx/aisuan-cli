@@ -69,14 +69,17 @@ func seamCmd(ctx context.Context) *cobra.Command {
 func BackendPrecheck(out io.Writer, cfg SeamConfig) (missing []string, err error) {
 	rt := seamRuntime(cfg)
 	opts := seamOpts(cfg)
-	missing, code := runToolDetection(rt, out)
+	missing, requiredCount, code, derr := runToolDetection(opts, rt, out)
+	if derr != nil {
+		return nil, &exitError{code: contract.ExitError, msg: derr.Error()}
+	}
 
 	state, lerr := loadDeliveryState(opts, rt)
 	if lerr != nil {
 		return missing, &exitError{code: contract.ExitError, msg: lerr.Error()}
 	}
 	if code == contract.ExitOK {
-		detail := fmt.Sprintf("必需工具齐全（%d 项）", len(collector.RequiredTools()))
+		detail := fmt.Sprintf("必需工具齐全（%d 项）", requiredCount)
 		flow.MarkPhase(state, contract.PhasePrecheck, contract.PhaseDone, detail)
 		if serr := saveDeliveryState(rt, state); serr != nil {
 			return missing, &exitError{code: contract.ExitError, msg: serr.Error()}
@@ -271,7 +274,7 @@ func BackendReview(out io.Writer, cfg SeamConfig, verdict contract.Verdict, reas
 	return nil
 }
 
-// BackendReport 生成正式报告（配置单 + 六章 PDF + 证据包）并标记 Z6 完成
+// BackendReport 生成正式报告（配置单 + 五章 PDF + 证据包）并标记 Z6 完成
 // （与 `aisuan report` 同管线；拒绝 mock 数据）。
 func BackendReport(out io.Writer, cfg SeamConfig) error {
 	rt := seamRuntime(cfg)

@@ -292,6 +292,12 @@ func runGPUStress(cmd *cobra.Command, out io.Writer, opts *rootOpts, rt *runtime
 	}
 
 	m := rt.manager()
+	// 前台单工具压测同样记录压测前 Xid 基线；--json/--detach 不创建 run 目录，保持原行为。
+	if !asJSON && !so.detach {
+		if baselineRun, berr := ensureRun(rt, opts); berr == nil {
+			_ = captureXidBaseline(ctx, rt, baselineRun, XidSourceAuto)
+		}
+	}
 	t, err := m.Start(ctx, task.StartSpec{
 		Type:        typ,
 		Params:      params,

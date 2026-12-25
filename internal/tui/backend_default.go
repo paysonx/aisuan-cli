@@ -285,7 +285,7 @@ func (b *defaultBackend) SampleStress(ctx context.Context, taskID string) (Telem
 	return Telemetry{TempC: temp, PowerW: power, Valid: true, At: now}, nil
 }
 
-// GenerateReport 委托 CLI 报告管线生成正式报告（配置单 + 六章 PDF + 证据包）。
+// GenerateReport 委托 CLI 报告管线生成正式报告（配置单 + 五章 PDF + 证据包）。
 func (b *defaultBackend) GenerateReport(ctx context.Context) (ReportArtifacts, error) {
 	var buf strings.Builder
 	if err := cli.BackendReport(&buf, b.seamCfg()); err != nil {

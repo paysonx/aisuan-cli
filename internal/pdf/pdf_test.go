@@ -2,9 +2,11 @@ package pdf
 
 import (
 	"bytes"
+	"fmt"
 	"image/color"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"aisuan/internal/contract"
@@ -61,6 +63,7 @@ func fullInput() ReportInput {
 	}
 	statuses["disk"] = contract.ModulePartial
 	statuses["bmc"] = contract.ModuleMissing
+	statuses["memory"] = contract.ModuleError
 	sheet := &contract.ConfigSheet{
 		SchemaVersion: "1.0",
 		Device:        device,
@@ -80,9 +83,9 @@ func fullInput() ReportInput {
 		Device:         device,
 		ModuleStatuses: statuses,
 		Sheet:          sheet,
+		// 新版异常口径：只有模块 error 才是异常；missing/partial 不计入。
 		Anomalies: []contract.Anomaly{
-			{Module: "bmc", Level: "error", Message: "模块状态：缺失（missing）"},
-			{Module: "disk", Level: "warning", Message: "部分盘 SMART 不可读"},
+			{Module: "memory", Level: "error", Message: "模块状态：失败（error）"},
 		},
 		Unverified:       report.DefaultUnverified(),
 		Verdict:          "通过",
@@ -98,25 +101,68 @@ func fullInput() ReportInput {
 		XidLines:         []string{"NVRM: Xid (PCI:0000:01:00): 79, GPU has fallen off the bus"},
 		XidSummary:       "捕获 NVRM Xid 记录 1 条。",
 		LogSummaries:     []string{"温度采样 3 条（stress/temp-task-report-1.csv）", "压测工具 gpuburn，时长 1800 秒"},
-		BeforeSnapshot: HardwareSnapshot{
-			Title:   "表 4-1 压测前硬件快照（首次采集 collect-1）",
-			Headers: []string{"GPU 编号", "型号", "温度（°C）"},
-			Rows:    [][]string{{"0", "NVIDIA H100 80GB", "35"}},
-			Note:    "压测前 GPU 实测摘要。",
-		},
 		AfterSnapshot: HardwareSnapshot{
-			Title:   "表 4-2 压测后硬件快照（二次采集 collect-2）",
+			Title:   "表 4-1 复查 GPU 硬件快照（二次采集 collect-2）",
 			Headers: []string{"GPU 编号", "型号", "温度（°C）"},
 			Rows:    [][]string{{"0", "NVIDIA H100 80GB", "41"}},
 			Note:    "压测后 GPU 实测摘要。",
 		},
+		SecondECC: ECCListTable{
+			Title:   "表 4-2 二次采集 ECC 查询列表（collect-2，nvidia-smi -q -d ECC）",
+			Headers: []string{"ECC 参数", "GPU0 01:00.0"},
+			Rows: [][]string{
+				{"ECC 模式", ""},
+				{"  当前模式", "Enabled"},
+				{"  待生效模式", "N/A"},
+				{"    DRAM 可纠正错误", "2"},
+				{"  累计（Aggregate）", ""},
+			},
+			Note: "表格每行是一个 ECC 参数（保留分组与缩进层级），每列是一张 GPU；N/A 等设备原值照实展示。",
+		},
+		XidQueryRecords: []XidQueryRecord{
+			{
+				Index: 1, Tool: "gpuburn", TaskID: "task-report-1", Status: "成功（success）",
+				Source: "stress/xid-gpuburn-1.txt", Summary: "未发现 NVRM Xid 记录。",
+				RawLines: []string{"# 压测后 NVRM Xid 查询", "NVRM Xid 查询结果：未发现记录"},
+			},
+			{
+				Index: 2, Tool: "dcgm", Status: "未记录", Source: "-",
+				Summary: "未创建压测任务，未执行 NVRM Xid 查询。",
+			},
+		},
 	}
 }
 
-func TestRenderPDFHeaderAndSixChapters(t *testing.T) {
+func TestRenderPDFHeaderAndFiveChapters(t *testing.T) {
+	in := fullInput()
+	doc, err := buildReportDoc(in)
+	if err != nil {
+		t.Fatalf("buildReportDoc error = %v", err)
+	}
+	wantChapters := []string{
+		"第一章 封面",
+		"第二章 硬件清单",
+		"第三章 压测结果",
+		"第四章 复查 GPU",
+		"第五章 异常清单",
+	}
+	if len(doc.chapters) != len(wantChapters) {
+		t.Fatalf("章节目录 = %v，期望五章 %v", doc.chapters, wantChapters)
+	}
+	for i, want := range wantChapters {
+		if doc.chapters[i] != want {
+			t.Errorf("章节[%d] = %q，期望 %q", i, doc.chapters[i], want)
+		}
+	}
+	for _, ch := range doc.chapters {
+		if strings.Contains(ch, "第六章") || strings.Contains(ch, "附注") || strings.Contains(ch, "未验证") {
+			t.Errorf("PDF 不应再出现旧的第六章/附注: %q", ch)
+		}
+	}
+
 	dir := t.TempDir()
 	path := filepath.Join(dir, "report.pdf")
-	if err := Render(path, fullInput()); err != nil {
+	if err := Render(path, in); err != nil {
 		t.Fatalf("Render error = %v", err)
 	}
 	data, err := os.ReadFile(path)
@@ -139,6 +185,23 @@ func TestRenderPDFHeaderAndSixChapters(t *testing.T) {
 	}
 	if info, err := os.Stat(path2); err != nil || info.Size() < 5000 {
 		t.Errorf("第二次渲染文件异常: info=%v err=%v", info, err)
+	}
+}
+
+func TestSymbolRunesUseLatinFallbackFont(t *testing.T) {
+	for _, r := range []rune{'→', '℃', '°', '·', '×', '“', '”'} {
+		if !isLatinRune(r) {
+			t.Errorf("符号 %q 应回退到 DejaVu 拉丁字体", r)
+		}
+	}
+	if isLatinRune('中') || isLatinRune('文') || isLatinRune('（') {
+		t.Errorf("中文及全角标点应使用 CJK 字体")
+	}
+	runs := splitRuns("压测前→压测后")
+	if len(runs) != 3 || runs[0].text != "压测前" || runs[0].latin ||
+		runs[1].text != "→" || !runs[1].latin ||
+		runs[2].text != "压测后" || runs[2].latin {
+		t.Errorf("splitRuns 未把箭头交给拉丁字体: %+v", runs)
 	}
 }
 
@@ -312,30 +375,84 @@ func TestChapterAlwaysStartsAtTopOfFreshPage(t *testing.T) {
 	}
 }
 
-func TestRenderCompareRendersTwoHardwareSnapshots(t *testing.T) {
+func TestRenderSecondECCListEightGPUsCompact(t *testing.T) {
+	d, err := newPageDoc()
+	if err != nil {
+		t.Fatal(err)
+	}
+	headers := []string{"ECC 参数"}
+	for i := 0; i < 8; i++ {
+		headers = append(headers, fmt.Sprintf("GPU%d %02x:00.0", i, 1+2*i))
+	}
+	fields := []string{
+		"当前模式", "待生效模式",
+		"Volatile-DRAM可纠正错误", "Volatile-DRAM不可纠正错误",
+		"Volatile-SRAM可纠正错误", "Volatile-SRAM不可纠正错误",
+		"Aggregate-DRAM可纠正错误", "Aggregate-DRAM不可纠正错误",
+		"Aggregate-SRAM可纠正错误", "Aggregate-SRAM不可纠正错误",
+		"不可纠正来源-L1", "不可纠正来源-L2", "不可纠正来源-DRAM", "不可纠正来源-SRAM",
+		"不可纠正来源-L1缓存可纠正错误", "不可纠正来源-L2缓存可纠正错误",
+		"不可纠正来源-SRAM可纠正错误", "不可纠正来源-SRAM不可纠正错误",
+		"不可纠正来源-DRAM可纠正错误", "不可纠正来源-DRAM不可纠正错误",
+		"不可纠正来源-L1缓存不可纠正错误",
+	}
+	rows := make([][]string, 0, len(fields))
+	for r, label := range fields {
+		row := []string{label}
+		for g := 0; g < 8; g++ {
+			val := "0"
+			switch {
+			case r == 1:
+				val = "N/A"
+			case (r == 2 || r == 7 || r == 9) && g%2 == 0:
+				val = "0 → 2"
+			case r >= 10:
+				val = "N/A"
+			}
+			row = append(row, val)
+		}
+		rows = append(rows, row)
+	}
+	d.chapter("第四章 复查 GPU")
+	startPages := d.gp.GetNumberOfPages()
+	d.renderECCList(ECCListTable{
+		Title:   "表 4-2 二次采集 ECC 查询列表（collect-2，nvidia-smi -q -d ECC）",
+		Headers: headers,
+		Rows:    rows,
+		Note:    "表格每行是一个 ECC 参数（保留分组与缩进层级），每列是一张 GPU；N/A 等设备原值照实展示。",
+	})
+	if d.err != nil {
+		t.Fatalf("8 GPU ECC 渲染 error = %v", d.err)
+	}
+	if used := d.gp.GetNumberOfPages() - startPages; used > 2 {
+		t.Errorf("8 GPU × %d 行 ECC 列表占用 %d 页，期望不超过 2 页（参数行 × GPU 列紧凑表格）", len(fields), used)
+	}
+}
+
+func TestRenderCompareRendersSecondCollectGPU(t *testing.T) {
 	d, err := newPageDoc()
 	if err != nil {
 		t.Fatal(err)
 	}
 	in := fullInput()
-	in.BeforeSnapshot.Rows = append(in.BeforeSnapshot.Rows, nil)
+	in.AfterSnapshot.Rows = append(in.AfterSnapshot.Rows, nil)
 	d.renderCompare(in)
 	if d.err != nil {
 		t.Fatalf("renderCompare error = %v", d.err)
 	}
-	if len(in.BeforeSnapshot.Rows) != 2 || len(in.AfterSnapshot.Rows) != 1 {
-		t.Fatalf("测试输入应包含压测前两张 GPU 行和压测后一张 GPU 行")
+	if len(in.AfterSnapshot.Rows) != 2 || len(in.SecondECC.Rows) == 0 {
+		t.Fatalf("测试输入应包含二次采集 GPU 两行与二次 ECC 列表")
 	}
-	// 没有快照数据时不应报错，只显示中文说明；说明两张表相互独立。
+	// 没有二次采集数据时不应报错，只显示中文说明。
 	empty := fullInput()
-	empty.BeforeSnapshot = HardwareSnapshot{Title: "压测前硬件快照", Note: "未找到首次采集数据。"}
-	empty.AfterSnapshot = HardwareSnapshot{Title: "压测后硬件快照", Note: "尚未执行二次采集。"}
+	empty.AfterSnapshot = HardwareSnapshot{Title: "复查 GPU 硬件快照", Note: "尚未执行二次采集。"}
+	empty.SecondECC = ECCListTable{Title: "二次采集 ECC 查询列表", Note: "尚未执行二次采集。"}
 	d2, err := newPageDoc()
 	if err != nil {
 		t.Fatal(err)
 	}
 	d2.renderCompare(empty)
 	if d2.err != nil {
-		t.Fatalf("空快照 renderCompare error = %v", d2.err)
+		t.Fatalf("空数据 renderCompare error = %v", d2.err)
 	}
 }

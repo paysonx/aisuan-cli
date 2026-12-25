@@ -300,6 +300,8 @@ func runGPUStressPlan(cmd *cobra.Command, out io.Writer, opts *rootOpts, rt *run
 	if err := delivery.WriteStressTaskMap(runDir, taskMap); err != nil {
 		return taskCommandError(fmt.Errorf("初始化压测任务映射失败: %w", err))
 	}
+	// 压测开始前记录全系统 NVRM Xid 基线，供 second-collect 过滤压测前的历史 Xid。
+	_ = captureXidBaseline(ctx, rt, runDir, XidSourceAuto)
 	logOut := out
 	if asJSON {
 		logOut = io.Discard

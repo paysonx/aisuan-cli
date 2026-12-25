@@ -9,9 +9,9 @@ import (
 )
 
 // CollectAnomalies 归集采集报告中的异常：
-// 仅模块状态 error → error 级别；missing/unsupported/partial 及 nil 模块 → warning 级别；
-// 模块的每条 Warning 均生成一条 warning 级别异常。
-// 输出按模块名排序，模块内先状态异常后警告，保持确定性。
+// 仅模块状态 error（ModuleError）才判定为异常，输出 level=error；
+// missing、limited（检测受限）、unsupported、partial、nil 模块以及模块 Warnings 均不属于异常，不生成异常条目。
+// 输出按模块名排序，保持确定性。
 func CollectAnomalies(rep *contract.Report) []contract.Anomaly {
 	out := make([]contract.Anomaly, 0)
 	if rep == nil {
@@ -24,33 +24,19 @@ func CollectAnomalies(rep *contract.Report) []contract.Anomaly {
 	sort.Strings(names)
 	for _, name := range names {
 		mod := rep.Modules[name]
-		if mod == nil {
-			out = append(out, contract.Anomaly{Module: name, Level: "warning", Message: "模块结果为空（未采集）"})
+		if mod == nil || mod.Status != contract.ModuleError {
 			continue
 		}
-		if mod.Status != contract.ModuleOK {
-			level := "warning"
-			if mod.Status == contract.ModuleError {
-				level = "error"
-			}
-			out = append(out, contract.Anomaly{
-				Module:  name,
-				Level:   level,
-				Message: fmt.Sprintf("模块状态：%s（%s）", mod.Status.Label(), mod.Status),
-			})
-		}
-		for _, warning := range mod.Warnings {
-			text := strings.TrimSpace(warning)
-			if text == "" {
-				continue
-			}
-			out = append(out, contract.Anomaly{Module: name, Level: "warning", Message: text})
-		}
+		out = append(out, contract.Anomaly{
+			Module:  name,
+			Level:   "error",
+			Message: fmt.Sprintf("模块状态：%s（%s）", mod.Status.Label(), mod.Status),
+		})
 	}
 	return out
 }
 
-// DefaultUnverified 返回当前版本未在目标真机上逐项验证的能力声明，逐条写入证据包与 PDF 附注章。
+// DefaultUnverified 返回当前版本未在目标真机上逐项验证的能力声明，逐条写入证据包（PDF 不再展示附注章）。
 func DefaultUnverified() []string {
 	return []string{
 		"温度保护触发后的实机停止闭环：温度/功耗采样与超温取消压测任务仅通过注入式测试验证，尚未在全部目标 GPU 机型上实机验证。",

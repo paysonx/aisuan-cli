@@ -2,6 +2,7 @@ package pdf
 
 import (
 	"bytes"
+	"fmt"
 	"image"
 	"os"
 	"path/filepath"
@@ -100,6 +101,75 @@ func TestRenderLogImageFixedSizeAndOmissionMarker(t *testing.T) {
 	}
 }
 
+func TestRenderLogImagesFullPaginationAndGpuburnOmission(t *testing.T) {
+	lines := make([]string, 0, 80)
+	for i := 0; i < 80; i++ {
+		lines = append(lines, fmt.Sprintf("line-%03d 原始压测日志", i))
+	}
+
+	// 非 gpuburn 工具：完整渲染、逐页输出，不出现任何省略/截断。
+	fullDisplay := logDisplayLinesFull(lines)
+	if len(fullDisplay) != len(lines) {
+		t.Fatalf("完整日志显示行数 = %d，期望 %d（不得截断）", len(fullDisplay), len(lines))
+	}
+	for i, ln := range fullDisplay {
+		if ln.omitted || strings.Contains(ln.text, "中间省略") {
+			t.Fatalf("完整日志不应出现省略标记: display[%d]=%+v", i, ln)
+		}
+		if ln.text != lines[i] {
+			t.Fatalf("完整日志第 %d 行内容被改动: %q != %q", i, ln.text, lines[i])
+		}
+	}
+	fullImages, err := RenderLogImages(lines, "raw-02-nvbandwidth.log", false)
+	if err != nil {
+		t.Fatalf("RenderLogImages(完整) error = %v", err)
+	}
+	wantPages := (len(fullDisplay) + logMaxDisplayLines - 1) / logMaxDisplayLines
+	if len(fullImages) != wantPages || len(fullImages) < 2 {
+		t.Fatalf("完整日志贴图页数 = %d，期望 %d（80 行应分多页）", len(fullImages), wantPages)
+	}
+	for i, img := range fullImages {
+		b := img.Bounds()
+		if b.Dx() != logImageWidth || b.Dy() != logImageHeight {
+			t.Errorf("第 %d 页贴图尺寸 = %dx%d，期望 %dx%d", i+1, b.Dx(), b.Dy(), logImageWidth, logImageHeight)
+		}
+	}
+
+	// gpuburn：保留首尾 + 中间省略，仅输出单张贴图。
+	gpuburnImages, err := RenderLogImages(lines, "raw-01-gpuburn.log", true)
+	if err != nil {
+		t.Fatalf("RenderLogImages(gpuburn) error = %v", err)
+	}
+	if len(gpuburnImages) != 1 {
+		t.Fatalf("gpuburn 省略模式贴图数 = %d，期望 1", len(gpuburnImages))
+	}
+	gpuburnDisplay := logDisplayLines(lines)
+	if len(gpuburnDisplay) != logMaxDisplayLines {
+		t.Fatalf("gpuburn 显示行数 = %d，期望 %d", len(gpuburnDisplay), logMaxDisplayLines)
+	}
+	if !gpuburnDisplay[15].omitted || !strings.Contains(gpuburnDisplay[15].text, "中间省略") {
+		t.Errorf("gpuburn 应保留中间省略标记: %+v", gpuburnDisplay[15])
+	}
+
+	// 完整日志模式不受旧版 4000 行输入上限截断。
+	long := make([]string, logMaxInputLines+25)
+	for i := range long {
+		long[i] = fmt.Sprintf("long-line-%05d", i)
+	}
+	longDisplay := logDisplayLinesFull(long)
+	if len(longDisplay) != len(long) {
+		t.Fatalf("超长日志显示行数 = %d，期望 %d（不得截断）", len(longDisplay), len(long))
+	}
+	if longDisplay[0].text != long[0] || longDisplay[len(long)-1].text != long[len(long)-1] {
+		t.Errorf("超长日志首尾行未完整保留")
+	}
+	for i, ln := range longDisplay {
+		if ln.omitted || strings.Contains(ln.text, "省略") {
+			t.Fatalf("超长日志不应出现省略: display[%d]=%+v", i, ln)
+		}
+	}
+}
+
 func TestRenderPDFStressToolReportsTemplate(t *testing.T) {
 	in := fullInput()
 	in.StressToolReports = []StressToolReport{
@@ -132,5 +202,37 @@ func TestRenderPDFStressToolReportsTemplate(t *testing.T) {
 	}
 	if !bytes.HasPrefix(data, []byte("%PDF-")) || len(data) < 8000 {
 		t.Errorf("PDF 文件异常: prefix=%q size=%d", data[:min(8, len(data))], len(data))
+	}
+}
+
+func TestRenderPDFStressLongLogPaginatesWithoutTruncation(t *testing.T) {
+	lines := make([]string, 0, 90)
+	for i := 0; i < 90; i++ {
+		lines = append(lines, fmt.Sprintf("nvbandwidth line-%03d payload", i))
+	}
+	long := fullInput()
+	long.StressToolReports = []StressToolReport{{
+		Index: 1, Total: 1, Name: "nvbandwidth", Command: "nvbandwidth -t device_to_device_memcpy_read_ce", DurationSec: 60, Status: "完成（completed）",
+		LogLines: lines, LogFileTag: "raw-01-nvbandwidth.log",
+		LogNote: "完整原始日志已归档于证据包（stress/raw-01-nvbandwidth.log）。",
+	}}
+	longDoc, err := buildReportDoc(long)
+	if err != nil {
+		t.Fatalf("buildReportDoc(长日志) error = %v", err)
+	}
+
+	short := fullInput()
+	short.StressToolReports = []StressToolReport{{
+		Index: 1, Total: 1, Name: "nvbandwidth", Command: "nvbandwidth -t device_to_device_memcpy_read_ce", DurationSec: 60, Status: "完成（completed）",
+		LogLines: []string{"nvbandwidth line-000", "nvbandwidth line-001", "nvbandwidth line-002"}, LogFileTag: "raw-01-nvbandwidth.log",
+		LogNote: "完整原始日志已归档于证据包（stress/raw-01-nvbandwidth.log）。",
+	}}
+	shortDoc, err := buildReportDoc(short)
+	if err != nil {
+		t.Fatalf("buildReportDoc(短日志) error = %v", err)
+	}
+	if longDoc.gp.GetNumberOfPages() <= shortDoc.gp.GetNumberOfPages() {
+		t.Fatalf("完整日志应分页展开并增加页数: longPages=%d shortPages=%d",
+			longDoc.gp.GetNumberOfPages(), shortDoc.gp.GetNumberOfPages())
 	}
 }

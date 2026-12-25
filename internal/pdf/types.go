@@ -59,7 +59,30 @@ type HardwareSnapshot struct {
 	Note    string
 }
 
-// ReportInput 是 PDF 六章渲染输入；渲染函数不读取外部状态，全部数据由调用方注入。
+// ECCListTable 是第四章“复查 GPU”的二次采集 ECC 查询列表：Rows 每行依次为
+// CLI `aisuan gpu ecc` 的一个 ECC 参数（保留分组与缩进层级），每列对应一张 GPU，
+// 单元格保留设备返回的 N/A、Not Supported 等原始值。
+type ECCListTable struct {
+	Title   string
+	Headers []string
+	Rows    [][]string
+	Note    string
+}
+
+// XidQueryRecord 是第四章“压测后的 NVRM Xid 查询记录”中的一项：
+// 对应一个压测任务（或未映射到任务的 xid 文件），保留查询结论与完整原始输出，
+// 无 Xid 错误时也如实记录查询结果。
+type XidQueryRecord struct {
+	Index    int
+	Tool     string
+	TaskID   string
+	Status   string
+	Source   string
+	Summary  string
+	RawLines []string
+}
+
+// ReportInput 是 PDF 五章渲染输入；渲染函数不读取外部状态，全部数据由调用方注入。
 type ReportInput struct {
 	Device         contract.DeviceInfo
 	ModuleStatuses map[string]contract.ModuleStatus
@@ -84,8 +107,9 @@ type ReportInput struct {
 	XidSummary        string
 	LogSummaries      []string
 
-	BeforeSnapshot HardwareSnapshot
-	AfterSnapshot  HardwareSnapshot
+	AfterSnapshot   HardwareSnapshot
+	SecondECC       ECCListTable
+	XidQueryRecords []XidQueryRecord
 }
 
 // HardwareTable 是硬件清单章的一张展示表格：Headers 为表头，Rows 为数据行，
@@ -97,6 +121,9 @@ type HardwareTable struct {
 	Rows    [][]string
 	Footers [][]string
 	Raw     string
+	// ECCGrid 为 true 时使用 ECC 查询列表专用网格渲染（首列 20% + 8 个 GPU 列位
+	// 各 10%，行标题两行左对齐、GPU 数据等宽数字），不参与普通硬件表列宽分配。
+	ECCGrid bool
 }
 
 // HardwareSection 是单个硬件模块在报告中的展示结构：模块名、状态、可选说明、

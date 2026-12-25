@@ -37,7 +37,7 @@ func renderModule(w io.Writer, name string, m *contract.Module) {
 		writeModuleTitle(w, name, contract.ModuleMissing)
 		return
 	}
-	writeModuleTitle(w, name, m.Status)
+	writeModuleTitle(w, name, m.Status, m)
 
 	if m.Status == contract.ModuleOK || hasOKMeasurement(m.Data) || (name == "network" && m.Status == contract.ModuleMissing) {
 		data := m.Data
@@ -958,8 +958,9 @@ var eccTreeRows = []eccTreeRow{
 	{"不可修复显存", "ecc_unrepairable_memory", 1},
 }
 
-// renderECC 输出嵌套 ECC 参数树表格：行是固定参数层级，列是每张 GPU。
-func renderECC(w io.Writer, gpus []contract.Record) {
+// eccListTableRows 构造 `aisuan gpu ecc` 的 ECC 查询列表（表头 + 行）：
+// 每行是 eccTreeRows 中的一个 ECC 参数（保留分组与缩进层级），每列是一张 GPU。
+func eccListTableRows(gpus []contract.Record) ([]string, [][]string) {
 	headers := []string{"ECC 参数"}
 	for i, g := range gpus {
 		idx := recordCell(g, "index")
@@ -984,6 +985,12 @@ func renderECC(w io.Writer, gpus []contract.Record) {
 		}
 		rows = append(rows, row)
 	}
+	return headers, rows
+}
+
+// renderECC 输出 ECC 查询列表表格：行是固定 ECC 参数层级，列是每张 GPU。
+func renderECC(w io.Writer, gpus []contract.Record) {
+	headers, rows := eccListTableRows(gpus)
 	writeTable(w, headers, rows)
 }
 

@@ -41,7 +41,14 @@ func buildHardwareSections(rep *contract.Report) []pdf.HardwareSection {
 			sections = append(sections, sec)
 			continue
 		}
-		sec.Status = fmt.Sprintf("%s（%s）", mod.Status.Label(), mod.Status)
+		status := fmt.Sprintf("%s（%s）", mod.Status.Label(), mod.Status)
+		if name == "bmc" && mod.Status == contract.ModuleLimited {
+			status = "BMC 未识别（检测受限）"
+		}
+		if name == "bmc" && mod.Status == contract.ModuleMissing && bmcToolMissing(mod.Warnings) {
+			status = "缺失（缺少 ipmitool）"
+		}
+		sec.Status = status
 		if len(mod.Data) == 0 {
 			sec.Note = "该模块未采集到可用数据；诊断明细见异常清单与证据包。"
 			sections = append(sections, sec)
@@ -50,6 +57,12 @@ func buildHardwareSections(rep *contract.Report) []pdf.HardwareSection {
 		sec.Intro, sec.Tables = hardwareModuleContent(name, hardwareNormalizeData(mod.Data))
 		if len(sec.Tables) == 0 {
 			sec.Note = "该模块未提取到可展示的硬件数据；原始明细见证据包。"
+		}
+		if name == "bmc" && mod.Status == contract.ModuleLimited {
+			sec.Note = "BMC 未识别（检测受限）：无法通过 ipmitool 访问本机 BMC/IPMI 设备，未获取到控制器与固件信息；该状态不判定为异常，原始报错见证据包。"
+		}
+		if name == "bmc" && mod.Status == contract.ModuleMissing && bmcToolMissing(mod.Warnings) {
+			sec.Note = "缺少 ipmitool：未安装 ipmitool，无法采集 BMC 信息；该状态不判定为异常，安装 ipmitool 后请重新执行采集。"
 		}
 		sections = append(sections, sec)
 	}
@@ -358,37 +371,15 @@ func hardwareGPUTables(data map[string]any) []pdf.HardwareTable {
 		Rows:    rows,
 	})
 
-	// ECC 明细表只在存在有效 ECC 数据（非 N/A）时输出，避免整表无信息量。
-	if eccDataPresent(gpus) {
-		headers := []string{"ECC 参数"}
-		for i, g := range gpus {
-			idx := recordCell(g, "index")
-			if idx == "" || idx == "-" {
-				idx = fmt.Sprintf("%d", i)
-			}
-			header := "GPU" + idx
-			if bus := recordCell(g, "pci_bus_id"); bus != "" && bus != "-" {
-				header += " " + shortPCIBusID(bus)
-			}
-			headers = append(headers, header)
-		}
-		eccRows := make([][]string, 0, len(eccTreeRows))
-		for _, tr := range eccTreeRows {
-			row := make([]string, len(headers))
-			row[0] = strings.Repeat("  ", tr.indent) + tr.label
-			if tr.key != "" {
-				for i, g := range gpus {
-					row[i+1] = recordCell(g, tr.key)
-				}
-			}
-			eccRows = append(eccRows, row)
-		}
-		tables = append(tables, pdf.HardwareTable{
-			Title:   "ECC 错误统计",
-			Headers: headers,
-			Rows:    eccRows,
-		})
-	}
+	// 首次采集的 ECC 查询列表紧随 GPU 基本信息展示，与 `aisuan gpu ecc` 列表一致，
+	// 即使设备返回 N/A 也完整保留参数层级与原始值。
+	eccHeaders, eccRows := eccListTableRows(gpus)
+	tables = append(tables, pdf.HardwareTable{
+		Title:   "首次 ECC 查询列表（collect-1，nvidia-smi -q -d ECC）",
+		Headers: eccHeaders,
+		Rows:    eccRows,
+		ECCGrid: true,
+	})
 
 	// 拓扑/P2P 矩阵仅对多卡机器输出；单卡时矩阵只有自身一格，没有信息量。
 	if len(gpus) > 1 {
@@ -406,22 +397,6 @@ func hardwareGPUTables(data map[string]any) []pdf.HardwareTable {
 		tables = append(tables, pdf.HardwareTable{Title: "NVLink 链路状态（nvidia-smi nvlink --status）", Raw: raw})
 	}
 	return tables
-}
-
-// eccDataPresent 判断 GPU 记录中是否存在真实 ECC 数据（而非 N/A 占位）。
-func eccDataPresent(gpus []contract.Record) bool {
-	for _, g := range gpus {
-		for _, tr := range eccTreeRows {
-			if tr.key == "" {
-				continue
-			}
-			v := recordCell(g, tr.key)
-			if v != "-" && v != "N/A" && v != "No" && v != "Disabled" && v != "" {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // rawMeasurementText 读取成功的原始命令输出（去 ANSI、去尾部空行）；不可用返回空串。

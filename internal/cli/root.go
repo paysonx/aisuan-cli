@@ -202,20 +202,9 @@ func newRootCmdWithRuntime(out io.Writer, in io.Reader, rt *runtime) *cobra.Comm
 	root := &cobra.Command{
 		Use:   "aisuan",
 		Short: "Ubuntu Server 服务器交付验收与硬件诊断工具",
-		Long: "aisuan 是 Ubuntu Server 交付验收与硬件诊断命令行工具：按 Z1–Z6 六个分区\n" +
-			"完成环境预检、九模块硬件采集、压测准备与执行、二次采集复核与正式报告生成，\n" +
-			"并支持 TUI（aisuan tui）与节点心跳上报（aisuan agent）。\n\n" +
-			"通用约定\n" +
-			"  - 结果写 stdout；错误、告警与 --verbose 诊断写 stderr。\n" +
-			"  - --json 输出稳定 JSON 结构（供脚本与服务端消费）；\n" +
-			"  - --output <file> 在 stdout 之外把结果同时写入文件；\n" +
-			"  - 退出码：0=成功，1=失败，2=部分成功（异常/缺少工具，见各命令说明）；\n" +
-			"  - --machine-id 指定交付机器标识；省略时自动取硬件唯一标识\n" +
-			"    （系统/主板序列号 → 系统 UUID → 机箱序列号，过滤 O.E.M. 等占位符；\n" +
-			"    都不可用时回退主机名，最后回退 unknown）。",
 		Example: "  aisuan precheck\n" +
 			"  aisuan collect --all --json\n" +
-			"  aisuan flow status --machine-id node-07\n" +
+			"  aisuan task list\n" +
 			"  aisuan report --json --output /tmp/report.json",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) == 0 && cmd.Flags().NFlag() == 0 {

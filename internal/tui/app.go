@@ -302,8 +302,9 @@ func runTUI(cfg Config, in io.Reader, out io.Writer) int {
 func Command() *cobra.Command {
 	var machine, runID, root string
 	cmd := &cobra.Command{
-		Use:   "tui",
-		Short: "进入交互式交付流程界面（六分区）",
+		Use:    "tui",
+		Hidden: true,
+		Short:  "进入交互式交付流程界面（六分区）",
 		Long: "进入交互式交付流程界面（Bubble Tea）。主菜单列出六个交付分区与状态徽标，\n" +
 			"顶部显示机器标识与当前运行；选中分区进入对应页面执行操作并落盘共享状态。\n" +
 			"状态文件为 <root>/state/delivery-<machine>.json，与 CLI 共用。\n\n" +

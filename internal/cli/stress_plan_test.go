@@ -358,8 +358,11 @@ func TestStressPlanRunSequentialWithMonitor(t *testing.T) {
 	mu.Lock()
 	calls := dmesgCalls
 	mu.Unlock()
-	if calls != 2 {
-		t.Errorf("dmesg 调用次数 = %d, want 2", calls)
+	if calls != 3 {
+		t.Errorf("dmesg 调用次数 = %d, want 3（1 次压测前基线 + 2 次任务后采集）", calls)
+	}
+	if _, err := os.Stat(delivery.XidBaselinePath(run)); err != nil {
+		t.Errorf("缺少压测前 Xid 基线文件: %v", err)
 	}
 }
 

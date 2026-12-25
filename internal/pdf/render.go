@@ -33,6 +33,8 @@ type pageDoc struct {
 	margin       float64
 	lastHeaderY  float64
 	err          error
+	// chapters 按渲染顺序记录章标题，供测试验证章节数量与编号连续。
+	chapters []string
 }
 
 // Render 把报告输入渲染为中文 PDF，写到 path。
@@ -42,21 +44,9 @@ func Render(path string, in ReportInput) error {
 	if path == "" {
 		return fmt.Errorf("PDF 输出路径为空")
 	}
-	d, err := newPageDoc()
+	d, err := buildReportDoc(in)
 	if err != nil {
 		return err
-	}
-
-	d.renderCover(in)
-	d.newPage()
-	d.renderHardware(in)
-	d.renderStress(in)
-	d.renderCompare(in)
-	d.renderAnomalies(in)
-	d.renderNotes(in)
-
-	if d.err != nil {
-		return fmt.Errorf("PDF 渲染失败: %w", d.err)
 	}
 	f, err := os.Create(path)
 	if err != nil {
@@ -72,6 +62,25 @@ func Render(path string, in ReportInput) error {
 	return nil
 }
 
+// buildReportDoc 按固定章节顺序构建 PDF 文档：封面、硬件清单、压测结果、
+// 复查 GPU、异常清单，共五章；不再生成未验证声明附注章。
+func buildReportDoc(in ReportInput) (*pageDoc, error) {
+	d, err := newPageDoc()
+	if err != nil {
+		return nil, err
+	}
+	d.renderCover(in)
+	d.newPage()
+	d.renderHardware(in)
+	d.renderStress(in)
+	d.renderCompare(in)
+	d.renderAnomalies(in)
+	if d.err != nil {
+		return nil, fmt.Errorf("PDF 渲染失败: %w", d.err)
+	}
+	return d, nil
+}
+
 func newPageDoc() (*pageDoc, error) {
 	gp := &gopdf.GoPdf{}
 	size := *gopdf.PageSizeA4
@@ -82,6 +91,9 @@ func newPageDoc() (*pageDoc, error) {
 	}
 	if err := gp.AddTTFFontByReader(latinFamily, bytes.NewReader(latinFontTTF)); err != nil {
 		return nil, fmt.Errorf("加载内嵌字体 %s 失败: %w", latinFontName, err)
+	}
+	if err := gp.AddTTFFontByReader(latinMonoFamily, bytes.NewReader(latinMonoFontTTF)); err != nil {
+		return nil, fmt.Errorf("加载内嵌字体 %s 失败: %w", latinMonoFontName, err)
 	}
 	gp.AddPage()
 	d := &pageDoc{
@@ -128,7 +140,10 @@ type textRun struct {
 	latin bool
 }
 
-// splitRuns 把文本按字体切分：ASCII（含数字/标点/空格，<0x80）与其余（CJK 等）交替。
+// splitRuns 把文本按应使用的字体切分：优先 DejaVu Sans（ASCII 及仅拉丁字体
+// 覆盖的符号），CJK 及仅 CJK 回退字体覆盖的字符交替分段。
+// 以真实字形覆盖判断而不是简单按 ASCII 切分，避免 →/℃/“” 等符号在 CJK
+// 子集字体中缺字而静默丢失。
 func splitRuns(s string) []textRun {
 	var runs []textRun
 	var cur strings.Builder
@@ -140,7 +155,7 @@ func splitRuns(s string) []textRun {
 		}
 	}
 	for _, r := range s {
-		latin := r < 0x80
+		latin := isLatinRune(r)
 		if cur.Len() > 0 && latin != curLatin {
 			flush()
 		}
@@ -467,6 +482,7 @@ func (d *pageDoc) rule() {
 }
 
 func (d *pageDoc) chapter(title string) {
+	d.chapters = append(d.chapters, title)
 	// 每章自动从新页开始（若调用方已换到页首则不重复分页），
 	// 让章节标题始终与后续正文同页，避免标题落在页底而正文被挤到下一页。
 	if d.y > 56 {
@@ -604,10 +620,11 @@ func (d *pageDoc) bullet(text string, size float64, col rgb) {
 func (d *pageDoc) renderCover(in ReportInput) {
 	d.blank(46)
 	d.line("AISUAN 服务器硬件交付检测报告", 24, colTitle)
-	d.line("硬件配置 · 压测结果 · 前后对比 · 异常清单 · 未验证声明", 12, colMuted)
+	d.line("硬件配置 · 压测结果 · 复查 GPU · 异常清单", 12, colMuted)
 	d.blank(8)
 	d.rule()
 	d.blank(10)
+	d.chapters = append(d.chapters, "第一章 封面")
 	d.line("第一章 封面", 14, colAccent)
 	d.blank(6)
 
@@ -636,7 +653,7 @@ func (d *pageDoc) renderCover(in ReportInput) {
 	d.line("复核时间："+reviewedAt, 12, colBody)
 	d.blank(16)
 	d.line("说明：本报告仅记录实测数据与人工复核输入；工具不会自动判定合格。", 10.5, colMuted)
-	d.line("mock 模式采集数据不得进入正式报告。未实机验证项见第六章附注。", 10.5, colMuted)
+	d.line("mock 模式采集数据不得进入正式报告。", 10.5, colMuted)
 }
 
 // renderHardwareSheet 是未提供结构化硬件表时的回退：按配置单字段平铺字段/值/状态。
@@ -792,10 +809,82 @@ func (d *pageDoc) renderStress(in ReportInput) {
 }
 
 func (d *pageDoc) renderCompare(in ReportInput) {
-	d.chapter("第四章 压测前后对比")
-	d.line("以下分列两张独立的 GPU 硬件快照表，分别对应压测前（首次采集 collect-1）与压测后（二次采集 collect-2）；两表字段与顺序一致，便于人工逐项对照。", 10.5, colMuted)
-	d.renderHardwareSnapshot(in.BeforeSnapshot)
+	d.chapter("第四章 复查 GPU")
+	d.line("以下展示二次采集（collect-2）的 GPU 硬件快照与二次采集的 ECC 查询列表，以及压测后的 NVRM Xid 查询记录；首次采集（collect-1）的 GPU 硬件与 ECC 查询列表见第二章硬件清单。", 10.5, colMuted)
 	d.renderHardwareSnapshot(in.AfterSnapshot)
+	d.renderECCList(in.SecondECC)
+	d.renderXidQueryRecords(in.XidQueryRecords)
+}
+
+// renderECCList 渲染第四章的二次采集 ECC 查询列表（与 CLI `aisuan gpu ecc`
+// 列表一致）；无数据时给出明确说明，不省略表题、不阻断报告生成。
+// 有数据时使用统一的 ECC 网格布局（首列 20%，8 个 GPU 列位各 10%）。
+func (d *pageDoc) renderECCList(t ECCListTable) {
+	if d.err != nil {
+		return
+	}
+	title := strings.TrimSpace(t.Title)
+	if title == "" {
+		title = "表 4-2 二次采集 ECC 查询列表（collect-2，nvidia-smi -q -d ECC）"
+	}
+	note := strings.TrimSpace(t.Note)
+	if len(t.Headers) == 0 || len(t.Rows) == 0 {
+		d.ensure(84)
+		d.blank(6)
+		d.line(title, 11.5, colAccent)
+		d.blank(2)
+		if note == "" {
+			note = "未采集到二次采集 ECC 数据（collect-2 的 GPU ECC 字段缺失）。"
+		}
+		d.line(note, 10.5, colMuted)
+		return
+	}
+	d.renderECCGrid(title, note, t.Headers, t.Rows, 6, 11.5, true)
+}
+
+// renderXidQueryRecords 逐项渲染压测后的 NVRM Xid 查询记录。每项标明工具、
+// 任务 ID、状态与查询结论，并完整保留原始输出（含“未发现 NVRM Xid”的查询结果）。
+func (d *pageDoc) renderXidQueryRecords(records []XidQueryRecord) {
+	if d.err != nil {
+		return
+	}
+	d.blank(6)
+	d.ensure(84)
+	d.line("表 4-3 压测后的 NVRM Xid 查询记录", 11.5, colAccent)
+	d.blank(2)
+	d.line("以下先列二次采集后对全系统的 Xid 检查结果（按压测前基线过滤历史 NVRM Xid），再列压测结束后对各任务执行的 dmesg NVRM Xid 查询记录；“检查失败”“未检查”“未找到记录”均不代表无异常，原始输出照实保留。", 10.5, colMuted)
+	if len(records) == 0 {
+		d.line("未找到压测后的 NVRM Xid 查询记录（stress/xid-*.txt 或 collect-2/xid-check.json）。", 10.5, colMuted)
+		return
+	}
+	for i, r := range records {
+		if d.err != nil {
+			return
+		}
+		idx := r.Index
+		if idx <= 0 {
+			idx = i + 1
+		}
+		tool := defaultText(strings.TrimSpace(r.Tool), "未知工具")
+		taskID := defaultText(strings.TrimSpace(r.TaskID), "（无任务 ID）")
+		status := defaultText(strings.TrimSpace(r.Status), "未记录")
+		header := fmt.Sprintf("（%d/%d）工具：%s；任务：%s；状态：%s", idx, len(records), tool, taskID, status)
+		if source := strings.TrimSpace(r.Source); source != "" {
+			header += "；记录文件：" + source
+		}
+		d.subHeading(header)
+		if summary := strings.TrimSpace(r.Summary); summary != "" {
+			d.line(summary, 10, colBody)
+		}
+		if len(r.RawLines) == 0 {
+			d.line("（未获取到原始查询输出）", 9, colMuted)
+		} else {
+			for _, line := range r.RawLines {
+				d.line(line, 9, colBody)
+			}
+		}
+		d.blank(4)
+	}
 }
 
 // snapshotWidths 为 GPU 硬件快照表分配列宽：短列按完整内容保宽，避免总线地址、
@@ -857,6 +946,116 @@ func (d *pageDoc) snapshotWidths(headers []string, rows [][]string, size float64
 	return widths
 }
 
+// comparisonWidths 为“行=字段、列=设备”的对比矩阵分配列宽：按表头（支持多行）
+// 与单元格内容逐行测量，优先让首列字段名完整可读，同时让每张 GPU 的列保持紧凑，
+// 8 卡服务器的 ECC 矩阵不必把字段名拆成多行而撑高行高。
+func (d *pageDoc) comparisonWidths(headers []string, rows [][]string, size float64) []float64 {
+	total := d.pageW - 2*d.margin
+	n := len(headers)
+	if n == 0 {
+		return nil
+	}
+	const pad = 7.0
+	need := make([]float64, n)
+	for i := range headers {
+		maxW := 0.0
+		for _, ln := range strings.Split(headers[i], "\n") {
+			if w := d.measureWidth(ln, size); w > maxW {
+				maxW = w
+			}
+		}
+		for _, row := range rows {
+			if i >= len(row) {
+				continue
+			}
+			for _, ln := range strings.Split(row[i], "\n") {
+				if w := d.measureWidth(ln, size); w > maxW {
+					maxW = w
+				}
+			}
+		}
+		need[i] = maxW + pad
+	}
+	sumNeed := 0.0
+	for _, w := range need {
+		sumNeed += w
+	}
+	if sumNeed <= total {
+		return need
+	}
+	// 首列字段名尽量保留，其余列先按所需宽度；首列低于可读下限时再等比压缩其余列。
+	restNeed := sumNeed - need[0]
+	firstW := total - restNeed
+	widths := append([]float64(nil), need...)
+	if firstW >= 72 || n == 1 {
+		if firstW < 24 {
+			firstW = 24
+		}
+		widths[0] = firstW
+		avail := total - firstW
+		if restNeed > 0 {
+			for i := 1; i < n; i++ {
+				widths[i] = need[i] * avail / restNeed
+			}
+		}
+		return widths
+	}
+	// 极端：GPU 列本身过多导致首列过窄，先保证首列 72pt，再压缩 GPU 列。
+	widths[0] = 72
+	avail := total - 72
+	if restNeed > 0 {
+		for i := 1; i < n; i++ {
+			widths[i] = need[i] * avail / restNeed
+		}
+	}
+	return widths
+}
+
+// tableHeight 估算表格在不再分页时的总高度，与 table 的折行与行距保持一致，
+// 用于让 ECC 矩阵这类短表整体落在同一页。
+func (d *pageDoc) tableHeight(cols []string, widths []float64, rows [][]string, size float64) float64 {
+	if len(cols) == 0 {
+		return 0
+	}
+	total := d.pageW - 2*d.margin
+	sum := 0.0
+	for _, w := range widths {
+		sum += w
+	}
+	if sum <= 0 {
+		sum = 1
+	}
+	colW := make([]float64, len(cols))
+	for i := range cols {
+		colW[i] = total * widths[i] / sum
+	}
+	lineH := size * 1.55
+	headerLines := 1
+	for i, c := range cols {
+		if n := len(d.wrapLinesBalanced(c, size, colW[i]-6)); n > headerLines {
+			headerLines = n
+		}
+	}
+	h := float64(headerLines)*lineH + 10
+	for _, row := range rows {
+		maxLines := 1
+		for i := range cols {
+			cell := ""
+			if i < len(row) {
+				cell = row[i]
+			}
+			if strings.TrimSpace(cell) == "" {
+				cell = "（无可信值）"
+			}
+			if n := len(d.wrapLines(cell, size, colW[i]-6)); n > maxLines {
+				maxLines = n
+			}
+		}
+		h += float64(maxLines)*lineH + 10 + 5
+	}
+	return h
+}
+
 // renderHardwareSnapshot 渲染第四章的一张独立 GPU 硬件快照表：
 // 中文字段列 + 每卡一行，不使用原始字段键名、不做差异标记或标红。
 func (d *pageDoc) renderHardwareSnapshot(s HardwareSnapshot) {
@@ -912,10 +1111,10 @@ func (d *pageDoc) renderHardwareSnapshot(s HardwareSnapshot) {
 func (d *pageDoc) renderAnomalies(in ReportInput) {
 	d.chapter("第五章 异常清单")
 	if len(in.Anomalies) == 0 {
-		d.line("未归集到异常。", 10.5, colMuted)
+		d.line("未归集到异常（仅模块状态 error 才判定为异常；missing、limited（检测受限）、unsupported、partial 与 warnings 不计入异常）。", 10.5, colMuted)
 		return
 	}
-	d.line(fmt.Sprintf("共 %d 条异常（仅模块失败（error）为 error 级别；缺失/不支持/部分及警告为 warning 级别）。", len(in.Anomalies)), 10.5, colMuted)
+	d.line(fmt.Sprintf("共 %d 条异常（仅模块状态 error 才判定为异常；missing、limited（检测受限）、unsupported、partial 与 warnings 不计入异常）。", len(in.Anomalies)), 10.5, colMuted)
 	d.blank(4)
 	for _, a := range in.Anomalies {
 		col := colOrange
@@ -924,20 +1123,6 @@ func (d *pageDoc) renderAnomalies(in ReportInput) {
 		}
 		d.bullet(fmt.Sprintf("[%s] %s：%s", a.Level, a.Module, a.Message), 10, col)
 	}
-}
-
-func (d *pageDoc) renderNotes(in ReportInput) {
-	d.chapter("第六章 附注（未实机验证声明与免责声明）")
-	d.line("以下能力项未在全部目标真机上逐条验证，如实声明如下：", 10.5, colBody)
-	d.blank(4)
-	for i, item := range in.Unverified {
-		d.line(fmt.Sprintf("%d. %s", i+1, item), 10, colBody)
-		d.blank(2)
-	}
-	d.blank(8)
-	d.line("免责声明：本报告仅记录采集到的实测数据与人工复核记录（结论必须由经办人人工给出），aisuan 不会自动判定合格；mock 模式数据不会进入正式报告。", 10.5, colBody)
-	d.blank(22)
-	d.line("经办部门：交付实施部    复核结论：____________    日期：____________", 11, colBody)
 }
 
 func defaultText(s, fallback string) string {

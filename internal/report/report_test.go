@@ -177,16 +177,10 @@ func TestCollectAnomaliesLevelRules(t *testing.T) {
 	type want struct {
 		module, level, message string
 	}
+	// 只有 error 模块（memory）判定为异常；missing/unsupported/partial、
+	// nil 模块与模块 Warnings 都不进入异常清单。
 	wants := []want{
-		{"bmc", "warning", "模块结果为空（未采集）"},
-		{"cpu", "warning", "频率读取回退"},
-		{"disk", "warning", "模块状态：部分（partial）"},
-		{"disk", "warning", "部分盘 SMART 不可读"},
-		{"gpu", "warning", "模块状态：缺失（missing）"},
-		{"gpu", "warning", "nvidia-smi 不存在"},
 		{"memory", "error", "模块状态：失败（error）"},
-		{"memory", "warning", "dmidecode 失败"},
-		{"raid", "warning", "模块状态：不支持（unsupported）"},
 	}
 	if len(anomalies) != len(wants) {
 		t.Fatalf("异常数 = %d，期望 %d: %+v", len(anomalies), len(wants), anomalies)
@@ -216,7 +210,7 @@ func TestBuildEvidencePackageAndDefaultUnverified(t *testing.T) {
 			t.Errorf("未验证声明缺少关键词 %q", keyword)
 		}
 	}
-	anomalies := []contract.Anomaly{{Module: "gpu", Level: "warning", Message: "x"}}
+	anomalies := []contract.Anomaly{{Module: "gpu", Level: "error", Message: "x"}}
 	manifest := BuildEvidencePackage(EvidenceInput{RunDir: "/var/lib/aisuan/delivery/node/001", Anomalies: anomalies, Unverified: unverified})
 	if manifest.Dir != "/var/lib/aisuan/delivery/node/001" || manifest.PDF != "report.pdf" || manifest.RawLogs != "raw" || manifest.ConfigSheet != "config-sheet.json" {
 		t.Errorf("清单路径不符: %+v", manifest)

@@ -18,6 +18,11 @@ func (Network) RequiredTools() []string {
 	return []string{"ip", "lspci"}
 }
 
+// OptionalTools 返回按需探测、缺失不阻塞交付的工具名。
+func OptionalTools() []string {
+	return []string{"ethtool", "ibstat", "mlxfwmanager", "mlxconfig", "mst"}
+}
+
 type networkDeps struct {
 	run         func(context.Context, string, ...string) (string, error)
 	netdevNames func() []string

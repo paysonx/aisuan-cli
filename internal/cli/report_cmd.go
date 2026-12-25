@@ -22,14 +22,15 @@ import (
 	"aisuan/internal/task"
 )
 
-// newReportCmd 构建 `aisuan report` 子命令：Z6 生成实测配置单、六章 PDF、证据包清单并打包。
+// newReportCmd 构建 `aisuan report` 子命令：Z6 生成实测配置单、五章 PDF、证据包清单并打包。
 func newReportCmd(out io.Writer, opts *rootOpts, rt *runtime) *cobra.Command {
 	var runSpec string
 	cmd := &cobra.Command{
 		Use:   "report",
-		Short: "生成正式交付报告：配置单、六章 PDF 与证据包",
+		Short: "生成正式交付报告：配置单、五章 PDF 与证据包",
 		Long: "读取指定运行目录（--run，默认最近一次运行）的 collect-1/report.json（仅接受 real 模式采集报告，拒绝 mock），\n" +
-			"按规则表提取实测配置单 config-sheet.json，归集异常与未实机验证声明，渲染六章中文 PDF（report.pdf），\n" +
+			"按规则表提取实测配置单 config-sheet.json，归集异常（仅模块状态 error；missing、limited（检测受限）、unsupported、partial 与 warnings 不计入异常），\n" +
+			"保留未实机验证声明至证据包，渲染五章中文 PDF（report.pdf：封面、硬件清单、压测结果、复查 GPU、异常清单），\n" +
 			"写出 evidence-package.json 并打包 evidence-package.tar.gz，最后把 Z6 生成报告分区标记为已完成。\n" +
 			"使用 --json 时输出结构化结果（产物路径、条目计数与状态）。",
 		Example: "  aisuan report\n" +
@@ -75,6 +76,7 @@ type reportStressArtifacts struct {
 	XidSummary   string
 	LogSummaries []string
 	ToolReports  []pdf.StressToolReport
+	XidRecords   []pdf.XidQueryRecord
 }
 
 func runReport(out io.Writer, opts *rootOpts, rt *runtime) error {
@@ -145,12 +147,12 @@ func runReport(out io.Writer, opts *rootOpts, rt *runtime) error {
 	if err != nil {
 		return &exitError{code: contract.ExitError, msg: err.Error()}
 	}
-	beforeSnapshot, afterSnapshot, err := reportCompareRuns(runDir, rep)
+	afterSnapshot, secondECC, err := reportCompareRuns(runDir)
 	if err != nil {
 		return &exitError{code: contract.ExitError, msg: err.Error()}
 	}
 
-	input := buildReportInput(rep, state, sheet, anomalies, unverified, stress, beforeSnapshot, afterSnapshot, now)
+	input := buildReportInput(rep, state, sheet, anomalies, unverified, stress, afterSnapshot, secondECC, now)
 
 	sheetPath := filepath.Join(runDir, "config-sheet.json")
 	pdfPath := filepath.Join(runDir, "report.pdf")
@@ -208,15 +210,15 @@ func runReport(out io.Writer, opts *rootOpts, rt *runtime) error {
 	fmt.Fprintln(out, "正式报告已生成（仅使用 real 模式实测数据）")
 	fmt.Fprintf(out, "运行目录: %s\n", runDir)
 	fmt.Fprintf(out, "实测配置单: %s（%d 项）\n", sheetPath, len(sheet.Items))
-	fmt.Fprintf(out, "PDF 报告: %s（六章：封面/硬件清单/压测结果/对比/异常/附注）\n", pdfPath)
-	fmt.Fprintf(out, "证据包清单: %s（异常 %d 条，未实机验证声明 %d 条）\n", evidencePath, len(anomalies), len(unverified))
+	fmt.Fprintf(out, "PDF 报告: %s（五章：封面/硬件清单/压测结果/复查 GPU/异常）\n", pdfPath)
+	fmt.Fprintf(out, "证据包清单: %s（异常 %d 条，未实机验证声明 %d 条，仅存证据包）\n", evidencePath, len(anomalies), len(unverified))
 	fmt.Fprintf(out, "证据包归档: %s\n", archive)
 	fmt.Fprintf(out, "分区状态: Z6 %s 已完成。下一步：`aisuan agent --server <url>` 上报节点心跳\n", contract.PhaseReport.Label())
 	return nil
 }
 
 // buildReportInput 构造 PDF 渲染输入：展示层时间统一为中文格式、落款统一为交付实施部。
-func buildReportInput(rep *contract.Report, state *contract.DeliveryState, sheet *contract.ConfigSheet, anomalies []contract.Anomaly, unverified []string, stress reportStressArtifacts, beforeSnapshot, afterSnapshot pdf.HardwareSnapshot, now time.Time) pdf.ReportInput {
+func buildReportInput(rep *contract.Report, state *contract.DeliveryState, sheet *contract.ConfigSheet, anomalies []contract.Anomaly, unverified []string, stress reportStressArtifacts, afterSnapshot pdf.HardwareSnapshot, secondECC pdf.ECCListTable, now time.Time) pdf.ReportInput {
 	device := rep.Device
 	device.CollectedAt = report.FormatTimeCN(rep.Device.CollectedAt)
 	verdict, reason, reviewedAt := "未复核", "", ""
@@ -246,8 +248,9 @@ func buildReportInput(rep *contract.Report, state *contract.DeliveryState, sheet
 		XidLines:          stress.XidLines,
 		XidSummary:        stress.XidSummary,
 		LogSummaries:      stress.LogSummaries,
-		BeforeSnapshot:    beforeSnapshot,
 		AfterSnapshot:     afterSnapshot,
+		SecondECC:         secondECC,
+		XidQueryRecords:   stress.XidRecords,
 	}
 }
 
@@ -367,20 +370,20 @@ func reportLoadStressWithStore(runDir string, state *contract.DeliveryState, pla
 		}
 	}
 	if xidPath != "" {
-		lines, count, err := reportReadXidFile(xidPath)
+		lines, count, summary, err := reportXidFileSummary(xidPath)
 		if err != nil {
 			return art, fmt.Errorf("读取 Xid 记录 %s 失败: %w", xidPath, err)
 		}
 		art.XidLines = lines
-		if count > 0 {
-			art.XidSummary = fmt.Sprintf("发现 NVRM Xid 记录 %d 条。", count)
+		art.XidSummary = summary
+		if strings.HasPrefix(summary, "Xid 检查失败") {
+			art.LogSummaries = append(art.LogSummaries, "NVRM Xid 检查失败（dmesg 采集失败，原始记录归档于证据包）")
 		} else {
-			art.XidSummary = "未发现 NVRM Xid 记录。"
+			art.LogSummaries = append(art.LogSummaries, fmt.Sprintf("NVRM Xid 记录 %d 条（原始记录归档于证据包）", count))
 		}
-		art.LogSummaries = append(art.LogSummaries, fmt.Sprintf("NVRM Xid 记录 %d 条（原始记录归档于证据包）", count))
 	} else {
-		art.XidSummary = "未找到 Xid 记录文件（压测可能尚未执行）。"
-		art.LogSummaries = append(art.LogSummaries, "未找到 Xid 记录文件")
+		art.XidSummary = "未检查：未找到任务级 Xid 记录文件（压测可能尚未执行）；不能判定为无异常。"
+		art.LogSummaries = append(art.LogSummaries, "未找到任务级 Xid 记录文件（未检查）")
 	}
 	if plan != nil && len(plan.Profile.Tools) > 0 {
 		reports, err := reportBuildStressToolReports(runDir, plan, state, store, art.TaskID, art.Threshold)
@@ -389,6 +392,11 @@ func reportLoadStressWithStore(runDir string, state *contract.DeliveryState, pla
 		}
 		art.ToolReports = reports
 	}
+	xidRecords, err := reportBuildXidRecords(runDir, plan, store)
+	if err != nil {
+		return art, err
+	}
+	art.XidRecords = xidRecords
 	return art, nil
 }
 
@@ -463,7 +471,7 @@ func reportReadXidFile(path string) ([]string, int, error) {
 			}
 			continue
 		}
-		if strings.Contains(line, "未发现 NVRM Xid") {
+		if strings.Contains(line, "未发现 NVRM Xid") || strings.Contains(line, "dmesg 采集失败") {
 			continue
 		}
 		lines = append(lines, line)
@@ -505,12 +513,10 @@ func reportTaskIDFromName(name, prefix, suffix string) string {
 }
 
 const (
-	gpuSnapshotTitleBefore = "表 4-1 压测前硬件快照（首次采集 collect-1）"
-	gpuSnapshotTitleAfter  = "表 4-2 压测后硬件快照（二次采集 collect-2）"
+	gpuSnapshotTitleAfter = "表 4-1 复查 GPU 硬件快照（二次采集 collect-2）"
 )
 
-// gpuSnapshotHeaders 是第四章两张快照表共用的中文展示字段。
-// 这些字段面向人工阅读，不使用 collect-2 对比时的原始字段键名。
+// gpuSnapshotHeaders 是第四章 GPU 复查硬件快照表的中文展示字段。
 var gpuSnapshotHeaders = []string{
 	"GPU",
 	"总线地址",
@@ -525,33 +531,99 @@ var gpuSnapshotHeaders = []string{
 	"VBIOS 版本",
 }
 
-// reportCompareRuns 为第四章构建压测前（collect-1）与压测后（collect-2）两张 GPU 硬件快照表。
-// 二次采集缺失、为 mock 或非 real 模式时不生成压测后表，仅返回说明文字。
-func reportCompareRuns(runDir string, first *contract.Report) (pdf.HardwareSnapshot, pdf.HardwareSnapshot, error) {
-	before := reportGPUSnapshot(first, gpuSnapshotTitleBefore)
+// reportCompareRuns 为第四章“复查 GPU”构建二次采集（collect-2）的 GPU 硬件快照表
+// 与二次采集 ECC 查询列表。二次采集缺失、为 mock 或非 real 模式时不生成快照与列表，
+// 仅返回说明文字，不阻断报告。
+func reportCompareRuns(runDir string) (pdf.HardwareSnapshot, pdf.ECCListTable, error) {
 	after := pdf.HardwareSnapshot{Title: gpuSnapshotTitleAfter}
 	secondPath := filepath.Join(delivery.CollectDir(runDir, delivery.StageCollect2), "report.json")
 	if _, err := os.Stat(secondPath); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			after.Note = "未找到 collect-2/report.json（尚未执行二次采集），暂无法展示压测后硬件快照。"
-			return before, after, nil
+			after.Note = "未找到 collect-2/report.json（尚未执行二次采集），暂无法展示复查 GPU 硬件快照。"
+			ecc := reportBuildSecondECCList(nil, "未找到 collect-2/report.json（尚未执行二次采集），二次采集 ECC 数据不可用。")
+			return after, ecc, nil
 		}
-		return pdf.HardwareSnapshot{}, pdf.HardwareSnapshot{}, fmt.Errorf("检查二次采集报告失败: %w", err)
+		return pdf.HardwareSnapshot{}, pdf.ECCListTable{}, fmt.Errorf("检查二次采集报告失败: %w", err)
 	}
 	second := &contract.Report{}
 	if err := delivery.ReadJSON(secondPath, second); err != nil {
-		return pdf.HardwareSnapshot{}, pdf.HardwareSnapshot{}, fmt.Errorf("读取二次采集报告失败: %w", err)
+		return pdf.HardwareSnapshot{}, pdf.ECCListTable{}, fmt.Errorf("读取二次采集报告失败: %w", err)
 	}
 	if second.Mode == contract.ModeMock {
-		after.Note = "collect-2 为模拟数据（mode=mock），已忽略，不纳入正式报告，不展示压测后硬件快照。"
-		return before, after, nil
+		after.Note = "collect-2 为模拟数据（mode=mock），已忽略，不纳入正式报告，不展示复查 GPU 硬件快照。"
+		ecc := reportBuildSecondECCList(nil, "collect-2 为模拟数据（mode=mock），二次采集 ECC 数据不纳入正式报告。")
+		return after, ecc, nil
 	}
 	if second.Mode != contract.ModeReal {
-		after.Note = fmt.Sprintf("collect-2 模式为 %q，非 real，已忽略，不展示压测后硬件快照。", second.Mode)
-		return before, after, nil
+		after.Note = fmt.Sprintf("collect-2 模式为 %q，非 real，已忽略，不展示复查 GPU 硬件快照。", second.Mode)
+		ecc := reportBuildSecondECCList(nil, fmt.Sprintf("collect-2 模式为 %q，非 real，二次采集 ECC 数据已忽略。", second.Mode))
+		return after, ecc, nil
 	}
 	after = reportGPUSnapshot(second, gpuSnapshotTitleAfter)
-	return before, after, nil
+	ecc := reportBuildSecondECCList(second, "")
+	if meta, err := readSecondCollectMeta(runDir); err == nil && meta != nil {
+		ecc = applySecondCollectMetaToECC(meta, ecc)
+	}
+	return after, ecc, nil
+}
+
+// applySecondCollectMetaToECC 让二次采集 ECC 表体现 second-collect 业务快照中的
+// 采集时间与失败状态；快照记录采集失败时以失败说明替代数值列表，避免误导。
+func applySecondCollectMetaToECC(meta *secondCollectMeta, ecc pdf.ECCListTable) pdf.ECCListTable {
+	if meta == nil {
+		return ecc
+	}
+	if meta.ECC.Status == "failed" {
+		reason := strings.TrimSpace(meta.ECC.Error)
+		if reason == "" {
+			reason = "未知错误"
+		}
+		return reportBuildSecondECCList(nil, "压测后 ECC 查询失败："+reason)
+	}
+	if ecc.Note != "" && ecc.Title != "" {
+		ecc.Note += fmt.Sprintf(" 二次采集快照：%s；ECC 状态：%s（采集时间 %s）。", meta.CollectedAt, eccStatusLabel(meta.ECC), meta.ECC.CapturedAt)
+		if strings.TrimSpace(meta.ECC.Note) != "" {
+			ecc.Note += strings.TrimSpace(meta.ECC.Note) + "。"
+		}
+	}
+	return ecc
+}
+
+const (
+	secondECCListTitle    = "表 4-2 二次采集 ECC 查询列表（collect-2，nvidia-smi -q -d ECC）"
+	secondECCListBaseNote = "ECC 查询列表取自 collect-2/report.json 的 GPU 采集记录，与 CLI `aisuan gpu ecc` 展示一致：每行一个 ECC 参数（保留分组与缩进层级），每列一张 GPU；设备返回的 N/A、Not Supported 等原值照实展示，未采集到显示“-”。"
+)
+
+// reportBuildSecondECCList 构建第四章的二次采集 ECC 查询列表（按 CLI 的 ECC
+// 查询列表格式展示，而不是仅列前后对比值）。second 为 nil 或 unavailableNote
+// 非空时返回带明确说明的空表，不 panic、不阻断报告。
+func reportBuildSecondECCList(second *contract.Report, unavailableNote string) pdf.ECCListTable {
+	table := pdf.ECCListTable{Title: secondECCListTitle}
+	if strings.TrimSpace(unavailableNote) != "" {
+		table.Note = "二次采集 ECC 数据不可用：" + strings.TrimSpace(unavailableNote)
+		return table
+	}
+	gpus := reportGPUECCData(second)
+	if len(gpus) == 0 {
+		table.Note = "二次采集报告中未包含 GPU 采集记录，无法列出 ECC 查询列表。"
+		return table
+	}
+	headers, rows := eccListTableRows(gpus)
+	table.Headers = headers
+	table.Rows = rows
+	table.Note = secondECCListBaseNote
+	return table
+}
+
+func reportGPUECCData(rep *contract.Report) []contract.Record {
+	if rep == nil {
+		return nil
+	}
+	mod := rep.Modules["gpu"]
+	if mod == nil {
+		return nil
+	}
+	return dataRecordSlice(hardwareNormalizeData(mod.Data), "gpus")
 }
 
 // reportGPUSnapshot 从采集报告整理一张 GPU 硬件快照表：每张 GPU 一行、中文字段一列。

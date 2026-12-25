@@ -168,6 +168,9 @@ func TestCommandHasFlags(t *testing.T) {
 	if cmd.Use != "tui" {
 		t.Fatalf("Use = %q", cmd.Use)
 	}
+	if !cmd.Hidden {
+		t.Fatalf("tui 命令应从 CLI 主帮助隐藏")
+	}
 	for _, flag := range []string{"machine", "run", "root"} {
 		if cmd.Flags().Lookup(flag) == nil {
 			t.Fatalf("缺少 flag --%s", flag)

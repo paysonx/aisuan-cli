@@ -20,6 +20,10 @@ type runtime struct {
 	FollowInterval time.Duration
 	// LookPath 是工具预检的 PATH 查找函数（nil 时使用 exec.LookPath）。
 	LookPath checktools.LookPathFn
+	// Stat 是压测默认工具路径的存在性检查（nil 时使用 os.Stat）。
+	Stat func(string) (os.FileInfo, error)
+	// StressConfig 加载压测工具配置（nil 时使用 stress.LoadConfig）。
+	StressConfig func(path string, explicit bool) (stress.Config, error)
 	// AgentTransport 是节点心跳上报传输（nil 时使用真实 HTTP 传输）。
 	AgentTransport agentTransport
 	// OnStressTask 在压测计划每个工具任务成功启动后回调（供 TUI/Web 跟踪多工具进度）。
@@ -45,6 +49,22 @@ func (r *runtime) lookPath() checktools.LookPathFn {
 		return nil
 	}
 	return r.LookPath
+}
+
+// stat 返回注入的文件 stat 函数；未注入时返回 nil（工具解析器回退 os.Stat）。
+func (r *runtime) stat() func(string) (os.FileInfo, error) {
+	if r == nil {
+		return nil
+	}
+	return r.Stat
+}
+
+// loadStressConfig 加载压测工具配置；未注入时使用 stress.LoadConfig。
+func (r *runtime) loadStressConfig(path string, explicit bool) (stress.Config, error) {
+	if r != nil && r.StressConfig != nil {
+		return r.StressConfig(path, explicit)
+	}
+	return stress.LoadConfig(path, explicit)
 }
 
 // manager 用当前 runtime 的 Store/Systemd 组装任务管理器，并覆盖可执行文件与时钟注入。

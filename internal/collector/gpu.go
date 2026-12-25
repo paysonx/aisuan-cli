@@ -11,7 +11,11 @@ import (
 )
 
 // GPU 采集器。ECC 详情始终随 --gpu 一并采集，不再需要单独的开关。
-type GPU struct{}
+type GPU struct {
+	// PostStress 为真时只采集压测复查所需的 GPU 基本信息和 ECC，不执行
+	// topo / nvlink / p2p 等拓扑类补充命令。
+	PostStress bool
+}
 
 func (GPU) Name() string            { return "gpu" }
 func (GPU) RequiredTools() []string { return []string{"nvidia-smi"} }
@@ -493,7 +497,14 @@ func nestedValue(out, section, key string) string {
 // Collect 采集 GPU 信息（mock 模式返回固定样例）。
 func (g GPU) Collect(ctx context.Context, mode contract.Mode) (*contract.Module, error) {
 	if mode == contract.ModeMock {
-		return g.mockModule(), nil
+		m := g.mockModule()
+		if g.PostStress {
+			delete(m.Data, "nvlink_topology")
+			delete(m.Data, "nvlink_status")
+			delete(m.Data, "p2p_pcie")
+			delete(m.Data, "p2p_nvlink")
+		}
+		return m, nil
 	}
 
 	out, err := run(ctx, "nvidia-smi", gpuQuery, "--format=csv,noheader")
@@ -536,6 +547,11 @@ func (g GPU) Collect(ctx context.Context, mode contract.Mode) (*contract.Module,
 				d[k] = contract.NewMeasurement(nil, "", "real", contract.StatusUnknown, "未采集 nvidia-smi -q -d ECC")
 			}
 		}
+	}
+
+	// 压测后复查只需要基本信息与 ECC；拓扑/NVLink 属于静态硬件信息，不再重复采集。
+	if g.PostStress {
+		return m, nil
 	}
 
 	// topo -m 是整机拓扑，存模块级 nvlink_topology（不再放进每张卡）。

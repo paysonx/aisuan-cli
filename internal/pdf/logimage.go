@@ -80,9 +80,57 @@ func newLogFace(f *opentype.Font, size float64) (font.Face, error) {
 }
 
 // RenderLogImage 把日志文本行渲染为固定尺寸（880x540）的终端风格贴图。
-// 过长日志只保留开头与结尾，中间以醒目提示行省略；空行、超长行与制表符
-// 都会被规范化，保证每个工具的日志贴图版式一致。
+// 过长日志只保留开头与结尾，中间以醒目提示行省略；该模式仅用于 gpuburn。
+// 空行、超长行与制表符都会被规范化，保证日志贴图版式一致。
 func RenderLogImage(lines []string, fileTag string) (image.Image, error) {
+	return renderLogPage(logDisplayLines(lines), logImageTitle(fileTag, 0, 0))
+}
+
+// RenderLogImages 按原始日志完整渲染贴图列表：
+// omitMiddle=true 走 gpuburn 的省略中间日志模式（单图）；
+// omitMiddle=false 不省略、不截断日志，按每页 logMaxDisplayLines 行分页为多张贴图，
+// 由调用方逐页渲染，确保开头、中间与结尾都完整出现在报告中。
+func RenderLogImages(lines []string, fileTag string, omitMiddle bool) ([]image.Image, error) {
+	if omitMiddle {
+		img, err := RenderLogImage(lines, fileTag)
+		if err != nil {
+			return nil, err
+		}
+		return []image.Image{img}, nil
+	}
+	display := logDisplayLinesFull(lines)
+	pages := (len(display) + logMaxDisplayLines - 1) / logMaxDisplayLines
+	if pages == 0 {
+		pages = 1
+	}
+	images := make([]image.Image, 0, pages)
+	for page := 0; page < pages; page++ {
+		start := page * logMaxDisplayLines
+		end := start + logMaxDisplayLines
+		if end > len(display) {
+			end = len(display)
+		}
+		img, err := renderLogPage(display[start:end], logImageTitle(fileTag, page+1, pages))
+		if err != nil {
+			return nil, err
+		}
+		images = append(images, img)
+	}
+	return images, nil
+}
+
+func logImageTitle(fileTag string, page, total int) string {
+	title := "RAW LOG"
+	if tag := strings.TrimSpace(fileTag); tag != "" {
+		title += " | " + tag
+	}
+	if total > 1 {
+		title += fmt.Sprintf(" | PAGE %d/%d", page, total)
+	}
+	return title
+}
+
+func renderLogPage(display []logDisplayLine, title string) (image.Image, error) {
 	fonts, err := loadLogFonts()
 	if err != nil {
 		return nil, err
@@ -111,13 +159,8 @@ func RenderLogImage(lines []string, fileTag string) (image.Image, error) {
 	for i, c := range []color.RGBA{logDotRed, logDotAmber, logDotGreen} {
 		fillCircle(img, 16+i*16, 15, 5, c)
 	}
-	title := "RAW LOG"
-	if tag := strings.TrimSpace(fileTag); tag != "" {
-		title += " | " + tag
-	}
 	drawLogText(img, monoFace, cjkFace, 68, 20, title, logMuted)
 
-	display := logDisplayLines(lines)
 	baseline := logTextTop + 11
 	for i, ln := range display {
 		col := logText
@@ -135,6 +178,7 @@ type logDisplayLine struct {
 }
 
 // logDisplayLines 规范化日志并折行，再按固定行数窗口取开头与结尾。
+// 仅用于允许省略中间日志的 gpuburn。
 func logDisplayLines(lines []string) []logDisplayLine {
 	if len(lines) > logMaxInputLines {
 		// 极端超大日志先截断输入，避免无意义地长时间处理；完整日志仍在证据包内。
@@ -145,17 +189,7 @@ func logDisplayLines(lines []string) []logDisplayLine {
 		combined = append(combined, tail...)
 		lines = combined
 	}
-	var flat []logDisplayLine
-	for _, raw := range lines {
-		line := normalizeLogLine(raw)
-		if line == "" {
-			flat = append(flat, logDisplayLine{text: ""})
-			continue
-		}
-		for _, seg := range wrapLogColumns(line, logMaxColumns) {
-			flat = append(flat, logDisplayLine{text: seg})
-		}
-	}
+	flat := flattenLogDisplayLines(lines)
 	if len(flat) == 0 {
 		return []logDisplayLine{{text: "（无日志内容）", omitted: true}}
 	}
@@ -173,6 +207,31 @@ func logDisplayLines(lines []string) []logDisplayLine {
 	})
 	display = append(display, flat[len(flat)-tailN:]...)
 	return display
+}
+
+// logDisplayLinesFull 规范化并折行全部日志，不省略、不截断输入。
+func logDisplayLinesFull(lines []string) []logDisplayLine {
+	flat := flattenLogDisplayLines(lines)
+	if len(flat) == 0 {
+		return []logDisplayLine{{text: "（无日志内容）", omitted: true}}
+	}
+	return flat
+}
+
+// flattenLogDisplayLines 规范化每行日志并按列宽折行，保留全部内容与空行。
+func flattenLogDisplayLines(lines []string) []logDisplayLine {
+	var flat []logDisplayLine
+	for _, raw := range lines {
+		line := normalizeLogLine(raw)
+		if line == "" {
+			flat = append(flat, logDisplayLine{text: ""})
+			continue
+		}
+		for _, seg := range wrapLogColumns(line, logMaxColumns) {
+			flat = append(flat, logDisplayLine{text: seg})
+		}
+	}
+	return flat
 }
 
 // normalizeLogLine 去除 ANSI 转义序列、展开制表符并裁掉行尾空白。

@@ -42,9 +42,6 @@
         </button>
         <template #dropdown>
           <el-dropdown-menu>
-            <el-dropdown-item disabled>版本 v0.1.0</el-dropdown-item>
-            <el-dropdown-item disabled>当前角色：{{ roleLabelText }}</el-dropdown-item>
-            <el-dropdown-item divided command="refresh">刷新数据</el-dropdown-item>
             <el-dropdown-item command="logout" :icon="SwitchButton">退出登录</el-dropdown-item>
           </el-dropdown-menu>
         </template>
@@ -79,10 +76,6 @@ const healthTitle = computed(() => {
 })
 
 async function handleCommand(command: string | number | object) {
-  if (command === 'refresh') {
-    window.location.reload()
-    return
-  }
   if (command === 'logout') {
     if (loggingOut.value) return
     loggingOut.value = true

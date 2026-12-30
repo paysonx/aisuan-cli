@@ -189,6 +189,7 @@ const ACTION_LABELS: Record<string, string> = {
   'preset.update': '修改档位',
   'preset.delete': '删除档位',
   'credentials.save': '登记 SSH 凭据',
+  'ssh.terminal': 'SSH 终端',
   'node.delete': '删除节点',
   'report.delete': '删除报告',
   'config.update': '修改系统设置',

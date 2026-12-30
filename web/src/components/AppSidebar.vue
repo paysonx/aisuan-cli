@@ -61,6 +61,7 @@ const ADMIN_ONLY: Role[] = ['admin']
 const menus: { path: string; title: string; icon: unknown; roles: Role[] }[] = [
   { path: '/dashboard', title: '首页', icon: Odometer, roles: ALL_ROLES },
   { path: '/nodes', title: '服务器管理', icon: Monitor, roles: ALL_ROLES },
+  { path: '/ssh', title: 'SSH 终端', icon: Monitor, roles: ['admin', 'operator'] },
   { path: '/delivery', title: '交付流程', icon: Promotion, roles: ALL_ROLES },
   { path: '/exec', title: '执行记录', icon: List, roles: ADMIN_ONLY },
   { path: '/tasks', title: '任务管理', icon: Tickets, roles: ALL_ROLES },

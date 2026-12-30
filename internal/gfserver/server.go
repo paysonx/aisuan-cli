@@ -67,9 +67,10 @@ type Server struct {
 	cfg   Config
 	cfgMu sync.RWMutex
 
-	dialer    server.Dialer
-	now       func() time.Time
-	startedAt time.Time
+	dialer         server.Dialer
+	terminalDialer server.Dialer
+	now            func() time.Time
+	startedAt      time.Time
 
 	// sessions 是内存登录会话（token→会话），重启后失效。
 	sessions *sessionStore
@@ -106,6 +107,7 @@ func New(store *server.Store, cfg Config, seed bool) *Server {
 		store:           store,
 		cfg:             cfg,
 		dialer:          server.RealDialer{},
+		terminalDialer:  &terminalDialer{store: store},
 		now:             time.Now,
 		sessions:        newSessionStore(),
 		taskCancels:     make(map[int64]context.CancelFunc),
@@ -167,6 +169,7 @@ func (s *Server) Run() error {
 // ---- 路由 ----
 
 func (s *Server) routes(srv *ghttp.Server) {
+	srv.BindHandler("GET:/api/v1/terminal", s.handleTerminal)
 	// 公开端点：探活与节点心跳（心跳由节点 CLI 周期上报，无人类会话）。
 	srv.BindHandler("GET:/api/v1/health", s.handleHealth)
 	srv.BindHandler("POST:/api/v1/beacon", s.handleBeacon)

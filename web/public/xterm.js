@@ -1,0 +1,1 @@
+../../internal/webui/static/xterm.js

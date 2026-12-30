@@ -19,8 +19,8 @@ func TestDashboardAggregates(t *testing.T) {
 		id, os string
 		seen   time.Time
 	}{
-		{"n1", "Ubuntu 22.04", now.Add(-5 * time.Second)},
-		{"n2", "Ubuntu 22.04", now.Add(-20 * time.Second)},
+		{"n1", "Ubuntu 22.04", now.Add(-20 * time.Second)},
+		{"n2", "Ubuntu 22.04", now.Add(-5 * time.Second)},
 		{"n3", "Rocky 9", now.AddDate(0, 0, -30)},
 	} {
 		if err := s.store.UpsertNodeAt(contract.NodeReport{MachineID: n.id, Hostname: "h", OS: n.os}, n.seen); err != nil {
@@ -59,6 +59,12 @@ func TestDashboardAggregates(t *testing.T) {
 	d := decodeBody[dashboardResponse](t, body)
 	if d.Nodes.Total != 3 || d.Nodes.Online != 2 || d.Nodes.Offline != 1 || d.Nodes.OnlineRate != 66.7 {
 		t.Fatalf("nodes = %+v", d.Nodes)
+	}
+	if len(d.Deliveries) != 3 ||
+		d.Deliveries[0].MachineID != "n2" || !d.Deliveries[0].Online ||
+		d.Deliveries[1].MachineID != "n1" || !d.Deliveries[1].Online ||
+		d.Deliveries[2].MachineID != "n3" || d.Deliveries[2].Online {
+		t.Fatalf("首页节点应按心跳新旧依次返回 n2、n1、n3，实际 %+v", d.Deliveries)
 	}
 	if d.Execs.Total != 7 || d.Execs.Success != 5 || d.Execs.Failed != 2 || d.Execs.SuccessRate != 71.4 {
 		t.Fatalf("execs = %+v", d.Execs)

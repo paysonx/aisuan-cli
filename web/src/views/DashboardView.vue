@@ -17,8 +17,8 @@
     <el-row v-else-if="data" :gutter="16" class="dashboard-row">
       <el-col :xs="24" :lg="16">
         <ChartCard :title="`机器清单（${deliveries.length} 台）`">
-          <el-empty v-if="!sortedDeliveries.length" description="暂无被测机器" :image-size="72" />
-          <el-table v-else :data="sortedDeliveries">
+          <el-empty v-if="!deliveries.length" description="暂无被测机器" :image-size="72" />
+          <el-table v-else :data="deliveries">
             <el-table-column label="机器名" min-width="150">
               <template #default="{ row }">
                 <span class="machine-name" :title="row.hostname || row.machine_id">
@@ -146,18 +146,8 @@ const healthText = computed(() => {
   if (healthStatus.value === 'down') return '服务不可用'
   return '检测中'
 })
+// 保留服务端按最近一次 Agent 心跳降序返回的顺序。
 const deliveries = computed(() => data.value?.deliveries ?? [])
-const sortedDeliveries = computed(() => {
-  return [...deliveries.value].sort((a, b) => {
-    const nameA = (a.hostname || a.machine_id).toLowerCase()
-    const nameB = (b.hostname || b.machine_id).toLowerCase()
-    if (nameA !== nameB) return nameA < nameB ? -1 : 1
-    const ipA = a.ips?.[0] ?? ''
-    const ipB = b.ips?.[0] ?? ''
-    if (ipA !== ipB) return ipA < ipB ? -1 : 1
-    return a.machine_id < b.machine_id ? -1 : a.machine_id > b.machine_id ? 1 : 0
-  })
-})
 const recentReports = computed(() => (data.value ? data.value.recent_reports.slice(0, 5) : []))
 
 function stageTagType(stage: string): 'success' | 'danger' | 'warning' | 'info' | 'primary' {

@@ -56,6 +56,12 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '采集结果', roles: ALL_ROLES },
       },
       {
+        path: 'ssh',
+        name: 'ssh',
+        component: () => import('@/views/TerminalView.vue'),
+        meta: { title: 'SSH 终端', roles: ['admin', 'operator'] },
+      },
+      {
         path: 'delivery',
         name: 'delivery',
         component: () => import('@/views/DeliveryNodesView.vue'),

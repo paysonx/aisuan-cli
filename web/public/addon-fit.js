@@ -1,0 +1,1 @@
+../../internal/webui/static/addon-fit.js
